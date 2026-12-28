@@ -9,8 +9,11 @@ public sealed record InstanceLimits
     /// <summary>Estimate: unused by common local services. The town's own ports must stay outside this range.</summary>
     public const int DefaultFirstPort = 24651;
     public const int DefaultLastPort = 24670;
-    /// <summary>Estimate until the dungeon handoff measures one process's memory and CPU on SR's PC.</summary>
-    public const int DefaultMaxInstances = 4;
+    /// <summary>
+    /// Measured on SR's PC with no dungeon scene yet: one dungeon process takes about 230 MB (working set), so 16 stay within
+    /// a 4 GB budget for dungeons (the budget is a working assumption); checked again once the process loads the scene.
+    /// </summary>
+    public const int DefaultMaxInstances = 16;
     public const int MaxMaxInstances = 64;
     /// <summary>30 s (estimate): a headless Godot boot plus loading the dungeon scene.</summary>
     public const int DefaultStartTimeoutTicks = 30 * 60;

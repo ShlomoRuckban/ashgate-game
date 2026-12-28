@@ -15,6 +15,8 @@ public enum MessageKind : byte
     SkillState = 10,
     JoinTown = 11,
     JoinResult = 12,
+    DungeonHandoff = 13,
+    JoinDungeon = 14,
     // Chat uses 20 to 29.
     ChatSend = 20,
     ChatLine = 21,
@@ -42,6 +44,8 @@ public enum MessageKind : byte
     PartyChatLine = 50,
     DropPlayer = 51,
     ShuttingDown = 52,
+    StoreCall = 53,
+    StoreAnswer = 54,
     // Trading uses 70 to 79.
     TradeRequest = 70,
     TradeAsked = 71,
@@ -148,6 +152,8 @@ public sealed class MessageCatalog
         new MessageType(MessageKind.SkillState, SkillStateMessage.MaxBytes, MessageDirection.ServerToClient, SkillStateMessage.Read),
         new MessageType(MessageKind.JoinTown, JoinTownMessage.MaxBytes, MessageDirection.ClientToServer, JoinTownMessage.Read),
         new MessageType(MessageKind.JoinResult, JoinResultMessage.MaxBytes, MessageDirection.ServerToClient, JoinResultMessage.Read),
+        new MessageType(MessageKind.DungeonHandoff, DungeonHandoffMessage.MaxBytes, MessageDirection.ServerToClient, DungeonHandoffMessage.Read),
+        new MessageType(MessageKind.JoinDungeon, JoinDungeonMessage.MaxBytes, MessageDirection.ClientToServer, JoinDungeonMessage.Read),
         // Chat has its own reliable channel, so a line never queues behind an item or skill state on channel 0.
         new MessageType(MessageKind.ChatSend, ChatSendMessage.MaxBytes, MessageDirection.ClientToServer, ChatSendMessage.Read,
             PacketDelivery.Reliable, ChatWire.Channel),

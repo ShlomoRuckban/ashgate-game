@@ -269,7 +269,7 @@ M8.2e3                         ──► M8.2g
 M8.2e (all five parts)         ──► M8.3a, M8.10b (+ M8.10a), M8.8a (+ M8.3c), M8.2f (+ BE-1)
 M8.3a + M8.3b + M8.10b         ──► M8.3c
 M8.4a + M8.3c                  ──► M8.4b
-M8.5a + M8.4b + M8.2c          ──► M8.5b ──► M8.5c, M8.5d, M8.5e (M8.5b1 needs only M8.4b and M8.2c; M8.5b1 ──► M8.5b2 ──► M8.5b3)
+M8.5a + M8.4b + M8.2c          ──► M8.5b ──► M8.5c, M8.5d, M8.5e (M8.5b1 needs only M8.4b and M8.2c; M8.5b1 ──► M8.5b2a ──► M8.5b2b ──► M8.5b3)
 M8.6a + M8.5b + M8.5d + M8.5e  ──► M8.6b (+ question 1)
 M8.6b + M8.5d                  ──► M8.6c ──► M8.6d ──► M8.6e ──► M8.6j, M8.6i
 M8.6e + M8.6j                  ──► M8.6f (gate)
@@ -729,7 +729,7 @@ Acceptance:
 
 Depends on: M8.5b1, M8.5a  
 Gate: none  
-Issue: #330
+Issues: #330 (M8.5b2a), #336 (M8.5b2b)
 
 - **Start:** after M8.5b1's saves settled: the town's `InstanceManager` (limits from the server configuration; the dungeon port range checked against the town's game and control-link ports), the control link (the town listens; the dungeon connects with its secret, M8.5a), the leases moved (freeze, `Save`, settled, move the lease, `Release`, and the tokens handed out only after `Released` with `Saved`; #258), the dungeon process started (`-- --server dungeon` with the port, the instance id, the secret and the link address; the roster comes over the link, M8.5a's working assumption 2; the secret never logged), its ready report, then each member's address and join token, and `HandOff`. A `Released` with `Saved = false` leaves that member in town frozen with writes stopped and an alert (#258).
 - **In the dungeon:** a dungeon server process (`--server dungeon`) checks each join's token (`JoinTokens`), loads each character through the store and builds its one `ServerPlayer` by M8.2e1's rules, and spawns the players into the dungeon scene, owner-simulated with presence as in town; the rooms' enemies don't spawn in a dungeon process until M8.6c. The dungeon refuses every request that would issue an item id (split, chest opening) with a reason, drops no loot, and refuses Drop until M8.6h. A trade request in the networked dungeon is refused, and the dungeon server answers or ignores every trade message (M8.7b review). Scenarios and CI have no backend, so this task decides how a dungeon process reaches the in-memory store (one store log for the town's and the dungeon's reads and writes).
@@ -743,6 +743,39 @@ Acceptance:
 - Online scenario: the dungeon loads the state from before the countdown (a split refused during it).
 - Online scenario: a split in the dungeon is refused with its reason.
 - Online scenario: a trade request in the networked dungeon is refused, and every trade message the dungeon server gets is answered or ignored.
+
+**Split** (M8.5b2 task chat, 2026-12-28): still too big for one PR, so it runs as two, the servers' side first, each with its own issue. Together they cover the list and acceptance above; M8.5b3 and every task that depends on M8.5b2 wait for both. Hand-offs from M8.5b1's reviews (#330's comments): the deadline once a start is handed on and a member who dropped without a goodbye go to M8.5b2a; #272 and #318's presence lows and GC check go to M8.5b2b.
+
+#### M8.5b2a: The dungeon process and the lease move
+
+Depends on: M8.5b1, M8.5a  
+Gate: none  
+Issue: #330
+
+- **Town:** the bullets "Start" and "Back" above on the town's side: the `InstanceManager` (limits from the server configuration, the dungeon port range checked against the town's game and control-link ports), the control link (the town listens on its own port, localhost by default), the lease move in #258's order, the process started with its command line (the secret never logged, the process's lines copied into the town's log), its ready report, then each member's address and join token in a new message and `HandOff`. A `Released` with `Saved = false` leaves that member in town frozen with writes stopped and an alert, and cancels the start. A start handed on (`TownStarts.Launch` took it) that is neither handed off nor cancelled within its own deadline (data) is cancelled with "no dungeon could be started" (#330). A join for a character a dungeon holds is refused with its own reason, which the client retries like `CharacterUnavailable` (M8.5d turns it into a reroute).
+- **Dungeon process** (`--server dungeon`, no scene yet): links with its secret, takes the roster, issues the tokens (`JoinTokens`) and reports ready; takes a join with a token on its game port after the same handshake as the town (hello, data version), reads the character through the store and builds its one `ServerPlayer` by M8.2e1's rules, and answers with the join result and the player's item and skill state. A roster member whose token runs out unused is let go unloaded and reported saved, so a member who dropped without a goodbye and was handed off doesn't keep the instance (#330). Every other game message is ignored until M8.5b2b.
+- **The store:** with the memory store the dungeon reaches the town's store over the control link (store calls and answers), so there is one store log; with the backend store it uses the backend with the town's configuration.
+- **Back:** the "Back" bullet above, with a server test routine (relayed by the town) sending a player back, and the end timeout counted from the run's end (a routine marks it until M8.6 ends runs).
+- **Off by default** until M8.5b2b: the town starts dungeons only when its configuration turns them on, since the game can't follow a handoff yet; otherwise a settled launch still ends with "no dungeon could be started".
+- **Cost** stated in the PR: boot time, memory and CPU of the town and of one dungeon process (no scene yet) on this PC, measured; M8.5a's instance maximum set from it, checked again in M8.5b2b with the scene.
+
+Acceptance:
+- Unit tests (engine-free): the town's side of a start (instance refused, ready, the lease move order, a not-saved release, a failure before ready keeping everyone in town, the handed-on deadline, the return, `ProcessGone` only after the link closed or the drain), the dungeon's side (link, roster, tokens, a join, a wrong or expired token, a send back and its order of save, `PlayerSaved`, token removal and `ShuttingDown`, a no-show let go, the end timeout saving everyone first), and the store calls over the link.
+- Online scenario (an in-process client, no game scene): a solo player walks into the archway and is ready; a second server process starts, the player joins it with its token and gets the state from before the countdown (a split refused during it); a routine sends it back, it joins the town again with the same level and items; the store's log shows the town's save before the dungeon's read and the dungeon's save before the town's next read; the instance ends `Exited` with `Saved`.
+- Online scenario: a handed-off player who never joins the dungeon is let go after the token expiry, the instance exits, and the character can join the town again.
+
+#### M8.5b2b: The game in the dungeon
+
+Depends on: M8.5b2a  
+Gate: none  
+Issue: #336
+
+- **Client:** the "Client" bullet above: follow the handoff message (disconnect from the town, connect to the dungeon with the token, load the dungeon scene) and the way back; `WorldEntry.Server` carried across both (#258, M8.2g); the online dungeon never falls back to the local request handler (#272). Dungeons on by default.
+- **In the dungeon:** the players spawn into the dungeon scene, owner-simulated with presence as in town; the rooms' enemies don't spawn in a dungeon process until M8.6c. Requests that would issue an item id (split, chest opening) are refused with a reason, no loot drops, Drop is refused until M8.6h, and a trade request is refused with every trade message answered or ignored (M8.7b review).
+- **Presence reuse** and the GC check: the "Presence reuse" bullet above (#318).
+- **Cost:** the dungeon process measured again with its scene; the instance maximum checked against it.
+
+Acceptance: the acceptance list above (`dungeon_handoff_solo` with the game's own client, the split refused during the countdown and in the dungeon, the dungeon's trade refusal).
 
 ### M8.5b3: Parties in the dungeon
 

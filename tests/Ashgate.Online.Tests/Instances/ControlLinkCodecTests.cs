@@ -1,6 +1,7 @@
 using Ashgate.BackendClient;
 using Ashgate.Online.Instances;
 using Ashgate.Online.Protocol;
+using Ashgate.Online.Storage;
 
 namespace Ashgate.Online.Tests.Instances;
 
@@ -29,6 +30,10 @@ public class ControlLinkCodecTests
         new PartyChatLine(C, "Rook", "héllo ✓"),
         new DropPlayer(C, DropReason.SameAccountJoin),
         new ShuttingDown(ShutdownReason.TownStopping),
+        new StoreCallMessage(7, 0, 1, StoreCall.SetItems, C, "{\"inventory\":[]}"),
+        new StoreCallMessage(8, 2, 3, StoreCall.NextItemId, Guid.Empty, ""),
+        new StoreAnswerMessage(7, 0, 1, BackendFailure.None, 200, "{\"version\":2}"),
+        new StoreAnswerMessage(9, 1, 2, BackendFailure.Conflict, 409, "héllo ✓"),
     ];
 
     public static TheoryData<IMessage> EveryMessage() => new(Messages);
@@ -48,6 +53,8 @@ public class ControlLinkCodecTests
         new PartyChatLine(C, new string('n', PartyChatLine.MaxNameBytes), new string('t', PartyChatLine.MaxTextBytes)),
         new DropPlayer(C, DropReason.Kicked),
         new ShuttingDown(ShutdownReason.RunOver),
+        new StoreCallMessage(uint.MaxValue, 254, 255, StoreCall.SetSkills, C, new string('b', StoreLinkParts.MaxPartBytes)),
+        new StoreAnswerMessage(uint.MaxValue, 254, 255, BackendFailure.Unreachable, 999, new string('b', StoreLinkParts.MaxPartBytes)),
     ];
 
     private static byte[] Encode(IMessage m)
@@ -119,6 +126,14 @@ public class ControlLinkCodecTests
         new RunEnded((RunOutcome)3),
         new DropPlayer(C, (DropReason)0),
         new ShuttingDown((ShutdownReason)9),
+        new StoreCallMessage(1, 1, 1, StoreCall.GetItems, C, ""),
+        new StoreCallMessage(1, 0, 0, StoreCall.GetItems, C, ""),
+        new StoreCallMessage(1, 0, 256, StoreCall.GetItems, C, ""),
+        new StoreCallMessage(1, 0, 1, (StoreCall)99, C, ""),
+        new StoreCallMessage(1, 0, 1, StoreCall.SetItems, C, new string('b', StoreLinkParts.MaxPartBytes + 1)),
+        new StoreAnswerMessage(1, 0, 1, (BackendFailure)99, 0, ""),
+        new StoreAnswerMessage(1, 0, 1, BackendFailure.None, 1000, ""),
+        new StoreAnswerMessage(1, -1, 1, BackendFailure.None, 200, ""),
     ];
 
     [Theory]

@@ -18,6 +18,9 @@ public enum StoreKind
 public static class OnlinePorts
 {
     public const int DefaultTownPort = 24650;
+
+    /// <summary>The town's control link for its dungeon processes (localhost only), next to the game port and outside the dungeon range.</summary>
+    public const int DefaultLinkPort = 24649;
 }
 
 /// <summary>
@@ -71,6 +74,24 @@ public sealed record ServerConfig
 
     /// <summary>The party limits (size, invite expiry), sanitized.</summary>
     public Parties.PartyLimits Parties { get; init; } = new();
+
+    /// <summary>
+    /// Whether the town starts dungeon processes. Off by default until the game can follow a handoff (M8.5b2b); off, a settled
+    /// launch ends with "no dungeon could be started".
+    /// </summary>
+    public bool Dungeons { get; init; }
+
+    /// <summary>The control link's port; it listens on localhost only, since dungeon processes run on the town's PC.</summary>
+    public int LinkPort { get; init; } = OnlinePorts.DefaultLinkPort;
+
+    /// <summary>The dungeon instances' ports, count and timeouts, sanitized.</summary>
+    public global::Ashgate.Online.Instances.InstanceLimits Instances { get; init; } = new();
+
+    /// <summary>The address players are told to reach a dungeon at; empty: the address they reached the town at.</summary>
+    public string DungeonAddress { get; init; } = "";
+
+    /// <summary>Ticks from a run's end until a dungeon saves everyone still in and closes (plan assumption 8: 10 minutes, estimate).</summary>
+    public int DungeonEndTimeoutTicks { get; init; } = Dungeon.DungeonPlayers.DefaultEndTimeoutTicks;
 
     /// <summary>
     /// The boot warning for a build that can't add sessions to the in-memory store (only debug builds can), so every
@@ -132,6 +153,17 @@ public static class ServerConfigReader
     public const string PartyReadyCheckCooldownTicks = "party_ready_check_cooldown_ticks";
     public const string PartyStartCountdownTicks = "party_start_countdown_ticks";
     public const string PartyStartSettleTicks = "party_start_settle_ticks";
+    public const string PartyStartHandOffTicks = "party_start_handoff_ticks";
+    public const string Dungeons = "dungeons";
+    public const string LinkPort = "link_port";
+    public const string DungeonFirstPort = "dungeon_first_port";
+    public const string DungeonLastPort = "dungeon_last_port";
+    public const string MaxDungeons = "max_dungeons";
+    public const string DungeonStartTimeoutTicks = "dungeon_start_timeout_ticks";
+    public const string DungeonTokenExpiryTicks = "dungeon_token_expiry_ticks";
+    public const string DungeonExitTimeoutTicks = "dungeon_exit_timeout_ticks";
+    public const string DungeonEndTimeoutTicks = "dungeon_end_timeout_ticks";
+    public const string DungeonAddress = "dungeon_address";
 
     private static readonly string[] Known =
     [
@@ -141,6 +173,8 @@ public static class ServerConfigReader
         MaxRequestsPerSecond, ChatMaxChars, ChatLinesPerWindow, ChatWindowTicks, ChatNearbyRange, TradeRange, TradeKeepRange,
         TradeMaxOfferItems, TradeRequestTimeoutTicks, TradeDeclineCooldownTicks, TradePromptCooldownTicks, TradeActionsPerSecond,
         PartyMaxMembers, PartyInviteExpiryTicks, PartyReadyCheckCooldownTicks, PartyStartCountdownTicks, PartyStartSettleTicks,
+        PartyStartHandOffTicks, Dungeons, LinkPort, DungeonFirstPort, DungeonLastPort, MaxDungeons, DungeonStartTimeoutTicks,
+        DungeonTokenExpiryTicks, DungeonExitTimeoutTicks, DungeonEndTimeoutTicks, DungeonAddress,
     ];
 
     /// <summary>
@@ -309,10 +343,11 @@ public static class ServerConfigReader
             if (!ReadInt(root, PartyReadyCheckCooldownTicks, source, notes, out var checkCooldown, rawParties.ReadyCheckCooldownTicks, out error)) return Fail(error);
             if (!ReadInt(root, PartyStartCountdownTicks, source, notes, out var countdown, rawParties.StartCountdownTicks, out error)) return Fail(error);
             if (!ReadInt(root, PartyStartSettleTicks, source, notes, out var settle, rawParties.StartSettleTicks, out error)) return Fail(error);
+            if (!ReadInt(root, PartyStartHandOffTicks, source, notes, out var handOff, rawParties.StartHandOffTicks, out error)) return Fail(error);
             rawParties = rawParties with
             {
                 MaxMembers = partySize, InviteExpiryTicks = inviteExpiry, ReadyCheckCooldownTicks = checkCooldown, StartCountdownTicks = countdown,
-                StartSettleTicks = settle,
+                StartSettleTicks = settle, StartHandOffTicks = handOff,
             };
             var parties = rawParties.Sanitized();
             Note(PartyMaxMembers, rawParties.MaxMembers, parties.MaxMembers);
@@ -320,6 +355,42 @@ public static class ServerConfigReader
             Note(PartyReadyCheckCooldownTicks, rawParties.ReadyCheckCooldownTicks, parties.ReadyCheckCooldownTicks);
             Note(PartyStartCountdownTicks, rawParties.StartCountdownTicks, parties.StartCountdownTicks);
             Note(PartyStartSettleTicks, rawParties.StartSettleTicks, parties.StartSettleTicks);
+            Note(PartyStartHandOffTicks, rawParties.StartHandOffTicks, parties.StartHandOffTicks);
+
+            if (!ReadBool(root, Dungeons, source, notes, out var dungeons, false, out error)) return Fail(error);
+            if (!ReadInt(root, LinkPort, source, notes, out var linkPort, OnlinePorts.DefaultLinkPort, out error)) return Fail(error);
+            if (linkPort is < 1 or > 65535) return Fail($"{source}: {LinkPort} {linkPort} is not a port (1 to 65535)");
+            var rawInstances = new Instances.InstanceLimits();
+            if (!ReadInt(root, DungeonFirstPort, source, notes, out var firstPort, rawInstances.FirstPort, out error)) return Fail(error);
+            if (!ReadInt(root, DungeonLastPort, source, notes, out var lastPort, rawInstances.LastPort, out error)) return Fail(error);
+            if (!ReadInt(root, MaxDungeons, source, notes, out var maxDungeons, rawInstances.MaxInstances, out error)) return Fail(error);
+            if (!ReadInt(root, DungeonStartTimeoutTicks, source, notes, out var startTimeout, rawInstances.StartTimeoutTicks, out error)) return Fail(error);
+            if (!ReadInt(root, DungeonTokenExpiryTicks, source, notes, out var tokenExpiry, rawInstances.TokenExpiryTicks, out error)) return Fail(error);
+            if (!ReadInt(root, DungeonExitTimeoutTicks, source, notes, out var exitTimeout, rawInstances.ExitTimeoutTicks, out error)) return Fail(error);
+            rawInstances = new Instances.InstanceLimits
+            {
+                FirstPort = firstPort, LastPort = lastPort, MaxInstances = maxDungeons, StartTimeoutTicks = startTimeout,
+                TokenExpiryTicks = tokenExpiry, ExitTimeoutTicks = exitTimeout,
+            };
+            var instances = rawInstances.Sanitized();
+            Note(DungeonFirstPort, rawInstances.FirstPort, instances.FirstPort);
+            Note(DungeonLastPort, rawInstances.LastPort, instances.LastPort);
+            Note(MaxDungeons, rawInstances.MaxInstances, instances.MaxInstances);
+            Note(DungeonStartTimeoutTicks, rawInstances.StartTimeoutTicks, instances.StartTimeoutTicks);
+            Note(DungeonTokenExpiryTicks, rawInstances.TokenExpiryTicks, instances.TokenExpiryTicks);
+            Note(DungeonExitTimeoutTicks, rawInstances.ExitTimeoutTicks, instances.ExitTimeoutTicks);
+            // Checked whether or not dungeons are on, so turning them on later can't meet a clash the file always had.
+            if (linkPort == port) return Fail($"{source}: {LinkPort} {linkPort} is the game port; give the control link its own port");
+            if (port >= instances.FirstPort && port <= instances.LastPort)
+                return Fail($"{source}: the game port {port} is inside the dungeon ports {instances.FirstPort} to {instances.LastPort}");
+            if (linkPort >= instances.FirstPort && linkPort <= instances.LastPort)
+                return Fail($"{source}: {LinkPort} {linkPort} is inside the dungeon ports {instances.FirstPort} to {instances.LastPort}");
+            if (!ReadInt(root, DungeonEndTimeoutTicks, source, notes, out var endRaw, Dungeon.DungeonPlayers.DefaultEndTimeoutTicks, out error)) return Fail(error);
+            var endTimeout = Clamp(endRaw, Dungeon.DungeonPlayers.DefaultEndTimeoutTicks, 1, Instances.InstanceLimits.MaxTicks);
+            Note(DungeonEndTimeoutTicks, endRaw, endTimeout);
+            if (!ReadText(root, DungeonAddress, source, notes, out var dungeonAddress, "", out error)) return Fail(error);
+            if (System.Text.Encoding.UTF8.GetByteCount(dungeonAddress ?? "") > Protocol.DungeonHandoffMessage.MaxAddressBytes)
+                return Fail($"{source}: {DungeonAddress} is longer than {Protocol.DungeonHandoffMessage.MaxAddressBytes} bytes");
 
             return new ServerConfigResult(new ServerConfig
             {
@@ -328,6 +399,11 @@ public static class ServerConfigReader
                 Chat = chat,
                 Trade = trade,
                 Parties = parties,
+                Dungeons = dungeons,
+                LinkPort = linkPort,
+                Instances = instances,
+                DungeonAddress = dungeonAddress ?? "",
+                DungeonEndTimeoutTicks = endTimeout,
                 Port = port,
                 BindAddress = bind!,
                 BackendUrl = url,
@@ -377,6 +453,24 @@ public static class ServerConfigReader
         }
         if (e.ValueKind == JsonValueKind.Number && e.TryGetInt32(out value)) return true;
         error = $"{source}: {name} must be a whole number";
+        return false;
+    }
+
+    private static bool ReadBool(JsonElement root, string name, string source, List<string> notes, out bool value, bool fallback, out string error)
+    {
+        error = "";
+        value = fallback;
+        if (!root.TryGetProperty(name, out var e) || e.ValueKind == JsonValueKind.Null)
+        {
+            notes.Add($"{source}: no {name}; using {(fallback ? "true" : "false")}");
+            return true;
+        }
+        if (e.ValueKind is JsonValueKind.True or JsonValueKind.False)
+        {
+            value = e.GetBoolean();
+            return true;
+        }
+        error = $"{source}: {name} must be true or false";
         return false;
     }
 

@@ -56,7 +56,7 @@ public static class JoinRetry
         JoinEnd.CouldNotConnect => true,
         JoinEnd.Goodbye => goodbye is DisconnectReason.ServerShutdown or DisconnectReason.ServerFull or DisconnectReason.HandshakeTimeout,
         JoinEnd.JoinRefused => refusal is JoinRefusal.ServerStarting or JoinRefusal.ServerStopping or JoinRefusal.CheckUnavailable
-            or JoinRefusal.CharacterUnavailable,
+            or JoinRefusal.CharacterUnavailable or JoinRefusal.InDungeon,
         // A timed-out join already waited its 30 s; a version refusal needs an update; a drop mid-join is left to the player.
         _ => false,
     };

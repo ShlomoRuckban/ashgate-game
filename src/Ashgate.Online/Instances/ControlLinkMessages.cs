@@ -27,6 +27,8 @@ public static class ControlLink
         new MessageType(MessageKind.PartyChatLine, PartyChatLine.MaxBytes, MessageDirection.Both, PartyChatLine.Read),
         new MessageType(MessageKind.DropPlayer, DropPlayer.MaxBytes, MessageDirection.ServerToClient, DropPlayer.Read),
         new MessageType(MessageKind.ShuttingDown, ShuttingDown.MaxBytes, MessageDirection.Both, ShuttingDown.Read),
+        new MessageType(MessageKind.StoreCall, StoreCallMessage.MaxBytes, MessageDirection.ClientToServer, StoreCallMessage.Read),
+        new MessageType(MessageKind.StoreAnswer, StoreAnswerMessage.MaxBytes, MessageDirection.ServerToClient, StoreAnswerMessage.Read),
     ]);
 }
 

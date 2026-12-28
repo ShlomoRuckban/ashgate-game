@@ -41,6 +41,12 @@ public enum JoinRefusal : byte
 
     /// <summary>The character's stored data is something the backend never accepts back, so its saves could never go through.</summary>
     CantBeSaved = 11,
+
+    /// <summary>A dungeon holds the character (it just left for one or is coming back from one); try again shortly.</summary>
+    InDungeon = 12,
+
+    /// <summary>A dungeon join's token is wrong, used already, out of time, or for a character not on that dungeon's roster.</summary>
+    BadToken = 13,
 }
 
 /// <summary>

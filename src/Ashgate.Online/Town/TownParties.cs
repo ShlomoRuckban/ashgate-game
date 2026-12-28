@@ -114,6 +114,9 @@ public sealed class TownParties
         _invitesTo.Remove(playerId);
     }
 
+    /// <summary>Sends what registry calls made elsewhere (the dungeon handoff, a cancel) decided.</summary>
+    public void Flush(long tick) => Drain(tick);
+
     /// <summary>Sweeps invites that ran out (each sends its notices).</summary>
     public void Update(long tick)
     {
@@ -322,9 +325,11 @@ public sealed class TownParties
         return new PartyStateMessage(party, Registry.LeaderOf(party), phase, phase == PartyPhase.Open ? 0 : Registry.StartIdOf(player), members);
     }
 
+    // A member whose lease is moving to a dungeon still hears how its start ends.
     private void SendTo(long player, IMessage message)
     {
-        if (OnlineLease(player) is { PeerId: { } peer }) _sends.Add(new TownChatSend(peer, message));
+        if (_joins.Leases.FirstOrDefault(l => l is { State: LeaseState.Online or LeaseState.Moving or LeaseState.Moved, PeerId: not null } && l.PlayerId == player)
+            is { PeerId: { } peer }) _sends.Add(new TownChatSend(peer, message));
     }
 
     // Every player in a party or an invite joined here, so a missing name is a bug: logged, and shown as the id.

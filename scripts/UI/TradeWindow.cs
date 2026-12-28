@@ -381,7 +381,7 @@ public partial class TradeWindow : GatedPanel
     }
 
     /// <summary>The Accept or Decline button of <paramref name="name"/>'s prompt, or null.</summary>
-    public Button? PromptButton(string name, bool accept) =>
+    public Button? PromptButton(string name, bool accept) => _prompts.All(p => p.Name != name) || !PromptPanel.Visible ? null :
         _promptBox.GetNodeOrNull<HBoxContainer>($"Prompt_{name}")?.GetNodeOrNull<Button>(accept ? "Accept" : "Decline");
 
     // Redrawn only when the view or the bag changed.

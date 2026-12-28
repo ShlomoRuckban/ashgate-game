@@ -1,0 +1,73 @@
+#if DEBUG
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Ashgate.Online.Diagnostics;
+using Godot;
+
+namespace Ashgate.Online;
+
+/// <summary>
+/// Debug builds only: a dungeon process's test routines, written to its standard input as <c>routine &lt;name&gt; [args]</c> (the
+/// town relays them with its <c>dungeon_routine</c> routine). Answers one line, <c>[dungeon] routine &lt;name&gt; ok|failed ...</c>.
+/// </summary>
+public static class DungeonRoutines
+{
+    public const string ReplyPrefix = "[dungeon] routine";
+
+    public static readonly IReadOnlyDictionary<string, Func<DungeonServer, string[], string>> All =
+        new Dictionary<string, Func<DungeonServer, string[], string>>(StringComparer.Ordinal)
+        {
+            // Sends the player playing <character id> back to the town (until the Leave run exists): saved, reported, then the goodbye.
+            ["send_back"] = (server, args) =>
+            {
+                var players = server.Players ?? throw new InvalidOperationException("the dungeon has no players yet");
+                if (args.Length != 1 || !Guid.TryParse(args[0], out var id)) throw new ArgumentException("expected one character id");
+                var player = players.Players.FirstOrDefault(p => p.CharacterId == id) ?? throw new InvalidOperationException($"character {id} isn't in the dungeon");
+                return players.SendBack(player.PlayerId) ? $"{player.PlayerId}" : throw new InvalidOperationException($"character {id} is leaving already");
+            },
+            // "add_exp <character id> <amount>": "<level> <exp>" after the gain, as the town's routine.
+            ["add_exp"] = (server, args) =>
+            {
+                var players = server.Players ?? throw new InvalidOperationException("the dungeon has no players yet");
+                if (args.Length != 2 || !Guid.TryParse(args[0], out var id) || !long.TryParse(args[1], out var amount))
+                    throw new ArgumentException("expected <character id> <amount>");
+                var player = players.Players.FirstOrDefault(p => p.CharacterId == id) ?? throw new InvalidOperationException($"character {id} isn't in the dungeon");
+                if (player.Player.AddExp(amount) is null) throw new InvalidOperationException("refused: the player is leaving");
+                return $"{player.Player.Level.Level} {player.Player.Level.Exp}";
+            },
+            // The run ended; the end timeout starts.
+            ["end_run"] = (server, _) =>
+            {
+                var players = server.Players ?? throw new InvalidOperationException("the dungeon has no players yet");
+                players.RunEnded(server.Tick);
+                return $"{players.EndTimeoutTicks}";
+            },
+            // "<ready> <players> <leaving>": joins taken, players in, and those leaving.
+            ["players"] = (server, _) =>
+            {
+                var players = server.Players ?? throw new InvalidOperationException("the dungeon has no players yet");
+                return $"{(players.Ready ? 1 : 0)} {players.Players.Count} {players.Players.Count(p => p.Leaving)}";
+            },
+        };
+
+    public static void Run(DungeonServer server, string line)
+    {
+        var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var name = parts.Length > 0 ? parts[0] : "";
+        if (!All.TryGetValue(name, out var routine))
+        {
+            GD.Print($"{ReplyPrefix} {LogText.Clean(name)} failed unknown routine (known: {string.Join(", ", All.Keys)})");
+            return;
+        }
+        try
+        {
+            GD.Print($"{ReplyPrefix} {name} ok {routine(server, parts[1..])}");
+        }
+        catch (Exception e)
+        {
+            GD.Print($"{ReplyPrefix} {name} failed {e.GetType().Name}: {LogText.Clean(e.Message)}");
+        }
+    }
+}
+#endif

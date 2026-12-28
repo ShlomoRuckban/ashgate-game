@@ -34,7 +34,7 @@ public class JoinRetryTests
     [Fact]
     public void Only_refusals_that_can_pass_are_retried()
     {
-        var retried = new[] { JoinRefusal.ServerStarting, JoinRefusal.ServerStopping, JoinRefusal.CheckUnavailable, JoinRefusal.CharacterUnavailable };
+        var retried = new[] { JoinRefusal.ServerStarting, JoinRefusal.ServerStopping, JoinRefusal.CheckUnavailable, JoinRefusal.CharacterUnavailable, JoinRefusal.InDungeon };
         foreach (var refusal in Enum.GetValues<JoinRefusal>())
             Assert.Equal(retried.Contains(refusal), JoinRetry.ShouldRetry(1, JoinEnd.JoinRefused, refusal: refusal));
     }

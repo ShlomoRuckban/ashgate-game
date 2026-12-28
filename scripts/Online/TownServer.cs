@@ -61,6 +61,9 @@ public partial class TownServer : Node
     private TownTrades? _trades;
     private TownParties? _parties;
     private ArchwayArea? _archway;
+    private TownDungeons? _dungeons;
+    private DungeonProcesses? _processes;
+    private ControlLinkPeer? _linkPeer;
     private GameServerBackendClient? _backend;
     private readonly System.Diagnostics.Stopwatch _presenceWatch = new();
 
@@ -137,6 +140,12 @@ public partial class TownServer : Node
 
     /// <summary>The town's parties; null until the server started.</summary>
     public TownParties? Parties => _parties;
+
+    /// <summary>The town's dungeons; null until the server started, or with dungeons off.</summary>
+    public TownDungeons? Dungeons => _dungeons;
+
+    /// <summary>The dungeon processes; null with dungeons off.</summary>
+    public DungeonProcesses? DungeonProcesses => _processes;
 
     // Expired invites are swept this often (a quarter second), not every tick: an accept after the expiry is refused anyway.
     private const int PartySweepTicks = 15;
@@ -253,6 +262,20 @@ public partial class TownServer : Node
         GD.Print($"{Tag} dungeon starts: countdown {registry.Limits.StartCountdownTicks} ticks, saves settle within {registry.Limits.StartSettleTicks} ticks, "
             + $"ready checks at most every {registry.Limits.ReadyCheckCooldownTicks} ticks"
             + (_archway is { } a ? FormattableString.Invariant($"; archway x {a.MinX:0.##}..{a.MaxX:0.##}, z {a.MinZ:0.##}..{a.MaxZ:0.##}") : ""));
+        if (config.Dungeons)
+        {
+            var instances = config.Instances;
+            _linkPeer = ControlLinkPeer.Listen(config.LinkPort, instances.MaxInstances + 1, out var linkError);
+            if (_linkPeer is null) return linkError;
+            _processes = new DungeonProcesses(config.LinkPort, OnlineArgs.HasConfig(args) ? source : null);
+            // With the memory store the dungeons read and save through this town, so there is one store and one log.
+            var served = store is MemoryCharacterStore ? new StoreLinkServer(store) : null;
+            _dungeons = new TownDungeons(_joins, _parties, _processes, instances, served, config.DungeonAddress, line => GD.Print($"{Tag} {line}"),
+                error: line => GD.PushError($"{Tag} {line}"));
+            GD.Print($"{Tag} dungeons: ports {instances.FirstPort}..{instances.LastPort}, up to {instances.MaxInstances} at once, control link on "
+                + $"127.0.0.1:{config.LinkPort}, starts hand off within {registry.Limits.StartHandOffTicks} ticks");
+        }
+        else GD.Print($"{Tag} dungeons: off (a start ends at its countdown)");
 
         _log = new RefusedPacketLog(line => GD.Print($"{Tag} {line}"));
         _registry = new PeerRegistry(config.Limits, DataVersion.Current, _log);
@@ -288,8 +311,10 @@ public partial class TownServer : Node
         }
         foreach (var id in _dropped) Forget(id);
         _dropped.Clear();
+        PumpDungeons();
         _joins!.Update(_tick);
         ApplyJoinEvents();
+        SendDungeons();
         _trades!.Update(_tick);
         SendTrades();
         if (_stopTick is null) SendPresence();
@@ -337,6 +362,7 @@ public partial class TownServer : Node
             _peer.PeerDisconnected -= OnPeerDisconnected;
             _peer.Close();
         }
+        _linkPeer?.Dispose();
         if (_joins is not null) _joins.Saves.Alerted -= OnSaveAlert;
         _joins?.Dispose();
         _backend?.Dispose();
@@ -344,7 +370,7 @@ public partial class TownServer : Node
     }
 
     /// <summary>The level curve and the Warrior's skills as the game loads them, so characters load by the rules the client plays by.</summary>
-    private static CharacterRules Rules()
+    internal static CharacterRules Rules()
     {
         var skills = SkillCatalog.Current;
         return new CharacterRules(skills.Levels, new Dictionary<CharacterClass, ClassRules>
@@ -388,7 +414,9 @@ public partial class TownServer : Node
         _signalsAtStop = _console!.SignalCount;
         _peer!.RefuseNewConnections = true;
         _joins.BeginShutdown(_tick);
+        _dungeons?.BeginShutdown();
         ApplyJoinEvents();
+        SendDungeons();
         foreach (var id in new List<int>(_registry.PeerIds)) Apply(id, _registry.Leave(id, DisconnectReason.ServerShutdown, _tick));
         // Characters held until restart aren't saved by the stop, so they aren't counted as waited for.
         var waiting = _joins.Leases.Count(l => l.State == LeaseState.Leaving);
@@ -422,6 +450,7 @@ public partial class TownServer : Node
     {
         foreach (var e in _joins!.TakeEvents())
         {
+            _dungeons?.Observe(e);
             switch (e)
             {
                 case PlayerJoined joined:
@@ -461,11 +490,13 @@ public partial class TownServer : Node
                     else Apply(kicked.PeerId, _registry.Leave(kicked.PeerId, kicked.Reason, _tick));
                     break;
                 case PlayerDeparted departed:
-                    GD.Print($"{Tag} player {departed.Lease.PlayerId} left the town; saving character {departed.Lease.CharacterId}");
+                    GD.Print($"{Tag} player {departed.Lease.PlayerId} left the town; "
+                        + (departed.ToDungeon ? "its character is the dungeon's" : $"saving character {departed.Lease.CharacterId}"));
                     _presence!.Leave(departed.Lease.PlayerId);
                     _chat!.Leave(departed.Lease.PlayerId);
                     _trades!.Leave(departed.Lease.PlayerId);
-                    _parties!.Departed(departed.Lease.PlayerId, _tick);
+                    // Gone to a dungeon, the player stays in its party; the dungeon's release tells the party it left.
+                    if (!departed.ToDungeon) _parties!.Departed(departed.Lease.PlayerId, _tick);
                     SendParties();
                     if (Players.GetNodeOrNull(TownPlayer.NodeName(departed.Lease.PlayerId)) is { } node)
                     {
@@ -473,12 +504,41 @@ public partial class TownServer : Node
                         node.QueueFree();
                     }
                     break;
+                case LeaseMoved moved:
+                    GD.Print($"{Tag} character {moved.Lease.CharacterId} (player {moved.Lease.PlayerId}) saved and moved to its dungeon");
+                    break;
                 case LeaseEnded ended:
                     GD.Print($"{Tag} character {ended.Lease.CharacterId} (player {ended.Lease.PlayerId}) "
                         + (ended.Saved ? "saved and let go" : $"not saved: {ended.Problem}{(ended.Lease.State == LeaseState.Held ? "; held until the server restarts" : "")}"));
                     break;
             }
         }
+    }
+
+    /// <summary>The control link's connects, packets and closes, the dungeon processes' output and exits, and the instances' timeouts.</summary>
+    private void PumpDungeons()
+    {
+        if (_dungeons is null || _linkPeer is null || _processes is null) return;
+        _linkPeer.Poll(_dungeons.LinkConnected, (id, packet) => _dungeons.LinkPacket(id, packet, _tick), _dungeons.LinkClosed);
+        _processes.Pump();
+        foreach (var id in _processes.TakeExited()) _dungeons.ProcessExited(id, _tick);
+        _dungeons.Update(_tick);
+    }
+
+    /// <summary>What the dungeons decided: control-link messages and closes, handoffs, and goodbyes for starts that failed after the move.</summary>
+    private void SendDungeons()
+    {
+        if (_dungeons is null || _linkPeer is null) return;
+        foreach (var (link, message) in _dungeons.TakeLinkSends())
+            if (!_linkPeer.Send(link, message, out var error)) GD.Print($"{Tag} control link {link}: {message.Kind} not sent ({error})");
+        foreach (var link in _dungeons.TakeLinkCloses()) _linkPeer.CloseLater(link);
+        foreach (var send in _dungeons.TakeSends()) Send(send.PeerId, send.Message);
+        foreach (var (peer, reason) in _dungeons.TakeKicks())
+        {
+            if (_registry!.StateOf(peer) is null) _joins!.Leave(peer, _tick);
+            else Apply(peer, _registry.Leave(peer, reason, _tick));
+        }
+        SendParties();
     }
 
     // A resumed lease (a newer join for the same character) keeps the node it has.

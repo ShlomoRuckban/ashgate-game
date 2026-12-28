@@ -28,8 +28,9 @@ public sealed class TownStarts
         public long? CountdownEnd { get; set; }
         public long? SettleDeadline { get; set; }
         public Guid[] Saving { get; set; } = [];
-        /// <summary><see cref="Launch"/> took it: what follows (the handoff or a cancel) is no longer this class's.</summary>
+        /// <summary><see cref="Launch"/> took it: what follows (the handoff or a cancel) is whoever took it's, until <see cref="HandOffDeadline"/>.</summary>
         public bool HandedOn { get; set; }
+        public long HandOffDeadline { get; set; }
     }
 
     private readonly TownJoins _joins;
@@ -55,6 +56,12 @@ public sealed class TownStarts
     /// whoever took it), or the reason to cancel it for. Unset, every launch is cancelled with <see cref="PartyReason.DungeonUnavailable"/>.
     /// </summary>
     public Func<long, long, IReadOnlyList<long>, PartyReason?>? Launch { get; set; }
+
+    /// <summary>
+    /// A start <see cref="Launch"/> took was cancelled (by its taker, a leave or disconnect, or the hand-off deadline), with the
+    /// start id: whoever took it stops what it began.
+    /// </summary>
+    public Action<long>? HandedOnCancelled { get; set; }
 
     /// <summary>Starts running (a ready check, a countdown or a launch).</summary>
     public int Running => _starts.Count;
@@ -106,6 +113,7 @@ public sealed class TownStarts
                 break;
             case PartyEventKind.StartCancelled or PartyEventKind.HandedOff when _starts.Remove(e.StartId, out var ended):
                 foreach (var player in ended.Frozen) LeaseOf(player)?.Player.Thaw(FreezeReason.DungeonStart);
+                if (e.Kind == PartyEventKind.StartCancelled && ended.HandedOn) HandedOnCancelled?.Invoke(e.StartId);
                 break;
         }
     }
@@ -151,7 +159,12 @@ public sealed class TownStarts
 
     private void Settle(Start start, long tick)
     {
-        if (start.HandedOn) return;
+        if (start.HandedOn)
+        {
+            // Whoever took it never handed it off or cancelled it (a dungeon that never reported ready, a fault on the way).
+            if (tick >= start.HandOffDeadline) Cancel(start, PartyReason.DungeonUnavailable, tick, "the dungeon didn't take it in time");
+            return;
+        }
         if (start.Saving.FirstOrDefault(id => _joins.Saves.StopReason(id) is not null) is var stopped && stopped != Guid.Empty)
         {
             Cancel(start, PartyReason.SavesNotSettled, tick, $"character {stopped} stopped writing ({_joins.Saves.StopReason(stopped)})");
@@ -162,7 +175,11 @@ public sealed class TownStarts
             var roster = _registry.StartRoster(start.Id);
             var reason = Launch is { } launch ? launch(start.PartyId, start.Id, roster) : PartyReason.DungeonUnavailable;
             if (reason is { } why) Cancel(start, why, tick, "the launch was refused");
-            else start.HandedOn = true;
+            else
+            {
+                start.HandedOn = true;
+                start.HandOffDeadline = tick + _registry.Limits.StartHandOffTicks;
+            }
             return;
         }
         if (tick >= start.SettleDeadline) Cancel(start, PartyReason.SavesNotSettled, tick, "its saves didn't settle in time");

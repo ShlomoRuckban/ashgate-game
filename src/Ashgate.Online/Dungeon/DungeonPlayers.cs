@@ -1,0 +1,370 @@
+using System.Text;
+using Ashgate.Combat.Items;
+using Ashgate.Online.Characters;
+using Ashgate.Online.Instances;
+using Ashgate.Online.Protocol;
+using Ashgate.Online.Requests;
+using Ashgate.Online.Storage;
+using StoreRelease = Ashgate.Online.Storage.CharacterRelease;
+
+namespace Ashgate.Online.Dungeon;
+
+/// <summary>Something the dungeon's glue acts on, from <see cref="DungeonPlayers.TakeEvents"/> in order.</summary>
+public abstract record DungeonEvent;
+
+/// <summary>A join went through: send <see cref="Result"/>, <see cref="Items"/> and <see cref="Skills"/> to <see cref="PeerId"/>.</summary>
+public sealed record DungeonJoined(int PeerId, DungeonPlayer Player, JoinResultMessage Result, ItemStateMessage Items, SkillStateMessage Skills) : DungeonEvent;
+
+/// <summary>A join was refused: send the refusal to <see cref="PeerId"/> and close it.</summary>
+public sealed record DungeonJoinRefused(int PeerId, JoinRefusal Refusal, string Detail) : DungeonEvent;
+
+/// <summary>End <see cref="PeerId"/>'s connection with a goodbye (<see cref="DisconnectReason.ReturnedToTown"/> once its player is saved).</summary>
+public sealed record DungeonKick(int PeerId, DisconnectReason Reason) : DungeonEvent;
+
+/// <summary>A player left the dungeon (its save is out); its node and presence go.</summary>
+public sealed record DungeonPlayerLeft(DungeonPlayer Player) : DungeonEvent;
+
+/// <summary>One player in the dungeon: the character, its one <see cref="ServerPlayer"/> (made once at the join's load), and its connection.</summary>
+public sealed class DungeonPlayer
+{
+    internal DungeonPlayer(CharacterRecord record, ServerPlayer player, int peerId)
+    {
+        Record = record;
+        Player = player;
+        PeerId = peerId;
+    }
+
+    public CharacterRecord Record { get; }
+    public ServerPlayer Player { get; }
+    public Guid CharacterId => Record.CharacterId;
+    public long PlayerId => Record.PlayerId;
+    /// <summary>The connection playing it; null once it left or was sent back.</summary>
+    public int? PeerId { get; internal set; }
+    /// <summary>Leaving: frozen, its last save out; <see cref="PlayerSaved"/> follows once it settled.</summary>
+    public bool Leaving { get; internal set; }
+    /// <summary>Sent back by the dungeon (not a drop): its connection hears <see cref="DisconnectReason.ReturnedToTown"/> once it is saved.</summary>
+    internal bool SentBack { get; set; }
+}
+
+/// <summary>
+/// A dungeon process's players (M8.5b2a), engine-free. The town's roster arrives over the control link; once the dungeon's item
+/// ids started (from the store's next id) it issues one join token per roster character (<see cref="JoinTokens"/>) and reports
+/// ready. A join (<see cref="Join"/>) must carry the character's open token; the character is then read through the store and
+/// loaded under a new player id by the same rules as the town (<see cref="CharacterSaves.TryLoad"/>, one <see cref="ServerPlayer"/>
+/// from the record and the session's generator). A player leaves when the dungeon sends it back (<see cref="SendBack"/>), when its
+/// connection ends (a drop counts as leaving until M8.5d's reconnect window), when the run's end timeout ran out, or when the town
+/// stops: it is frozen and its last save goes out; once that settled the dungeon reports <see cref="PlayerSaved"/>, takes the
+/// character off its roster (<see cref="JoinTokens.Remove"/>) and only then ends a sent-back player's connection. A roster
+/// character whose token ran out unused is let go unloaded and reported saved (the store holds the town's save). A character
+/// whose writes stopped is never reported saved. Once no roster character is left (or only ones that can't be saved) the dungeon
+/// reports <see cref="ShuttingDown"/>, after every <see cref="PlayerSaved"/>, and is <see cref="Done"/>. Driven from the main
+/// thread by <see cref="Update"/>; store calls may complete on any thread. Cost: one pass over the roster per tick (at most
+/// <see cref="InstanceLimits.MaxRoster"/>) plus the save queue's (estimate, unmeasured).
+/// </summary>
+public sealed class DungeonPlayers
+{
+    private readonly ICharacterStore _store;
+    private readonly ItemSession _session;
+    private readonly CharacterRules _rules;
+    private readonly InstanceLimits _limits;
+    private readonly ISecretSource? _secrets;
+    private readonly Action<string>? _log;
+    private readonly List<IMessage> _linkSends = [];
+    private readonly List<DungeonEvent> _events = [];
+    private readonly Dictionary<Guid, DungeonPlayer> _players = [];
+    private readonly Dictionary<int, DungeonPlayer> _byPeer = [];
+    private readonly Dictionary<int, (Guid Character, Task<CharacterReadOutcome> Read)> _loading = [];
+    // Roster characters off the roster now: saved and let go, or never joined.
+    private readonly HashSet<Guid> _released = [];
+    private readonly HashSet<Guid> _unsavable = [];
+    private JoinTokens? _tokens;
+    private RosterMessage? _roster;
+    private Task<BackendClient.BackendResult<BackendClient.NextItemIdResponse>>? _idStart;
+    private long _idRetryAt;
+    private long _nextPlayerId = 1;
+    private long _tick;
+    private long? _runEndedTick;
+    private bool _closing;
+
+    public DungeonPlayers(ICharacterStore store, ItemSession session, CharacterRules rules, InstanceLimits? limits = null, SaveTuning? tuning = null,
+        ISecretSource? secrets = null, Action<string>? log = null)
+    {
+        _store = store ?? throw new ArgumentNullException(nameof(store));
+        _session = session ?? throw new ArgumentNullException(nameof(session));
+        _rules = rules ?? throw new ArgumentNullException(nameof(rules));
+        _limits = (limits ?? new InstanceLimits()).Sanitized();
+        _secrets = secrets;
+        _log = log;
+        Saves = new CharacterSaves(store, tuning, log);
+        Saves.Released += OnReleased;
+    }
+
+    public CharacterSaves Saves { get; }
+
+    /// <summary>The roster the town sent, once linked.</summary>
+    public RosterMessage? Roster => _roster;
+
+    /// <summary>Joins are taken: linked, ids started, the ready report sent.</summary>
+    public bool Ready { get; private set; }
+
+    /// <summary>Ticks from the run's end (<see cref="RunEnded"/>) until everyone still in is saved and the dungeon closes (plan assumption 8: 10 minutes, estimate).</summary>
+    public int EndTimeoutTicks { get; init; } = DefaultEndTimeoutTicks;
+
+    public const int DefaultEndTimeoutTicks = 10 * 60 * 60;
+
+    /// <summary>The players in the dungeon now, leaving ones included.</summary>
+    public IReadOnlyCollection<DungeonPlayer> Players => _players.Values;
+
+    public DungeonPlayer? PlayerOf(int peerId) => _byPeer.GetValueOrDefault(peerId);
+
+    public DungeonPlayer? Find(long playerId) => _players.Values.FirstOrDefault(p => p.PlayerId == playerId);
+
+    /// <summary>Every roster character is let go (or can't be saved), <see cref="ShuttingDown"/> is queued: flush the link and exit.</summary>
+    public bool Done { get; private set; }
+
+    public IReadOnlyList<IMessage> TakeLinkSends() => Take(_linkSends);
+
+    public IReadOnlyList<DungeonEvent> TakeEvents() => Take(_events);
+
+    /// <summary>The town's answer to the link hello. False for a second roster.</summary>
+    public bool Linked(RosterMessage roster)
+    {
+        ArgumentNullException.ThrowIfNull(roster);
+        if (_roster is not null) return false;
+        _roster = roster;
+        _tokens = new JoinTokens(roster.Members.Select(m => m.CharacterId), _limits, _secrets);
+        Log($"roster of {roster.Members.Count} for party {roster.PartyId}");
+        return true;
+    }
+
+    /// <summary><paramref name="peerId"/> asks to join with a token; the answer comes from a later <see cref="Update"/> (a refusal at once).</summary>
+    public void Join(int peerId, JoinDungeonMessage join, long tick)
+    {
+        ArgumentNullException.ThrowIfNull(join);
+        _tick = tick;
+        if (_byPeer.ContainsKey(peerId) || _loading.ContainsKey(peerId))
+        {
+            Refuse(peerId, JoinRefusal.AlreadyJoining, "a second join on the same connection");
+            return;
+        }
+        if (!Ready || _tokens is null || _closing)
+        {
+            Refuse(peerId, _closing ? JoinRefusal.ServerStopping : JoinRefusal.ServerStarting, "the dungeon isn't taking joins");
+            return;
+        }
+        var check = _tokens.TryJoin(join.CharacterId, join.Token, tick);
+        if (check != JoinCheck.Accepted)
+        {
+            Refuse(peerId, JoinRefusal.BadToken, $"character {join.CharacterId}: {check}");
+            return;
+        }
+        var id = join.CharacterId;
+        _loading[peerId] = (id, Run(() => _store.ReadAllAsync(id)));
+    }
+
+    /// <summary>
+    /// The dungeon sends the player back to the town (until M8.5d's Leave run, a test routine): frozen, saved, then
+    /// <see cref="PlayerSaved"/> and the goodbye. False unless it is in the dungeon and not leaving.
+    /// </summary>
+    public bool SendBack(long playerId)
+    {
+        if (Find(playerId) is not { Leaving: false } player) return false;
+        player.SentBack = true;
+        Depart(player);
+        return true;
+    }
+
+    /// <summary><paramref name="peerId"/>'s connection is gone: a join being read is dropped (its token is used), a player leaves.</summary>
+    public void Leave(int peerId, long tick)
+    {
+        _tick = tick;
+        _loading.Remove(peerId);
+        if (!_byPeer.Remove(peerId, out var player)) return;
+        player.PeerId = null;
+        Depart(player);
+    }
+
+    /// <summary>The run ended (cleared or failed); after <see cref="EndTimeoutTicks"/> everyone still in is saved and the dungeon closes.</summary>
+    public void RunEnded(long tick) => _runEndedTick ??= tick;
+
+    /// <summary>The dungeon closes (the town stops, or its link was lost): everyone still in is saved and let go first.</summary>
+    public void Close(string why)
+    {
+        if (_closing) return;
+        _closing = true;
+        Log($"closing: {why}");
+        foreach (var player in _players.Values.Where(p => !p.Leaving).ToList())
+        {
+            player.SentBack = true;
+            Depart(player);
+        }
+        foreach (var peer in _loading.Keys.ToList()) Refuse(peer, JoinRefusal.ServerStopping, "the dungeon is closing");
+        _loading.Clear();
+        // Roster characters never loaded are the town's: nothing of them is here.
+        if (_tokens is not null && _roster is not null)
+            foreach (var m in _roster.Members.Where(m => !_released.Contains(m.CharacterId) && !_players.ContainsKey(m.CharacterId))) LetGoUnloaded(m.CharacterId, "never joined before the dungeon closed");
+    }
+
+    public void Update(long tick)
+    {
+        _tick = tick;
+        StartIds();
+        foreach (var (peer, (character, read)) in _loading.Where(l => l.Value.Read.IsCompleted).ToList())
+        {
+            _loading.Remove(peer);
+            Loaded(peer, character, read);
+        }
+        Saves.Update(tick);
+        if (_tokens is not null && _roster is not null && Ready)
+        {
+            // A roster character whose token ran out unused (dropped before reaching the dungeon) is let go, so it can't hold the instance.
+            foreach (var m in _roster.Members)
+            {
+                var id = m.CharacterId;
+                if (_released.Contains(id) || _players.ContainsKey(id) || _loading.Values.Any(l => l.Character == id)) continue;
+                if (_tokens.ExpiresAt(id) is null || tick >= _tokens.ExpiresAt(id)) LetGoUnloaded(id, "its join token ran out unused");
+            }
+        }
+        if (_runEndedTick is { } ended && tick - ended >= EndTimeoutTicks) Close("the run's end timeout ran out");
+        CheckDone();
+    }
+
+    private void StartIds()
+    {
+        if (Ready || _roster is null || _tokens is null) return;
+        if (_idStart is null)
+        {
+            if (_tick < _idRetryAt) return;
+            _idStart = Run(() => _store.GetNextItemIdAsync());
+        }
+        if (!_idStart.IsCompleted) return;
+        var task = _idStart;
+        _idStart = null;
+        var result = task.IsCompletedSuccessfully ? task.Result : null;
+        if (result is not { IsOk: true, Value.NextId: >= 1 and <= ItemIdAuthority.MaxNext } ok)
+        {
+            _idRetryAt = _tick + Saves.Tuning.IdStartRetryTicks;
+            Log($"the item id start couldn't be read ({result?.ToString() ?? "the call failed"}); trying again in {Saves.Tuning.IdStartRetryTicks} ticks");
+            return;
+        }
+        _session.StartIds(ok.Value!.NextId);
+        var tokens = _roster.Members.Select(m => new JoinTokenEntry(m.CharacterId, _tokens.Issue(m.CharacterId, _tick)!)).ToList();
+        _linkSends.Add(new InstanceReady(tokens));
+        Ready = true;
+        Log($"item ids start at {ok.Value.NextId}; ready, {tokens.Count} join token(s) issued");
+    }
+
+    private void Loaded(int peer, Guid id, Task<CharacterReadOutcome> task)
+    {
+        if (!task.IsCompletedSuccessfully || task.Result.Reads is not { } reads)
+        {
+            var why = task.IsCompletedSuccessfully ? task.Result.Message : task.Exception?.InnerException?.Message ?? "cancelled";
+            Refuse(peer, JoinRefusal.CharacterUnavailable, $"character {id}: the read failed: {why}");
+            // Its token is used: nothing of it is loaded here, so it goes back to the town as stored.
+            LetGoUnloaded(id, "its read failed");
+            return;
+        }
+        if (_closing || reads.Character.Id != id || _players.ContainsKey(id)
+            || reads.Character.Name is not { Length: > 0 } name || Encoding.UTF8.GetByteCount(name) > JoinResultMessage.MaxNameBytes)
+        {
+            Refuse(peer, JoinRefusal.CharacterUnavailable, $"character {id}: the read doesn't match the join, the dungeon is closing, or it is loaded already");
+            if (!_players.ContainsKey(id)) LetGoUnloaded(id, "it couldn't be loaded");
+            return;
+        }
+        var playerId = _nextPlayerId++;
+        if (!Saves.TryLoad(reads, _rules, _session, playerId, out var record, out var problem))
+        {
+            Refuse(peer, problem.StartsWith(CharacterSaves.CantBeSavedPrefix, StringComparison.Ordinal) ? JoinRefusal.CantBeSaved : JoinRefusal.CharacterUnavailable,
+                $"character {id} can't be loaded: {problem}");
+            LetGoUnloaded(id, "it couldn't be loaded");
+            return;
+        }
+        var server = new ServerPlayer(record.Items, record.Progress, record.Tree, record.Skillbar, _session.EnhancementOf(playerId));
+        var player = new DungeonPlayer(record, server, peer);
+        _players[id] = player;
+        _byPeer[peer] = player;
+        Log($"peer {peer} plays character {id} as player {playerId}");
+        _events.Add(new DungeonJoined(peer, player, new JoinResultMessage(JoinRefusal.None, playerId, id, record.Name),
+            PlayerStateMessages.Items(server), PlayerStateMessages.Skills(server)));
+    }
+
+    // Taken before the save, so nothing the player sends after it can change what is stored. A sent-back player keeps its
+    // connection for the goodbye after the save.
+    private void Depart(DungeonPlayer player)
+    {
+        if (player.Leaving) return;
+        player.Leaving = true;
+        player.Player.Freeze(FreezeReason.Leaving);
+        Saves.Release(player.CharacterId);
+        _events.Add(new DungeonPlayerLeft(player));
+        Log($"player {player.PlayerId} leaves the dungeon{(player.SentBack ? " (sent back)" : "")}; saving character {player.CharacterId}");
+    }
+
+    private void OnReleased(StoreRelease release)
+    {
+        if (!_players.TryGetValue(release.CharacterId, out var player)) return;
+        if (!release.Saved)
+        {
+            // Never reported saved: the town gets it back only once this process is gone (and reads the store's last save).
+            _unsavable.Add(release.CharacterId);
+            Log($"character {release.CharacterId} wasn't saved ({release.Problem}); it stays held until the dungeon exits");
+            if (player.PeerId is { } p && player.SentBack) Kick(player, p, DisconnectReason.ProgressNotSaved);
+            return;
+        }
+        _players.Remove(release.CharacterId);
+        Report(release.CharacterId);
+        // The goodbye goes after the report, so the town holds the character again before the client can ask to join it.
+        if (player.PeerId is { } peer) Kick(player, peer, DisconnectReason.ReturnedToTown);
+        Log($"character {release.CharacterId} saved and let go");
+    }
+
+    private void Kick(DungeonPlayer player, int peer, DisconnectReason reason)
+    {
+        _byPeer.Remove(peer);
+        player.PeerId = null;
+        _events.Add(new DungeonKick(peer, reason));
+    }
+
+    private void LetGoUnloaded(Guid id, string why)
+    {
+        if (_released.Contains(id) || _tokens?.OnRoster(id) != true) return;
+        Log($"character {id} let go unloaded: {why}");
+        Report(id);
+    }
+
+    private void Report(Guid id)
+    {
+        _released.Add(id);
+        _linkSends.Add(new PlayerSaved(id));
+        _tokens?.Remove(id);
+    }
+
+    private void CheckDone()
+    {
+        if (Done || _roster is null || !Ready && !_closing) return;
+        if (_loading.Count > 0) return;
+        if (_roster.Members.Any(m => !_released.Contains(m.CharacterId) && !_unsavable.Contains(m.CharacterId))) return;
+        Done = true;
+        _linkSends.Add(new ShuttingDown(ShutdownReason.RunOver));
+        Log($"every roster character is let go{(_unsavable.Count > 0 ? $" ({_unsavable.Count} couldn't be saved)" : "")}; shutting down");
+    }
+
+    private void Refuse(int peer, JoinRefusal refusal, string detail)
+    {
+        Log($"peer {peer} join refused ({refusal}): {detail}");
+        _events.Add(new DungeonJoinRefused(peer, refusal, detail));
+    }
+
+    private void Log(string line) => _log?.Invoke(line);
+
+    // A call that throws at once still gives a task, so its fault is handled like any other.
+    private static async Task<T> Run<T>(Func<Task<T>> call) => await call().ConfigureAwait(false);
+
+    private static T[] Take<T>(List<T> list)
+    {
+        if (list.Count == 0) return [];
+        var taken = list.ToArray();
+        list.Clear();
+        return taken;
+    }
+}

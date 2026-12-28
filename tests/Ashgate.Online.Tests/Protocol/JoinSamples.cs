@@ -8,6 +8,8 @@ internal static class JoinSamples
 {
     public static readonly Guid Character = Guid.Parse("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
 
+    public static readonly string Token = new('k', Ashgate.Online.Instances.Secrets.TextLength);
+
     public static IMessage[] Ordinary =>
     [
         new JoinTownMessage("Kq3v-session_token.43chars-long-xxxxxxxxxxx", Character),
@@ -17,11 +19,18 @@ internal static class JoinSamples
         JoinResultMessage.Refused(JoinRefusal.NotYourCharacter),
         JoinResultMessage.Refused(JoinRefusal.Replaced),
         JoinResultMessage.Refused(JoinRefusal.CantBeSaved),
+        JoinResultMessage.Refused(JoinRefusal.InDungeon),
+        JoinResultMessage.Refused(JoinRefusal.BadToken),
+        new DungeonHandoffMessage("", 24651, Token),
+        new DungeonHandoffMessage("dungeons.example.org", 1, Token),
+        new JoinDungeonMessage(Character, Token),
     ];
 
     public static IMessage[] Largest =>
     [
         new JoinTownMessage(new string('x', PlayerTokenClient.MaxTokenLength), Character),
         new JoinResultMessage(JoinRefusal.None, long.MaxValue, Character, new string('n', JoinResultMessage.MaxNameBytes)),
+        new DungeonHandoffMessage(new string('h', DungeonHandoffMessage.MaxAddressBytes), 65535, Token),
+        new JoinDungeonMessage(Character, Token),
     ];
 }

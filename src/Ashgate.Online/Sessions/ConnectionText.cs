@@ -24,6 +24,8 @@ public static class ConnectionText
         DisconnectReason.CharacterGone => "Your character no longer exists.",
         DisconnectReason.ProgressNotSaved => "Your progress can't be saved right now.",
         DisconnectReason.SaveRefused => "The server can't save this character's data. Ask an admin for help.",
+        DisconnectReason.ReturnedToTown => "You left the dungeon.",
+        DisconnectReason.DungeonFailed => "The dungeon couldn't be started. Enter the world again.",
         DisconnectReason.ClientQuit => "Disconnected.",
         _ => "Disconnected by the server.",
     };
@@ -39,6 +41,8 @@ public static class ConnectionText
         JoinRefusal.ServerStarting => "The server is starting. Try again shortly.",
         JoinRefusal.Replaced => "Your account joined the game from somewhere else.",
         JoinRefusal.CantBeSaved => "The server can't save this character's data. Ask an admin for help.",
+        JoinRefusal.InDungeon => "Your character is still in a dungeon. Try again shortly.",
+        JoinRefusal.BadToken => "The dungeon didn't accept the join. Enter the world again.",
         _ => "The town refused the join.",
     };
 

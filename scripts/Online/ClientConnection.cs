@@ -485,6 +485,16 @@ public partial class ClientConnection : Node
     /// <summary>Test only: sends a join even when one was sent (the town refuses a second join on a joined connection).</summary>
     public void SendJoinAgainForTest(string sessionToken, Guid characterId) => Send(new JoinTownMessage(sessionToken, characterId));
 
+    /// <summary>Test only, until the game follows a handoff: asks a dungeon to join as <paramref name="characterId"/> with its token. Once per connection.</summary>
+    public bool SendJoinDungeonForTest(Guid characterId, string token)
+    {
+        if (Status != ConnectionStatus.Connected || _joinSent) return false;
+        _joinSent = true;
+        _joinSentMs = Time.GetTicksMsec();
+        Send(new JoinDungeonMessage(characterId, token));
+        return true;
+    }
+
     /// <summary>Test only: closes the transport under the client, as a socket error does (no disconnect signal).</summary>
     public void CloseTransportForTest() => _peer?.Close();
 

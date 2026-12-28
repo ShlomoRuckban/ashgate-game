@@ -18,6 +18,15 @@ public enum LeaseState
 
     /// <summary>The leave save can't go through: the character stays held, unchanged and frozen, until the server restarts.</summary>
     Held,
+
+    /// <summary>
+    /// The character leaves for a dungeon (<see cref="TownJoins.MoveOut"/>): frozen, its last town save is out, and the connection
+    /// stays for the handoff. Not saved, it turns <see cref="Held"/>.
+    /// </summary>
+    Moving,
+
+    /// <summary>Saved and let go to a dungeon: the connection is about to leave for it, and the lease goes with the connection.</summary>
+    Moved,
 }
 
 /// <summary>
@@ -76,8 +85,17 @@ public sealed record JoinRefused(int PeerId, JoinResultMessage Result, string De
 /// </summary>
 public sealed record PeerKicked(int PeerId, DisconnectReason Reason) : TownEvent;
 
-/// <summary>The player left the town (its node goes); its leave save is out, and <see cref="LeaseEnded"/> follows once it settled.</summary>
-public sealed record PlayerDeparted(TownLease Lease) : TownEvent;
+/// <summary>
+/// The player left the town (its node goes); its leave save is out, and <see cref="LeaseEnded"/> follows once it settled.
+/// <see cref="ToDungeon"/>: it left for a dungeon (the lease moved or is moving), not out of the game.
+/// </summary>
+public sealed record PlayerDeparted(TownLease Lease, bool ToDungeon = false) : TownEvent;
+
+/// <summary>
+/// A lease given to <see cref="TownJoins.MoveOut"/> was saved and let go: the character is the dungeon's now. The connection
+/// (still attached unless it already closed) gets the dungeon's address and token next.
+/// </summary>
+public sealed record LeaseMoved(TownLease Lease) : TownEvent;
 
 /// <summary>
 /// A lease ended: saved and let go (<see cref="Saved"/>), the character deleted meanwhile, or (with <see cref="LeaseState.Held"/>)
@@ -170,6 +188,9 @@ public sealed class TownJoins : IDisposable
     }
 
     public CharacterSaves Saves { get; }
+
+    /// <summary>Whether a dungeon holds the character (the instance manager's holders); a join for one is refused <see cref="JoinRefusal.InDungeon"/>.</summary>
+    public Func<Guid, bool>? HeldByDungeon { get; set; }
 
     /// <summary>The caps on joins in force (sanitized).</summary>
     public JoinLimits Limits => _limits;
@@ -329,6 +350,21 @@ public sealed class TownJoins : IDisposable
         Add(new JoinRefused(peerId, JoinResultMessage.Refused(JoinRefusal.CheckUnavailable), detail));
     }
 
+    /// <summary>
+    /// The character leaves for a dungeon (the start's saves settled and its instance is ready): its player is frozen
+    /// (<see cref="FreezeReason.Leaving"/>), its last town save goes out and it is let go once that settled (#258's order);
+    /// <see cref="LeaseMoved"/> follows, or a not-saved <see cref="LeaseEnded"/> (the lease then stays <see cref="LeaseState.Held"/>
+    /// with its connection, frozen). The connection stays attached until it leaves. False unless the lease is online with a connection.
+    /// </summary>
+    public bool MoveOut(Guid characterId)
+    {
+        if (!_leases.TryGetValue(characterId, out var lease) || lease is not { State: LeaseState.Online, PeerId: not null }) return false;
+        lease.State = LeaseState.Moving;
+        lease.Player.Freeze(FreezeReason.Leaving);
+        Saves.Release(characterId);
+        return true;
+    }
+
     /// <summary>The server stops: joins being checked are refused, every lease's player is frozen and saved (<see cref="ShutdownDone"/> says when it settled).</summary>
     public void BeginShutdown(long tick)
     {
@@ -417,6 +453,12 @@ public sealed class TownJoins : IDisposable
 
         // Refused before anything is replaced, so a join for a held character can't take the account's online one away.
         _leases.TryGetValue(pending.CharacterId, out var held);
+        if (held is { State: LeaseState.Moving or LeaseState.Moved } || (held is null && HeldByDungeon?.Invoke(pending.CharacterId) == true))
+        {
+            Drop(pending);
+            Refuse(pending.PeerId, JoinRefusal.InDungeon, $"character {pending.CharacterId} is held by a dungeon");
+            return;
+        }
         if (held is { State: LeaseState.Held } || (held is { State: LeaseState.Leaving } && !Saves.CanKeepHeld(held.CharacterId)))
         {
             Drop(pending);
@@ -533,9 +575,17 @@ public sealed class TownJoins : IDisposable
     // Taken before the save, so a request handled after it can't change what is stored.
     private void Depart(TownLease lease)
     {
+        var hadPeer = lease.PeerId is not null;
         if (lease.PeerId is { } peer) _byPeer.Remove(peer);
         lease.PeerId = null;
         if (_online.TryGetValue(lease.Account.AccountId, out var online) && ReferenceEquals(online, lease)) _online.Remove(lease.Account.AccountId);
+        // A moved lease ends with its connection; a moving one ends when its release settles (OnReleased).
+        if (lease.State is LeaseState.Moving or LeaseState.Moved && hadPeer)
+        {
+            if (lease.State == LeaseState.Moved) _leases.Remove(lease.CharacterId);
+            Add(new PlayerDeparted(lease, ToDungeon: true));
+            return;
+        }
         if (lease.State != LeaseState.Online) return;
         lease.State = LeaseState.Leaving;
         lease.Player.Freeze(FreezeReason.Leaving);
@@ -546,11 +596,35 @@ public sealed class TownJoins : IDisposable
     private void OnReleased(CharacterRelease release)
     {
         if (!_leases.TryGetValue(release.CharacterId, out var lease)) return;
+        if (lease.State == LeaseState.Moving && release.Saved)
+        {
+            // Its connection may have closed meanwhile; then nothing waits for the handoff and the lease ends here.
+            if (lease.PeerId is null) _leases.Remove(release.CharacterId);
+            else lease.State = LeaseState.Moved;
+            Add(new LeaseMoved(lease));
+            return;
+        }
+        if (lease.State == LeaseState.Moving && !Saves.IsHeld(release.CharacterId) && lease.PeerId is { } moving)
+        {
+            // Deleted meanwhile: its connection is told and closed, as an online player's is.
+            _byPeer.Remove(moving);
+            lease.PeerId = null;
+            if (_online.TryGetValue(lease.Account.AccountId, out var on) && ReferenceEquals(on, lease)) _online.Remove(lease.Account.AccountId);
+            Kick(moving, DisconnectReason.CharacterGone);
+        }
         if (release.Saved || !Saves.IsHeld(release.CharacterId))
         {
             _leases.Remove(release.CharacterId);
             Add(new LeaseEnded(lease, release.Saved, release.Problem));
             return;
+        }
+        if (lease.State == LeaseState.Moving && lease.PeerId is { } stuck)
+        {
+            // Its handoff won't come: the connection is told and closed instead of waiting frozen in town.
+            _byPeer.Remove(stuck);
+            lease.PeerId = null;
+            if (_online.TryGetValue(lease.Account.AccountId, out var on) && ReferenceEquals(on, lease)) _online.Remove(lease.Account.AccountId);
+            Kick(stuck, DisconnectReason.ProgressNotSaved);
         }
         // Not saved and still held: the frozen player stays, so a rejoin can't load a second copy over it.
         lease.State = LeaseState.Held;

@@ -37,6 +37,10 @@ public enum InstanceFailure
     ExitTimeout,
     /// <summary>The instance held nobody for the exit timeout and never announced its shutdown.</summary>
     EmptyTimeout,
+    /// <summary>The town cancelled the start it was for before the handoff (a leave, a save that didn't go through, the hand-off deadline).</summary>
+    StartCancelled,
+    /// <summary>Its process couldn't be started, or stopped on its own before the town expected it.</summary>
+    ProcessFailed,
 }
 
 /// <summary>One roster member as the dungeon needs it: the character, its account's role (taken at join) and whether it is muted.</summary>

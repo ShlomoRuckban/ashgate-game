@@ -1,0 +1,318 @@
+using Ashgate.Online.Instances;
+using Ashgate.Online.Parties;
+using Ashgate.Online.Protocol;
+using Ashgate.Online.Requests;
+using Ashgate.Online.Storage;
+using Ashgate.Online.Tests.Instances;
+using Ashgate.Online.Town;
+
+namespace Ashgate.Online.Tests.Town;
+
+/// <summary>The town's dungeons: a settled start launches an instance, its ready report moves the leases, then the handoff; every way it fails.</summary>
+public class TownDungeonsTests
+{
+    private const int Countdown = 10;
+    private const int Settle = 120;
+    private const int StartTimeout = 200;
+    private const int Link = 7;
+
+    private sealed class Launcher : IDungeonLauncher
+    {
+        public List<DungeonInstance> Started { get; } = [];
+
+        public List<long> Stopped { get; } = [];
+
+        public bool Refuse { get; set; }
+
+        public bool Start(DungeonInstance instance, out string? error)
+        {
+            error = Refuse ? "refused by the test" : null;
+            if (!Refuse) Started.Add(instance);
+            return !Refuse;
+        }
+
+        public void Stop(long instanceId) => Stopped.Add(instanceId);
+    }
+
+    private sealed class World : IDisposable
+    {
+        private int _observed;
+
+        public World(int players = 1)
+        {
+            for (var i = 0; i < players; i++)
+            {
+                Heroes.Add(Town.Character($"Hero{i}", level: 3 + i));
+                var (token, _) = Town.Account($"acc{i}", Heroes[i]);
+                Tokens.Add(token);
+                Town.Join(Peer(i), token, Heroes[i]);
+            }
+            Town.Run();
+            Registry = new PartyRegistry(new PartyLimits { ReadyCheckCooldownTicks = 1, StartCountdownTicks = Countdown, StartSettleTicks = Settle });
+            Parties = new TownParties(Town.Joins, Registry, log: Log.Add);
+            Dungeons = new TownDungeons(Town.Joins, Parties, Launcher, new InstanceLimits { StartTimeoutTicks = StartTimeout }, new StoreLinkServer(Town.Store),
+                "", Log.Add, new SeededSecrets(), Errors.Add);
+            foreach (var joined in Town.Events.OfType<PlayerJoined>()) Parties.Joined(joined.Lease, joined.Resumed, Town.Tick);
+            _observed = Town.Events.Count;
+            Step();
+        }
+
+        public TownWorld Town { get; } = new();
+
+        public List<Guid> Heroes { get; } = [];
+
+        public List<string> Tokens { get; } = [];
+
+        public PartyRegistry Registry { get; }
+
+        public TownParties Parties { get; }
+
+        public TownDungeons Dungeons { get; }
+
+        public Launcher Launcher { get; } = new();
+
+        public List<string> Log { get; } = [];
+
+        public List<string> Errors { get; } = [];
+
+        public List<(int Link, IMessage Message)> LinkSends { get; } = [];
+
+        public List<TownChatSend> Sends { get; } = [];
+
+        public List<(int Peer, DisconnectReason Reason)> Kicks { get; } = [];
+
+        public static int Peer(int index) => 2 + index;
+
+        public long Id(int index) => Town.Joins.Leases.First(l => l.CharacterId == Heroes[index]).PlayerId;
+
+        public TownLease? Lease(int index) => Town.Joins.Leases.FirstOrDefault(l => l.CharacterId == Heroes[index]);
+
+        public DungeonInstance Instance => Assert.Single(Launcher.Started);
+
+        /// <summary>One town tick as <c>TownServer</c> runs it: the joins (their events to the dungeons), the starts, the instances.</summary>
+        public void Step(int ticks = 1)
+        {
+            for (var i = 0; i < ticks; i++)
+            {
+                Town.Run();
+                Observe();
+                Parties.Tick(Town.Tick);
+                Dungeons.Update(Town.Tick);
+                Take();
+            }
+        }
+
+        public void StepUntil(Func<bool> done, int maxTicks = 400)
+        {
+            for (var i = 0; i < maxTicks && !done(); i++) Step();
+            Assert.True(done(), "timed out stepping the town");
+        }
+
+        public void Observe()
+        {
+            for (; _observed < Town.Events.Count; _observed++) Dungeons.Observe(Town.Events[_observed]);
+        }
+
+        public void Take()
+        {
+            LinkSends.AddRange(Dungeons.TakeLinkSends());
+            Sends.AddRange(Dungeons.TakeSends());
+            Sends.AddRange(Parties.TakeSends());
+            Kicks.AddRange(Dungeons.TakeKicks());
+        }
+
+        /// <summary>Everyone in the archway and ready: the countdown, the saves, then the launch.</summary>
+        public void Launch()
+        {
+            if (Heroes.Count > 1)
+                for (var i = 1; i < Heroes.Count; i++)
+                {
+                    Parties.Handle(Peer(0), new PartyCommandMessage(1, PartyCommand.Invite, Id(i)), Town.Tick);
+                    Parties.Handle(Peer(i), new PartyCommandMessage(1, PartyCommand.Accept, Id(0)), Town.Tick);
+                }
+            Parties.Archway(Id(0), true, Town.Tick);
+            var start = Registry.StartIdOf(Id(0));
+            for (var i = 0; i < Heroes.Count; i++) Parties.Handle(Peer(i), new PartyCommandMessage(1, PartyCommand.Ready, start), Town.Tick);
+            Take();
+            StepUntil(() => Launcher.Started.Count > 0 || Sends.Any(s => s.Message is PartyNoticeMessage { Event: PartyEventKind.StartCancelled }));
+        }
+
+        public void Packet(IMessage message)
+        {
+            Assert.True(MessageCodec.TryEncode(message, out var packet, out var refusal, ControlLink.Catalog), $"encode refused: {refusal}");
+            Dungeons.LinkPacket(Link, packet, Town.Tick);
+            Take();
+        }
+
+        /// <summary>The instance's process links and reports ready with one token per member; the tokens, by character.</summary>
+        public Dictionary<Guid, string> Ready()
+        {
+            Dungeons.LinkConnected(Link);
+            Packet(new LinkHello(Instance.Id, Instance.Secret));
+            Assert.Contains(LinkSends, s => s.Message is RosterMessage);
+            var tokens = Heroes.ToDictionary(h => h, h => new string((char)('a' + Heroes.IndexOf(h)), Secrets.TextLength));
+            Packet(new InstanceReady([.. tokens.Select(t => new JoinTokenEntry(t.Key, t.Value))]));
+            return tokens;
+        }
+
+        public void Dispose() => Town.Dispose();
+    }
+
+    private static List<PartyNoticeMessage> Cancels(World w) =>
+        [.. w.Sends.Select(s => s.Message).OfType<PartyNoticeMessage>().Where(n => n.Event == PartyEventKind.StartCancelled)];
+
+    [Fact]
+    public void A_ready_instance_moves_each_lease_after_its_save_then_hands_each_connection_its_dungeon()
+    {
+        using var w = new World(players: 2);
+        w.Launch();
+        var instance = w.Instance;
+        Assert.Equal(InstanceState.Starting, instance.State);
+        Assert.Equal(w.Heroes.ToHashSet(), instance.Roster.Select(m => m.CharacterId).ToHashSet());
+        Assert.All(new[] { 0, 1 }, i => Assert.Equal(LeaseState.Online, w.Lease(i)!.State));
+        w.Lease(0)!.Player.AddExp(15);
+
+        var tokens = w.Ready();
+        w.StepUntil(() => w.Sends.Any(s => s.Message is DungeonHandoffMessage) || Cancels(w).Count > 0);
+
+        var handoffs = w.Sends.Where(s => s.Message is DungeonHandoffMessage).ToList();
+        Assert.Equal(2, handoffs.Count);
+        foreach (var i in new[] { 0, 1 })
+        {
+            var h = Assert.Single(handoffs, s => s.PeerId == World.Peer(i));
+            Assert.Equal(new DungeonHandoffMessage("", instance.Port, tokens[w.Heroes[i]]), h.Message);
+            Assert.Equal(LeaseState.Moved, w.Lease(i)!.State);
+            Assert.False(w.Town.Joins.Saves.IsHeld(w.Heroes[i]));
+        }
+        // The lease moved only after the save that carried the change was stored.
+        Assert.Equal(w.Lease(0)!.Player.Level.Exp, w.Town.Store.Stored(w.Heroes[0])!.Value.Character.Xp);
+        Assert.Equal(InstanceState.Running, instance.State);
+        Assert.Equal(MemberPlace.Dungeon, w.Registry.PlaceOf(w.Id(0)));
+        Assert.Empty(Cancels(w));
+        Assert.Empty(w.Kicks);
+        Assert.Empty(w.Errors);
+    }
+
+    [Fact]
+    public void After_the_handoff_the_dungeons_report_gives_the_character_back_and_its_join_is_taken_again()
+    {
+        using var w = new World();
+        w.Launch();
+        w.Ready();
+        w.StepUntil(() => w.Sends.Any(s => s.Message is DungeonHandoffMessage));
+        w.Town.Leave(World.Peer(0));
+        w.Observe();
+        Assert.True(w.Town.Events.OfType<PlayerDeparted>().Last().ToDungeon);
+
+        w.Town.Join(9, w.Tokens[0], w.Heroes[0]);
+        w.Step();
+        Assert.Equal(JoinRefusal.InDungeon, w.Town.Events.OfType<JoinRefused>().Last().Result.Refusal);
+
+        w.Packet(new PlayerSaved(w.Heroes[0]));
+        Assert.Null(w.Dungeons.InstanceOf(w.Heroes[0]));
+        w.Town.Join(10, w.Tokens[0], w.Heroes[0]);
+        w.Step();
+        Assert.Equal(10, w.Town.Events.OfType<PlayerJoined>().Last().PeerId);
+        Assert.Contains(w.Log, l => l.Contains("is the town's again (saved by the dungeon)", StringComparison.Ordinal));
+
+        w.Packet(new ShuttingDown(ShutdownReason.RunOver));
+        w.Dungeons.ProcessExited(w.Instance.Id, w.Town.Tick);
+        Assert.False(w.Instance.ProcessGone);
+        w.Dungeons.LinkClosed(Link);
+        Assert.True(w.Instance.ProcessGone);
+        Assert.Equal(InstanceState.Exited, w.Instance.State);
+        Assert.Empty(w.Errors);
+    }
+
+    [Fact]
+    public void A_process_that_cant_start_cancels_the_start_and_nobody_leaves_the_town()
+    {
+        using var w = new World();
+        w.Launcher.Refuse = true;
+        w.Launch();
+
+        Assert.Equal(PartyReason.DungeonUnavailable, Assert.Single(Cancels(w)).Reason);
+        Assert.Equal(LeaseState.Online, w.Lease(0)!.State);
+        Assert.Equal(FreezeReason.None, w.Lease(0)!.Player.PlayerFreeze);
+        Assert.Empty(w.Dungeons.Manager.Live);
+        Assert.Null(w.Dungeons.InstanceOf(w.Heroes[0]));
+    }
+
+    [Fact]
+    public void No_ready_report_in_time_fails_the_instance_stops_its_process_and_thaws_everyone_in_town()
+    {
+        using var w = new World();
+        w.Launch();
+        var instance = w.Instance;
+
+        w.Step(StartTimeout + 2);
+
+        Assert.Equal(PartyReason.DungeonUnavailable, Assert.Single(Cancels(w)).Reason);
+        Assert.Equal(InstanceState.Failed, instance.State);
+        Assert.Contains(instance.Id, w.Launcher.Stopped);
+        Assert.Equal(LeaseState.Online, w.Lease(0)!.State);
+        Assert.Equal(FreezeReason.None, w.Lease(0)!.Player.PlayerFreeze);
+        Assert.Empty(w.Kicks);
+
+        w.Dungeons.ProcessExited(instance.Id, w.Town.Tick);
+        Assert.True(instance.ProcessGone);
+        Assert.Empty(w.Dungeons.Manager.Live);
+    }
+
+    [Fact]
+    public void A_link_lost_after_ready_sends_every_moved_member_back_to_enter_world()
+    {
+        using var w = new World(players: 2);
+        w.Launch();
+        w.Ready();
+        // The link goes before the moves' saves come back.
+        w.Dungeons.LinkClosed(Link);
+        w.Take();
+        w.StepUntil(() => w.Kicks.Count == 2);
+
+        Assert.All(new[] { 0, 1 }, i => Assert.Contains((World.Peer(i), DisconnectReason.DungeonFailed), w.Kicks));
+        Assert.DoesNotContain(w.Sends, s => s.Message is DungeonHandoffMessage);
+        Assert.Equal(PartyReason.DungeonUnavailable, Cancels(w).First().Reason);
+        Assert.Contains(w.Instance.Id, w.Launcher.Stopped);
+    }
+
+    [Fact]
+    public void A_cancel_before_the_handoff_stops_the_process()
+    {
+        using var w = new World(players: 2);
+        w.Launch();
+        var instance = w.Instance;
+
+        w.Parties.Handle(World.Peer(1), new PartyCommandMessage(2, PartyCommand.Leave, 0), w.Town.Tick);
+        w.Take();
+
+        Assert.NotEmpty(Cancels(w));
+        Assert.Equal(InstanceState.Failed, instance.State);
+        Assert.Equal(InstanceFailure.StartCancelled, instance.Failure);
+        Assert.Contains(instance.Id, w.Launcher.Stopped);
+    }
+
+    [Fact]
+    public void A_store_call_for_a_character_the_instance_doesnt_hold_is_refused_and_one_it_holds_is_answered()
+    {
+        using var w = new World();
+        w.Launch();
+        w.Ready();
+        w.StepUntil(() => w.Sends.Any(s => s.Message is DungeonHandoffMessage));
+        w.LinkSends.Clear();
+
+        var stranger = Guid.NewGuid();
+        w.Packet(new StoreCallMessage(1, 0, 1, StoreCall.GetCharacter, stranger, ""));
+        w.Packet(new StoreCallMessage(2, 0, 1, StoreCall.GetCharacter, w.Heroes[0], ""));
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        while (!w.LinkSends.Any(s => s.Message is StoreAnswerMessage) && watch.ElapsedMilliseconds < 5000)
+        {
+            Thread.Sleep(1);
+            w.Take();
+        }
+        Assert.Single(w.LinkSends, s => s.Message is StoreAnswerMessage);
+        Assert.DoesNotContain(w.Town.Store.Log, e => e.Id == stranger);
+        var answer = (StoreAnswerMessage)w.LinkSends.First(s => s.Message is StoreAnswerMessage).Message;
+        Assert.Equal((2u, Ashgate.BackendClient.BackendFailure.None), (answer.RequestId, answer.Failure));
+    }
+}

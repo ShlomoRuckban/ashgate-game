@@ -30,6 +30,9 @@ public sealed record PartyLimits
     /// <summary>15 s (<c>SaveSettleSeconds</c>, estimate, plan assumption 6).</summary>
     public const int DefaultStartSettleTicks = 15 * MpTuning.TicksPerSecond;
     public const int MaxStartSettleTicks = 5 * 60 * MpTuning.TicksPerSecond;
+    /// <summary>60 s (estimate): a dungeon process's start timeout (30 s) plus the members' last town saves (15 s), with room.</summary>
+    public const int DefaultStartHandOffTicks = 60 * MpTuning.TicksPerSecond;
+    public const int MaxStartHandOffTicks = 10 * 60 * MpTuning.TicksPerSecond;
 
     /// <summary>Members a party holds at most, the leader included; at least 2.</summary>
     public int MaxMembers { get; init; } = DefaultMaxMembers;
@@ -62,6 +65,9 @@ public sealed record PartyLimits
     /// <summary>Ticks the launch waits for every member's save to settle before it cancels the start.</summary>
     public int StartSettleTicks { get; init; } = DefaultStartSettleTicks;
 
+    /// <summary>Ticks a start handed on to the dungeon (its saves settled) has to be handed off before it is cancelled, so nobody stays frozen.</summary>
+    public int StartHandOffTicks { get; init; } = DefaultStartHandOffTicks;
+
     public PartyLimits Sanitized() => new()
     {
         MaxMembers = MaxMembers < 2 ? DefaultMaxMembers : Math.Min(MaxMembers, MaxMaxMembers),
@@ -73,6 +79,7 @@ public sealed record PartyLimits
         CommandBudgetTicks = Clamp(CommandBudgetTicks, DefaultCommandBudgetTicks, MaxCommandBudgetTicks),
         StartCountdownTicks = Clamp(StartCountdownTicks, DefaultStartCountdownTicks, MaxStartCountdownTicks),
         StartSettleTicks = Clamp(StartSettleTicks, DefaultStartSettleTicks, MaxStartSettleTicks),
+        StartHandOffTicks = Clamp(StartHandOffTicks, DefaultStartHandOffTicks, MaxStartHandOffTicks),
     };
 
     private static int Clamp(int value, int fallback, int max) => value < 1 ? fallback : Math.Min(value, max);

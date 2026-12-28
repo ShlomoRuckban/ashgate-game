@@ -264,6 +264,27 @@ public static class ServerRoutines
             },
             // "place <player id> <x> <y> <z>": puts the player there at once, standing, as the town decides (a connection that sends no
             // reports stays there); answers "placed".
+            // "<count> [<id>:<state>:<failure>:<port> ...]": the town's live dungeon instances.
+            ["instances"] = (server, _) =>
+            {
+                var dungeons = server.Dungeons ?? throw new InvalidOperationException("dungeons are off");
+                var live = dungeons.Manager.Live.OrderBy(i => i.Id).ToList();
+                return string.Join(' ', live.Select(i => $"{i.Id}:{i.State}:{i.Failure}:{i.Port}").Prepend($"{live.Count}"));
+            },
+            // "dungeon_routine <instance id> <routine> [args]": writes the routine to that instance's process; its answer appears in
+            // the town's output as "[dungeon <id>] [dungeon] routine ...". Answers "sent".
+            ["dungeon_routine"] = (server, args) =>
+            {
+                var processes = server.DungeonProcesses ?? throw new InvalidOperationException("dungeons are off");
+                if (args.Length < 2 || !long.TryParse(args[0], out var id)) throw new ArgumentException("expected <instance id> <routine> [args]");
+                return processes.Send(id, $"{Command} {string.Join(' ', args[1..])}") ? "sent" : throw new InvalidOperationException($"instance {id} has no process");
+            },
+            // "store_log <character id>": the store's calls for the character in order, as "<call>:<stored>" (s stored, - not).
+            ["store_log"] = (server, args) =>
+            {
+                if (args.Length != 1 || !Guid.TryParse(args[0], out var id)) throw new ArgumentException("expected a character id");
+                return string.Join(",", Memory(server).Store.Log.Where(e => e.Id == id).Select(e => $"{e.Call}:{(e.Stored ? "s" : "-")}"));
+            },
             ["place"] = (server, args) =>
             {
                 var presence = server.Presence ?? throw new InvalidOperationException("the server has no town presence");

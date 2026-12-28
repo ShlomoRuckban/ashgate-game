@@ -1,0 +1,393 @@
+using Ashgate.Online.Diagnostics;
+using Ashgate.Online.Instances;
+using Ashgate.Online.Parties;
+using Ashgate.Online.Protocol;
+using Ashgate.Online.Storage;
+
+namespace Ashgate.Online.Town;
+
+/// <summary>Starts and stops dungeon processes for the town (the glue's side: the command line, the process itself).</summary>
+public interface IDungeonLauncher
+{
+    /// <summary>Starts the process for <paramref name="instance"/> (its port, id and secret; never log the secret). False with <paramref name="error"/> when it couldn't start.</summary>
+    bool Start(DungeonInstance instance, out string? error);
+
+    /// <summary>Stops the instance's process if it still runs; <see cref="TownDungeons.ProcessExited"/> follows once it is gone.</summary>
+    void Stop(long instanceId);
+}
+
+/// <summary>
+/// The town's dungeons (M8.5b2a): the <see cref="InstanceManager"/>, one <see cref="InstanceLink"/> per control link, and the way a
+/// start goes from its settled saves to the handoff. <see cref="Launch"/> (<see cref="TownStarts.Launch"/>) takes an instance and
+/// starts its process; the process links with its secret, gets the roster and reports ready with a token per member. Only then is
+/// each member's lease moved (<see cref="TownJoins.MoveOut"/>: frozen, saved, let go, #258's order), and once every member's
+/// release came back saved, each connection is sent the dungeon's address and its token, the instance runs and the start is
+/// handed off. A release that wasn't saved, a failure before the handoff (no ready report in time, the link lost, the process
+/// gone) or the start's cancel (a leave, the hand-off deadline) cancels the start, stops the process, and sends every member
+/// whose lease already moved back to Enter world (<see cref="DisconnectReason.DungeonFailed"/>); nothing was loaded in the
+/// dungeon then, so the store holds the town's save. A character the dungeon reports saved is the town's again; the instance's
+/// process is confirmed gone only once its link closed or <see cref="DrainTicks"/> passed after it exited, so a clean exit ends
+/// <see cref="InstanceState.Exited"/>. Instances are keyed by id. Every handler catches and logs, so one fault can't leave a
+/// character held. Driven from the town's main thread; the glue sends what <see cref="TakeLinkSends"/>, <see cref="TakeSends"/> and
+/// <see cref="TakeKicks"/> return. Cost: one pass over the live instances per tick (at most <see cref="InstanceLimits.MaxInstances"/>);
+/// a start's steps scan its roster (at most 8) (estimate, unmeasured).
+/// </summary>
+public sealed class TownDungeons
+{
+    /// <summary>1 s: how long an exited process's link may stay open before the town counts the process gone anyway.</summary>
+    public const int DrainTicks = 60;
+
+    /// <summary>A solo start's instance party id: the start id above this, so it never meets a real party's id.</summary>
+    public const long SoloPartyBase = 1L << 48;
+
+    private readonly TownJoins _joins;
+    private readonly TownParties _parties;
+    private readonly IDungeonLauncher _launcher;
+    private readonly StoreLinkServer? _store;
+    private readonly RefusedPacketLog _refused;
+    private readonly Action<string>? _log;
+    private readonly Action<string>? _error;
+    private readonly Dictionary<int, InstanceLink> _links = [];
+    private readonly Dictionary<long, Run> _runs = [];
+    private readonly Dictionary<long, long> _exitedAt = [];
+    private readonly List<(int Link, IMessage Message)> _linkSends = [];
+    private readonly List<int> _linkCloses = [];
+    private readonly List<TownChatSend> _sends = [];
+    private readonly List<(int Peer, DisconnectReason Reason)> _kicks = [];
+    private long _tick;
+
+    private sealed class Run(long startId, long partyId, DungeonInstance instance, (long Player, Guid Character)[] members)
+    {
+        public long StartId { get; } = startId;
+        public long PartyId { get; } = partyId;
+        public DungeonInstance Instance { get; } = instance;
+        public (long Player, Guid Character)[] Members { get; } = members;
+        public Dictionary<Guid, string> Tokens { get; } = [];
+        /// <summary>Members whose lease moved, with the connection to hand the dungeon to (null: it closed meanwhile).</summary>
+        public Dictionary<Guid, int?> Moved { get; } = [];
+        public bool MovingOut { get; set; }
+        public bool HandedOff { get; set; }
+        public bool Cancelled { get; set; }
+    }
+
+    /// <param name="store">The town's store served to dungeons over the link (the memory store), or null when dungeons use the backend themselves.</param>
+    public TownDungeons(TownJoins joins, TownParties parties, IDungeonLauncher launcher, InstanceLimits? limits = null, StoreLinkServer? store = null,
+        string address = "", Action<string>? log = null, ISecretSource? secrets = null, Action<string>? error = null)
+    {
+        _joins = joins ?? throw new ArgumentNullException(nameof(joins));
+        _parties = parties ?? throw new ArgumentNullException(nameof(parties));
+        _launcher = launcher ?? throw new ArgumentNullException(nameof(launcher));
+        _store = store;
+        _log = log;
+        _error = error ?? log;
+        Address = address ?? "";
+        _refused = new RefusedPacketLog(line => _log?.Invoke($"control link: {line}"));
+        Manager = new InstanceManager(limits, secrets, log);
+        Manager.StateChanged += i => Guarded("an instance's state change", () => OnStateChanged(i));
+        Manager.Released += r => Guarded("a character's release", () => OnReleased(r));
+        _joins.HeldByDungeon = id => Manager.HolderOf(id) is not null;
+        _parties.Starts.Launch = (party, start, roster) => Guarded("a launch", () => Launch(party, start, roster), PartyReason.DungeonUnavailable);
+        _parties.Starts.HandedOnCancelled = start => Guarded("a cancelled start", () => OnStartCancelled(start));
+    }
+
+    public InstanceManager Manager { get; }
+
+    /// <summary>The address players are told to reach a dungeon at; empty: the town's own address.</summary>
+    public string Address { get; }
+
+    /// <summary>Control links open now, linked or not.</summary>
+    public int Links => _links.Count;
+
+    /// <summary>Starts between their launch and their handoff or cancel.</summary>
+    public int Starting => _runs.Values.Count(r => !r.HandedOff);
+
+    /// <summary>The instance a character's start or run is with, if any.</summary>
+    public DungeonInstance? InstanceOf(Guid characterId) => Manager.HolderOf(characterId);
+
+    /// <summary>The messages for control links (roster answers, store answers, the town's shutdown), with their link.</summary>
+    public IReadOnlyList<(int Link, IMessage Message)> TakeLinkSends()
+    {
+        if (_store is not null)
+            foreach (var (link, answer) in _store.TakeAnswers())
+                if (_links.ContainsKey(link)) _linkSends.Add((link, answer));
+        return Take(_linkSends);
+    }
+
+    /// <summary>Control links to close (after their queued messages).</summary>
+    public IReadOnlyList<int> TakeLinkCloses() => Take(_linkCloses);
+
+    /// <summary>Messages for players' connections (the dungeon handoff).</summary>
+    public IReadOnlyList<TownChatSend> TakeSends() => Take(_sends);
+
+    /// <summary>Players' connections to end with a goodbye (a start that failed after their lease moved).</summary>
+    public IReadOnlyList<(int Peer, DisconnectReason Reason)> TakeKicks() => Take(_kicks);
+
+    public void LinkConnected(int link)
+    {
+        if (_links.Remove(link, out var old)) old.Closed();
+        _links[link] = new InstanceLink(Manager, _refused, link);
+    }
+
+    public void LinkClosed(int link)
+    {
+        if (!_links.Remove(link, out var l)) return;
+        Guarded("a closed link", () =>
+        {
+            _store?.Closed(link);
+            var instance = l.Instance;
+            l.Closed();
+            if (instance is not null && _exitedAt.Remove(instance.Id)) Manager.ProcessGone(instance.Id);
+        });
+    }
+
+    public void LinkPacket(int link, ReadOnlyMemory<byte> packet, long tick)
+    {
+        _tick = tick;
+        if (!_links.TryGetValue(link, out var l)) return;
+        Guarded("a control link packet", () =>
+        {
+            var outcome = l.Receive(packet, tick);
+            if (outcome.Reply is { } reply) _linkSends.Add((link, reply));
+            if (outcome.Message is { } message && l.Instance is { } instance) OnLinkMessage(link, instance, message);
+            if (outcome.Close) _linkCloses.Add(link);
+        });
+    }
+
+    /// <summary>The instance's process is gone (it exited, or was stopped). Its link gets <see cref="DrainTicks"/> to close first.</summary>
+    public void ProcessExited(long instanceId, long tick)
+    {
+        _tick = tick;
+        if (Manager.Find(instanceId) is not { } instance) return;
+        Guarded("an exited process", () =>
+        {
+            var linkOpen = _links.Values.Any(l => l.State != LinkState.Closed && ReferenceEquals(l.Instance, instance));
+            if (linkOpen) _exitedAt[instanceId] = tick;
+            else Manager.ProcessGone(instanceId);
+        });
+    }
+
+    /// <summary>The town stops: every linked dungeon is told, saves its players and exits.</summary>
+    public void BeginShutdown()
+    {
+        foreach (var (link, l) in _links)
+            if (l is { State: LinkState.Linked, Instance: { ProcessGone: false } }) _linkSends.Add((link, new ShuttingDown(ShutdownReason.TownStopping)));
+    }
+
+    /// <summary>The town's join events: moved leases go on to the handoff; a moving lease not saved cancels its start.</summary>
+    public void Observe(TownEvent e)
+    {
+        Guarded("a join event", () =>
+        {
+            switch (e)
+            {
+                case LeaseMoved moved:
+                    // No dungeon holds it any more (its start failed and its process is gone) or its start was cancelled: back to Enter world.
+                    if (RunOf(moved.Lease.CharacterId) is not { Cancelled: false } run)
+                    {
+                        if (moved.Lease.PeerId is { } peer) _kicks.Add((peer, DisconnectReason.DungeonFailed));
+                        return;
+                    }
+                    run.Moved[moved.Lease.CharacterId] = moved.Lease.PeerId;
+                    if (run.Moved.Count == run.Members.Length) HandOff(run);
+                    break;
+                case LeaseEnded { Saved: false } ended when RunOf(ended.Lease.CharacterId) is { HandedOff: false } unsaved:
+                    Cancel(unsaved, PartyReason.SavesNotSettled, $"character {ended.Lease.CharacterId}'s last town save didn't go through ({ended.Problem})");
+                    break;
+            }
+        });
+    }
+
+    /// <summary>Once per tick: instance timeouts, and exited processes whose link didn't close within <see cref="DrainTicks"/>.</summary>
+    public void Update(long tick)
+    {
+        _tick = tick;
+        Guarded("the instance update", () =>
+        {
+            Manager.Update(tick);
+            foreach (var (id, at) in _exitedAt.Where(e => tick - e.Value >= DrainTicks).ToList())
+            {
+                _exitedAt.Remove(id);
+                Manager.ProcessGone(id);
+            }
+        });
+        _refused.Flush(tick);
+    }
+
+    private PartyReason? Launch(long partyId, long startId, IReadOnlyList<long> roster)
+    {
+        var members = new List<(long Player, Guid Character)>(roster.Count);
+        var rosterMembers = new List<RosterMember>(roster.Count);
+        foreach (var player in roster)
+        {
+            if (_joins.Leases.FirstOrDefault(l => l.PlayerId == player) is not { State: LeaseState.Online } lease)
+            {
+                Log($"start {startId}: player {player} has no online lease; no dungeon is started");
+                return PartyReason.DungeonUnavailable;
+            }
+            members.Add((player, lease.CharacterId));
+            // Mutes are M8.8b's; until then nobody is muted.
+            rosterMembers.Add(new RosterMember(lease.CharacterId, lease.Account.Role, false));
+        }
+        var instanceParty = partyId > 0 ? partyId : SoloPartyBase + startId;
+        var started = Manager.TryStart(instanceParty, rosterMembers, _tick);
+        if (started.Instance is not { } instance)
+        {
+            Log($"start {startId}: no instance ({started.Refusal})");
+            return PartyReason.DungeonUnavailable;
+        }
+        var run = new Run(startId, partyId, instance, [.. members]);
+        _runs[instance.Id] = run;
+        if (!_launcher.Start(instance, out var error))
+        {
+            Log($"start {startId}: the process for {instance} couldn't start ({error})");
+            _runs.Remove(instance.Id);
+            Manager.Fail(instance.Id, InstanceFailure.ProcessFailed);
+            Manager.ProcessGone(instance.Id);
+            return PartyReason.DungeonUnavailable;
+        }
+        Log($"start {startId}: {instance} is starting for {members.Count} player(s)");
+        return null;
+    }
+
+    private void OnLinkMessage(int link, DungeonInstance instance, IMessage message)
+    {
+        switch (message)
+        {
+            case InstanceReady ready when _runs.TryGetValue(instance.Id, out var run) && !run.Cancelled:
+                foreach (var t in ready.Tokens) run.Tokens[t.CharacterId] = t.Token;
+                Log($"{instance} is ready; moving its {run.Members.Length} character(s) out of the town");
+                run.MovingOut = true;
+                foreach (var (player, character) in run.Members)
+                {
+                    if (_joins.MoveOut(character)) continue;
+                    Cancel(run, PartyReason.DungeonUnavailable, $"player {player}'s lease isn't online any more");
+                    return;
+                }
+                break;
+            case PlayerSaved saved:
+                Log($"{instance} saved and let go of character {saved.CharacterId}");
+                break;
+            case StoreCallMessage call:
+                if (_store is null)
+                {
+                    _refused.Report(RefusalReason.UnexpectedMessage, link, _tick);
+                    break;
+                }
+                _store.Receive(link, call);
+                break;
+            case ShuttingDown down:
+                Log($"{instance} is shutting down ({down.Reason})");
+                break;
+            case Disconnect:
+                break;
+            default:
+                // Run ends, leaves, tokens and party lines are later tasks' (M8.5b3, M8.5d, M8.5e); the link already checked them.
+                Log($"{instance}: {message.Kind} not handled yet");
+                break;
+        }
+    }
+
+    private void HandOff(Run run)
+    {
+        if (!_parties.Registry.HandOff(run.PartyId, run.StartId))
+        {
+            Cancel(run, PartyReason.DungeonUnavailable, "the start was no longer launching");
+            return;
+        }
+        run.HandedOff = true;
+        Manager.MarkRunning(run.Instance.Id);
+        foreach (var (character, peer) in run.Moved)
+        {
+            if (peer is not { } p) continue;
+            if (!run.Tokens.TryGetValue(character, out var token)) continue;
+            _sends.Add(new TownChatSend(p, new DungeonHandoffMessage(Address, run.Instance.Port, token)));
+        }
+        Log($"start {run.StartId} handed off to {run.Instance}");
+        _parties.Flush(_tick);
+    }
+
+    // The start ended before the handoff: the process stops, and moved members go back to Enter world.
+    private void Cancel(Run run, PartyReason reason, string why)
+    {
+        if (run.Cancelled || run.HandedOff) return;
+        run.Cancelled = true;
+        Log($"start {run.StartId} with {run.Instance} cancelled: {why}");
+        _parties.Registry.CancelStart(run.PartyId, run.StartId, _tick, reason);
+        StopRun(run);
+        _parties.Flush(_tick);
+    }
+
+    private void OnStartCancelled(long startId)
+    {
+        if (_runs.Values.FirstOrDefault(r => r.StartId == startId) is not { HandedOff: false, Cancelled: false } run) return;
+        run.Cancelled = true;
+        Log($"start {startId} was cancelled before its handoff; stopping {run.Instance}");
+        StopRun(run);
+    }
+
+    private void StopRun(Run run)
+    {
+        foreach (var (_, peer) in run.Moved)
+            if (peer is { } p) _kicks.Add((p, DisconnectReason.DungeonFailed));
+        if (run.Instance.State != InstanceState.Failed) Manager.Fail(run.Instance.Id, InstanceFailure.StartCancelled);
+        else if (run.Instance.NeedsStop) _launcher.Stop(run.Instance.Id);
+    }
+
+    private void OnStateChanged(DungeonInstance instance)
+    {
+        if (instance.NeedsStop) _launcher.Stop(instance.Id);
+        if (!_runs.TryGetValue(instance.Id, out var run)) return;
+        if (instance.State == InstanceState.Failed && !run.HandedOff && !run.Cancelled)
+            Cancel(run, PartyReason.DungeonUnavailable, $"{instance} failed ({instance.Failure})");
+        if (instance.ProcessGone)
+        {
+            _runs.Remove(instance.Id);
+            Log($"{instance} ended{(instance.State == InstanceState.Exited ? ", every character saved" : $" ({instance.Failure})")}");
+        }
+    }
+
+    private void OnReleased(Instances.CharacterRelease release)
+    {
+        var run = _runs.GetValueOrDefault(release.InstanceId);
+        var player = run?.Members.FirstOrDefault(m => m.Character == release.CharacterId).Player ?? 0;
+        Log($"character {release.CharacterId} is the town's again ({(release.Saved ? "saved by the dungeon" : "not saved by the dungeon; the store holds its last save")})");
+        if (run is { HandedOff: true } && player != 0 && _parties.Registry.LeftDungeon(player, connected: false, _tick)) _parties.Flush(_tick);
+    }
+
+    private Run? RunOf(Guid characterId) => Manager.HolderOf(characterId) is { } i ? _runs.GetValueOrDefault(i.Id) : null;
+
+    private void Guarded(string what, Action action)
+    {
+        try
+        {
+            action();
+        }
+        catch (Exception e)
+        {
+            _error?.Invoke($"handling {what} failed: {e.GetType().Name}: {e.Message}");
+        }
+    }
+
+    private T Guarded<T>(string what, Func<T> action, T fallback)
+    {
+        try
+        {
+            return action();
+        }
+        catch (Exception e)
+        {
+            _error?.Invoke($"handling {what} failed: {e.GetType().Name}: {e.Message}");
+            return fallback;
+        }
+    }
+
+    private void Log(string line) => _log?.Invoke(line);
+
+    private static T[] Take<T>(List<T> list)
+    {
+        if (list.Count == 0) return [];
+        var taken = list.ToArray();
+        list.Clear();
+        return taken;
+    }
+}

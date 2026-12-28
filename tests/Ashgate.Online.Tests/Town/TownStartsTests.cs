@@ -18,7 +18,7 @@ public class TownStartsTests
     {
         public static readonly string[] Names = ["Ana", "Bo", "Cy"];
 
-        public World(int players = 3, int cooldown = 1)
+        public World(int players = 3, int cooldown = 1, int handOff = PartyLimits.DefaultStartHandOffTicks)
         {
             for (var i = 0; i < players; i++)
             {
@@ -28,7 +28,10 @@ public class TownStartsTests
                 Town.Join(Peer(i), token, Heroes[i]);
             }
             Town.Run();
-            Registry = new PartyRegistry(new PartyLimits { ReadyCheckCooldownTicks = cooldown, StartCountdownTicks = Countdown, StartSettleTicks = Settle });
+            Registry = new PartyRegistry(new PartyLimits
+            {
+                ReadyCheckCooldownTicks = cooldown, StartCountdownTicks = Countdown, StartSettleTicks = Settle, StartHandOffTicks = handOff,
+            });
             Parties = new TownParties(Town.Joins, Registry, log: Log.Add);
             Parties.Starts.Log = Log.Add;
             Requests = new TownRequests(Town.Joins);
@@ -259,6 +262,40 @@ public class TownStartsTests
         Assert.Equal(1, calls);
         Assert.DoesNotContain(PartyEventKind.StartCancelled, Notices(sends, 0));
         Assert.All(new[] { 0, 1 }, i => Assert.Equal(FreezeReason.DungeonStart, w.Player(i).PlayerFreeze));
+    }
+
+    [Fact]
+    public void A_launch_handed_on_but_never_handed_off_is_cancelled_at_its_deadline_and_its_taker_is_told_once()
+    {
+        const int HandOff = 50;
+        using var w = new World(players: 2, handOff: HandOff);
+        w.Form(1);
+        var cancelled = new List<long>();
+        var launches = 0;
+        w.Parties.Starts.Launch = (_, _, _) =>
+        {
+            launches++;
+            return null;
+        };
+        w.Parties.Starts.HandedOnCancelled = cancelled.Add;
+        w.Archway(0, inside: true);
+        var start = w.StartOf(0);
+        w.AllReady(0, 1);
+        for (var i = 0; i < Countdown + Settle && launches == 0; i++) w.Step();
+        Assert.True(launches == 1, "setup: the start was never handed on");
+
+        var before = w.Step(HandOff - 2);
+        Assert.DoesNotContain(PartyEventKind.StartCancelled, Notices(before, 0));
+        Assert.Empty(cancelled);
+        Assert.Equal(FreezeReason.DungeonStart, w.Player(1).PlayerFreeze);
+
+        var after = w.Step(4);
+        var notice = Assert.Single(To<PartyNoticeMessage>(after, 1), n => n.Event == PartyEventKind.StartCancelled);
+        Assert.Equal((PartyReason.DungeonUnavailable, start), (notice.Reason, notice.StartId));
+        Assert.Equal([start], cancelled);
+        Assert.All(new[] { 0, 1 }, i => Assert.Equal(FreezeReason.None, w.Player(i).PlayerFreeze));
+        Assert.Contains(w.Log, l => l.Contains("the dungeon didn't take it in time", StringComparison.Ordinal));
+        Assert.Equal(0, w.Parties.Starts.Running);
     }
 
     [Fact]

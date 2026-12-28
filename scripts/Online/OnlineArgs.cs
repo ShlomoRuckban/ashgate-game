@@ -3,14 +3,38 @@ using Godot;
 
 namespace Ashgate.Online;
 
-/// <summary>The online command-line arguments (after <c>--</c>): <c>--server town</c>, <c>--config &lt;path&gt;</c>, <c>--exit-with-parent &lt;pid&gt;</c>.</summary>
+/// <summary>The online command-line arguments (after <c>--</c>): <c>--server town|dungeon</c>, <c>--config &lt;path&gt;</c>, <c>--exit-with-parent &lt;pid&gt;</c>.</summary>
 public static class OnlineArgs
 {
     public const string Server = "--server";
     public const string Config = "--config";
     public const string ExitWithParent = "--exit-with-parent";
 
-    /// <summary>The server kind asked for (<c>town</c>), or null for a normal game run.</summary>
+    // A dungeon process's own arguments, given by the town that starts it.
+    public const string Port = "--port";
+    public const string Instance = "--instance";
+    public const string Secret = "--secret";
+    public const string Link = "--link";
+
+    /// <summary>A dungeon's game port, instance id, secret and the town's link address (host:port), or why they don't parse.</summary>
+    public static (int Port, long Instance, string Secret, string LinkHost, int LinkPort)? Dungeon(string[] args, out string? error)
+    {
+        error = null;
+        if (!int.TryParse(ValueAfter(args, Port), out var port) || port is < 1 or > 65535) error = $"{Port} needs a port (1-65535)";
+        else if (!long.TryParse(ValueAfter(args, Instance), out var instance) || instance < 1) error = $"{Instance} needs an instance id";
+        else if (ValueAfter(args, Secret) is not { Length: > 0 } secret) error = $"{Secret} needs the instance secret";
+        else
+        {
+            var link = ValueAfter(args, Link) ?? "";
+            var colon = link.LastIndexOf(':');
+            if (colon >= 1 && int.TryParse(link[(colon + 1)..], out var linkPort) && linkPort is >= 1 and <= 65535)
+                return (port, instance, secret, link[..colon], linkPort);
+            error = $"{Link} needs host:port";
+        }
+        return null;
+    }
+
+    /// <summary>The server kind asked for (<c>town</c>, <c>dungeon</c>), or null for a normal game run.</summary>
     public static string? ServerKind(string[] args) => Array.IndexOf(args, Server) < 0 ? null : ValueAfter(args, Server) ?? "";
 
     /// <summary>Whether this process runs as a server (any <c>--server</c>, even one without a kind).</summary>

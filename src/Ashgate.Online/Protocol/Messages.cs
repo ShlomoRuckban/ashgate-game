@@ -3,7 +3,7 @@ namespace Ashgate.Online.Protocol;
 /// <summary>The protocol version. Bump it whenever any message's layout or meaning changes.</summary>
 public static class OnlineProtocol
 {
-    public const ushort Version = 16;
+    public const ushort Version = 17;
 
     /// <summary>A data version is a hash in text form (hex SHA-256 is 64 characters).</summary>
     public const int MaxDataVersionBytes = 64;
@@ -164,6 +164,10 @@ public enum DisconnectReason : byte
     ProgressNotSaved = 8,
     /// <summary>The backend refuses the character's data for good (a value or rule it never accepts), so no save of it can go through.</summary>
     SaveRefused = 9,
+    /// <summary>The dungeon saved the player and sent it back to the town (join the town again).</summary>
+    ReturnedToTown = 10,
+    /// <summary>The dungeon couldn't be started or stopped before the player got there; the character is the town's again once it let go.</summary>
+    DungeonFailed = 11,
 }
 
 /// <summary>

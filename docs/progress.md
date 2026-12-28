@@ -47,7 +47,21 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 - **Party frame:** M8.4b (#257) isn't merged, so only `/trade` exists; the party frame's trade entry goes in with whichever of the two merges second.
 - **Test routines:** `item_ids <character> <store|server>`, `fail_item_writes <character> <versions>` (`MemoryCharacterStore.FailNewVersionsOnce`: each new version of the character's item writes fails once as unreachable and lands on its resend), `item_writes <character>`.
 - **Scenarios** (the bot is an in-process second `ClientConnection` joined as Bo and placed by the server's `place` routine, the M8.3a/M8.3c precedent): `town_trade_swap` (Bo asks with `/trade Ana`, Ana accepts from the prompt; stones for a gear item; both stores and the town hold the swapped items with their ids, each in one record), `town_trade_store_failure` (the same with each character's two trade write versions failing once: two failed and the resends stored), `town_trade_out_of_range` (Bo moved to 9 m: ended for both, nothing moved in the town or the store), `town_trade_offered_enhance` (the offered gloves are held; the unoffered boots with the stones offered get the material text; Cancel trade ends it for both), `trade_in_dungeon_refused` (offline dungeon).
-- **Red-first:** RED_FIRST_PLACEHOLDER
+- **Red-first** (on 1ee307f, logs `build/m8.7b/red-*.log`):
+  - Unit tests:
+    - No state sends after a swap fails the swap test.
+    - `Leave` without ending the partner's trade fails the replacing-join test.
+    - No prompt withdrawal fails the three withdraw tests.
+    - `/trade` allowed while muted fails the mute test.
+    - The command catch skipped fails the TownChat throw test. The first form of this variant didn't compile; that log is kept as `red-r5-no-catch-first-did-not-compile.log`.
+    - `FailNewVersionsOnce` as a no-op fails the store test and the trade store-failure test.
+  - Scenarios:
+    - With the state sends dropped, `town_trade_swap` fails at frame 18 (the bags).
+    - With the material text ignored, `town_trade_offered_enhance` fails at frame 16.
+    - With the dungeon check skipped, `trade_in_dungeon_refused` fails at frame 4.
+    - With the `FailNewVersionsOnce` no-op, `town_trade_store_failure` fails at frame 20.
+    - With the town's trade watch not ticked, `town_trade_out_of_range` fails at frame 16.
+  - A first out-of-range variant passed, so it wasn't a red: it only skipped the send right after the watch, and the next packet's send delivered the end. The kept log is `red-scenarios-B-no-tick-send.log`.
 - **Agent record:** (filled by the orchestrator)
 
 ## 2026-12-28: M8 fourteenth task chat handover

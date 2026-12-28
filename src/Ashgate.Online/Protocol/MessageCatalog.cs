@@ -49,6 +49,7 @@ public enum MessageKind : byte
     TradeView = 74,
     TradeRefused = 75,
     TradeEnded = 76,
+    TradeWithdrawn = 77,
     // Town presence uses 80 to 89.
     PoseReport = 80,
     TownSnapshot = 81,
@@ -167,6 +168,7 @@ public sealed class MessageCatalog
         new MessageType(MessageKind.TradeView, TradeViewMessage.MaxBytes, MessageDirection.ServerToClient, TradeViewMessage.Read),
         new MessageType(MessageKind.TradeRefused, TradeRefusedMessage.MaxBytes, MessageDirection.ServerToClient, TradeRefusedMessage.Read),
         new MessageType(MessageKind.TradeEnded, TradeEndedMessage.MaxBytes, MessageDirection.ServerToClient, TradeEndedMessage.Read),
+        new MessageType(MessageKind.TradeWithdrawn, TradeWithdrawnMessage.MaxBytes, MessageDirection.ServerToClient, TradeWithdrawnMessage.Read),
         // A newer pose or snapshot replaces an older one, so neither is resent; each has its own channel.
         new MessageType(MessageKind.PoseReport, PoseReportMessage.MaxBytes, MessageDirection.ClientToServer, PoseReportMessage.Read,
             PacketDelivery.UnreliableOrdered, PresenceChannels.Reports),

@@ -160,4 +160,20 @@ public class TownChatTests
         Assert.Equal([World.Peer(0), World.Peer(2)], PeersOf(sends));
         Assert.All(sends, s => Assert.Equal(ChatChannel.Party, ((ChatLineMessage)s.Message).Channel));
     }
+
+    [Fact]
+    public void A_command_handler_that_throws_answers_its_sender_and_is_logged()
+    {
+        using var w = new World();
+        var lines = new List<string>();
+        var chat = new TownChat(w.Town.Joins, w.Presence, w.PartyLookup, null, lines.Add);
+        chat.Rules.Commands.Register("boom", _ => throw new InvalidOperationException("handler fault"));
+
+        var sends = chat.Handle(World.Peer(0), new ChatSendMessage(ChatChannel.Nearby, "/boom"), w.Town.Tick);
+
+        var answer = Assert.Single(sends);
+        Assert.Equal(World.Peer(0), answer.PeerId);
+        Assert.Equal(new ChatLineMessage(ChatChannel.System, "", TownChat.CommandFailedText), answer.Message);
+        Assert.Contains(lines, l => l.Contains("handler fault", StringComparison.Ordinal));
+    }
 }

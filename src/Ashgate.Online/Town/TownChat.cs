@@ -21,14 +21,19 @@ public sealed class TownChat
 {
     private readonly TownJoins _joins;
     private readonly TownPresence _presence;
+    private readonly Action<string>? _log;
     private readonly Dictionary<long, ChatSender> _senders = [];
 
-    public TownChat(TownJoins joins, TownPresence presence, IPartyLookup parties, ChatLimits? limits = null)
+    public TownChat(TownJoins joins, TownPresence presence, IPartyLookup parties, ChatLimits? limits = null, Action<string>? log = null)
     {
         _joins = joins ?? throw new ArgumentNullException(nameof(joins));
         _presence = presence ?? throw new ArgumentNullException(nameof(presence));
+        _log = log;
         Rules = new ChatRules(ChatPlace.Town, parties, limits);
     }
+
+    /// <summary>The answer when a command's handler failed (placeholder text).</summary>
+    public const string CommandFailedText = "That command failed on the server. Try again.";
 
     /// <summary>The rules lines go through; party, trade and the GM tools register their commands on <see cref="ChatRules.Commands"/>.</summary>
     public ChatRules Rules { get; }
@@ -53,7 +58,17 @@ public sealed class TownChat
         var positions = new Dictionary<long, Vector3>(peers.Count);
         foreach (var id in peers.Keys)
             if (_presence.PoseOf(id) is { } pose) positions[id] = new Vector3(pose.X, pose.Y, pose.Z);
-        var result = Rules.Send(sender, message.Channel, message.Text, new ChatContext(tick) { Positions = positions });
+        ChatResult result;
+        try
+        {
+            result = Rules.Send(sender, message.Channel, message.Text, new ChatContext(tick) { Positions = positions });
+        }
+        // A command handler is other glue's code: its fault answers the sender instead of reaching the server's tick.
+        catch (Exception e)
+        {
+            _log?.Invoke($"chat: player {lease.PlayerId}'s line failed in a command handler: {e.GetType().Name}: {Diagnostics.LogText.Clean(e.Message, 200)}");
+            return [new TownChatSend(peerId, ChatRules.SystemLine(lease.PlayerId, CommandFailedText).Line)];
+        }
         if (!result.Ok) return [new TownChatSend(peerId, new ChatRefusedMessage(result.Refusal))];
         return Route(result.Deliveries, peers);
     }

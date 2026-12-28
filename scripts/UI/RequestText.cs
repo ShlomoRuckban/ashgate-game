@@ -52,9 +52,19 @@ public static class RequestText
     public static string Item(RequestRefusal refusal, FreezeReason freeze, System.Func<ItemRefusal, string> rule) =>
         Server(refusal, freeze) ?? (RefusalMap.ToItem(refusal) is { } item ? rule(item) : refusal.ToString());
 
-    /// <summary>An enhancement request's refusal, in the inventory window's words.</summary>
-    public static string Enhance(RequestRefusal refusal, FreezeReason freeze) =>
-        Server(refusal, freeze) ?? (RefusalMap.ToEnhance(refusal) is { } e ? InventoryWindow.EnhanceRefusalText(e) : refusal.ToString());
+    /// <summary>Why an unoffered item's enhancement is refused while the material is offered (placeholder text).</summary>
+    public const string MaterialOfferedText = "the enhancement material is offered in a trade";
+
+    /// <summary>Why a chest stays shut while a stack it would add to is offered (placeholder text).</summary>
+    public const string ChestStackOfferedText = "a stack it would add to is offered in a trade";
+
+    /// <summary>
+    /// An enhancement request's refusal, in the inventory window's words. <paramref name="itemOffered"/>: the item itself is in
+    /// the player's trade offer, so a trade freeze that isn't its own is the material's.
+    /// </summary>
+    public static string Enhance(RequestRefusal refusal, FreezeReason freeze, bool itemOffered = true) =>
+        refusal == RequestRefusal.ItemFrozen && freeze == FreezeReason.Trade && !itemOffered ? MaterialOfferedText
+        : Server(refusal, freeze) ?? (RefusalMap.ToEnhance(refusal) is { } e ? InventoryWindow.EnhanceRefusalText(e) : refusal.ToString());
 
     /// <summary>A skill tree request's refusal, in the skill window's words.</summary>
     public static string Tree(RequestRefusal refusal, FreezeReason freeze) =>

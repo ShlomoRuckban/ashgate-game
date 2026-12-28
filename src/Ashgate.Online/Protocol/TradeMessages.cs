@@ -188,6 +188,21 @@ public sealed record TradeRefusedMessage(TradeRefusal Reason, TradeAction Action
     }
 }
 
+/// <summary>
+/// The request from the player with this character name is gone (replaced by a request to someone else, expired, or its sender
+/// left), so its prompt goes too.
+/// </summary>
+public sealed record TradeWithdrawnMessage(string FromName) : IMessage
+{
+    public const int MaxBytes = 1 + 2 + TradeWire.MaxNameBytes;
+
+    public MessageKind Kind => MessageKind.TradeWithdrawn;
+
+    public void Write(PacketWriter w) => w.Text(FromName, 1, TradeWire.MaxNameBytes);
+
+    public static IMessage? Read(PacketReader r) => r.Text(1, TradeWire.MaxNameBytes, out var name) ? new TradeWithdrawnMessage(name) : null;
+}
+
 /// <summary>The player's open trade ended, and how (a completed one is followed by the new item state).</summary>
 public sealed record TradeEndedMessage(TradeEnd Reason) : IMessage
 {

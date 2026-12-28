@@ -29,6 +29,7 @@ internal static class TradeSamples
         new TradeRefusedMessage(TradeRefusal.OwnBagFull, TradeAction.Confirm),
         new TradeEndedMessage(TradeEnd.Completed),
         new TradeEndedMessage(TradeEnd.SavesBlocked),
+        new TradeWithdrawnMessage("Anna"),
     ];
 
     public static IMessage[] Largest
@@ -47,6 +48,7 @@ internal static class TradeSamples
                 new TradeViewMessage(int.MaxValue, int.MaxValue, name, offer, offer, true, true, true, true),
                 new TradeRefusedMessage(TradeRefusal.SavesBlocked, TradeAction.Withdraw),
                 new TradeEndedMessage(TradeEnd.SavesBlocked),
+                new TradeWithdrawnMessage(name),
             ];
         }
     }

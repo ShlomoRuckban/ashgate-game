@@ -1,0 +1,322 @@
+#if DEBUG
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using Ashgate.Characters;
+using Ashgate.Dungeon;
+using Ashgate.Online;
+using Ashgate.Online.Chat;
+using Ashgate.Online.Protocol;
+using Ashgate.Online.Requests;
+using Ashgate.Online.Town;
+using Ashgate.Online.Trading;
+using Ashgate.Testing;
+using Ashgate.UI;
+using Godot;
+
+namespace Ashgate.Scenarios;
+
+/// <summary>
+/// Trades in town between the game (Ana) and a bot: a second connection joined as Bo, placed by the server's <c>place</c>
+/// routine and sending no pose reports, so it stays where it was put. The bot answers and acts through its own connection.
+/// </summary>
+public abstract class TownTradeScenario : EnterWorldScenario
+{
+    protected const string BotName = "Bo";
+    protected Guid BotHero;
+    protected long BotId;
+    protected ClientConnection? Bot;
+    protected TradeViewMessage? BotView;
+    protected TradeEndedMessage? BotEnded;
+    protected readonly List<TradeRefusedMessage> BotRefusals = [];
+    private Vector3 _at;
+
+    protected static TradeWindow Trade(ScenarioContext ctx) => TradeWindow.In(ctx.Tree) ?? throw new ScenarioSetupError("no trade window autoload");
+
+    /// <summary>Seeds Bo on frame 3 (<paramref name="items"/> gear, <paramref name="extra"/> stacks), as Seed takes them.</summary>
+    protected void SeedBot(ScenarioScript s, string token, int items, string extra = "-") =>
+        Seed(s, 3, "bo", token, BotName, 5, items, id => BotHero = id, extra: extra);
+
+    /// <summary>From frame 5 to 8: connects and joins the bot, and places it <paramref name="metres"/> from the game's player.</summary>
+    protected void AddBot(ScenarioScript s, string token, float metres)
+    {
+        s.At(5, ctx =>
+            {
+                // Under the root: the scene the scenario started in is gone.
+                Bot = new ClientConnection { Name = "TradeBot" };
+                ctx.Tree.Root.AddChild(Bot);
+                Bot.TreeExiting += () => Bot = null;
+                Bot.MessageReceived += m =>
+                {
+                    switch (m)
+                    {
+                        case TradeViewMessage view: BotView = view; break;
+                        case TradeEndedMessage ended: BotEnded = ended; break;
+                        case TradeRefusedMessage refused: BotRefusals.Add(refused); break;
+                    }
+                };
+                Bot.ConnectTo("127.0.0.1", Server!.Port);
+            }, "connect the bot")
+            .WaitUntil(5, "the bot is welcomed", _ => Bot!.Status == ConnectionStatus.Connected, NetSeconds);
+        Join(s, 6, () => Bot!, token, () => BotHero);
+        s.Check(7, "the bot joined", _ => Bot!.JoinResult is { Joined: true } && Bot.OwnItems is not null)
+            .At(7, _ => BotId = Bot!.JoinResult!.PlayerId, "note the bot's player id");
+        WaitRoutine(s, 7, () => $"pose {WorldEntry.PlayerId}", r =>
+        {
+            if (r.Split(' ') is not ["ok", var x, var y, var z, ..]) return false;
+            _at = new Vector3(F(x), F(y), F(z));
+            return PlayerController.Local is { } p && _at.DistanceTo(p.GlobalPosition) < 0.05f;
+        }, "the server holds the game's player where it stands");
+        Place(s, 8, metres, $"{metres} m");
+    }
+
+    protected void Place(ScenarioScript s, int frame, float metres, string what) =>
+        WaitRoutine(s, frame, () => string.Create(CultureInfo.InvariantCulture, $"place {BotId} {_at.X + metres} {_at.Y} {_at.Z}"),
+            r => r == "ok placed", $"the server puts the bot {what} from the game's player");
+
+    /// <summary>
+    /// From <paramref name="frame"/> to frame + 2: the bot asks with <c>/trade Ana</c>, the game's prompt shows, the game presses
+    /// Accept and the window opens on both sides with nothing offered.
+    /// </summary>
+    protected void Open(ScenarioScript s, int frame, string? screenshot = null)
+    {
+        s.Check(frame, "the bot sends /trade Ana", _ => Bot!.SendChat(ChatChannel.Nearby, $"/{TownTrades.CommandName} Ana"))
+            .WaitUntil(frame, "the game shows Bo's prompt with Accept, and its chat line", ctx =>
+                Trade(ctx).PromptButton(BotName, true) is not null && Trade(ctx).PromptPanel.IsVisibleInTree()
+                && ChatBench.Shows(ctx, ChatChannel.System, "", TradeText.Asked(BotName)), NetSeconds);
+        if (screenshot is not null) s.Screenshot(frame + 1, screenshot);
+        s.At(frame + 1, ctx => SkillWindowBench.Press(Trade(ctx).PromptButton(BotName, true)!), "press Accept on Bo's prompt")
+        .WaitUntil(frame + 1, "the trade window opened on the game and the bot has its view", ctx =>
+            Trade(ctx) is { IsOpen: true, View: { PartnerName: BotName, Mine.Count: 0, Theirs.Count: 0 } } && BotView is { PartnerName: "Ana" }
+            && !Trade(ctx).PromptPanel.IsVisibleInTree(), NetSeconds)
+        .Check(frame + 2, "the bot was refused nothing", _ => BotRefusals.Count == 0);
+    }
+
+    /// <summary>Presses the game's bag button holding item <paramref name="id"/> in the trade window.</summary>
+    protected static void OfferFromBag(ScenarioContext ctx, long id)
+    {
+        var slot = InventoryBench.SlotOf(TownWindowBench.Items, id);
+        SkillWindowBench.Press(Trade(ctx).BagButton(slot) ?? throw new ScenarioFailure($"the trade window has no bag button for item {id} (slot {slot})"));
+    }
+
+    protected long BotItem(int slot) => Bot?.OwnItems?.Bag.FirstOrDefault(b => b.Slot == slot)?.Item.Id ?? throw new ScenarioFailure($"the bot holds nothing in slot {slot}");
+
+    protected static string Ids(string reply) => reply.StartsWith("ok ", StringComparison.Ordinal) ? reply[3..] : "";
+
+    private static float F(string text) => float.Parse(text, CultureInfo.InvariantCulture);
+}
+
+/// <summary>
+/// A whole trade: Bo (one gear item) asks Ana (5 stones) with <c>/trade Ana</c>; Ana accepts from the prompt, offers the stones
+/// from the window's bag and Bo offers the gear; both lock and confirm. Both get the completed end, the game's window closes
+/// and its bag holds the gear, Bo's state holds the stones, and the store holds each item once, in its new owner's record, with
+/// the ids it had (the town's state the same). With <see cref="FailWrites"/>, each character's item writes of the trade's two
+/// phases fail once on the store first: the resends land, and the store ends the same.
+/// </summary>
+public abstract class TownTradeSwapBase : TownTradeScenario
+{
+    private long _stones, _gear;
+    private string _gearDef = "";
+
+    protected abstract string Token { get; }
+
+    protected virtual bool FailWrites => false;
+
+    public override void Build(ScenarioScript s)
+    {
+        SetUpAndLogIn(s, "ana", "Ana", 5, 0, extra: $"{TownWindowBench.Stone}:5");
+        SeedBot(s, Token, 1);
+        EnterTown(s, 4);
+        AddBot(s, Token, 2);
+        s.At(9, _ =>
+        {
+            _stones = TownWindowBench.IdOf(TownWindowBench.Stone);
+            _gear = BotItem(0);
+            _gearDef = Bot!.OwnItems!.Bag[0].Item.DefinitionId;
+        }, "note the stones' and the gear's ids");
+        Open(s, 10, FailWrites ? null : "prompt");
+        s.At(13, ctx => OfferFromBag(ctx, _stones), "the game offers its stones from the window's bag")
+            .WaitUntil(13, "the bot sees the stones offered", _ => BotView is { Theirs: [{ } i] } && i.Id == _stones && i.Count == 5, NetSeconds)
+            .Check(14, "the bot offers its gear", _ => Bot!.SendTradeAction(TradeAction.Offer, _gear, BotView!.OfferRevision))
+            .WaitUntil(14, "the game's window shows both offers", ctx =>
+                Trade(ctx).View is { Mine: [{ } m], Theirs: [{ } t] } && m.Id == _stones && t.Id == _gear, NetSeconds);
+        Shot(s, 15, "both_offers");
+        s.At(15, ctx => SkillWindowBench.Press(Trade(ctx).LockButton), "the game presses Lock")
+            .Check(15, "the bot locks", _ => Bot!.SendTradeAction(TradeAction.Lock, 0, BotView!.OfferRevision))
+            .WaitUntil(15, "both sides are locked on the game's window and Confirm is enabled", ctx =>
+                Trade(ctx).View is { MineLocked: true, TheirsLocked: true } && !Trade(ctx).ConfirmButton.Disabled, NetSeconds);
+        Shot(s, 16, "locked");
+        if (FailWrites)
+        {
+            WaitRoutine(s, 16, () => $"fail_item_writes {Hero} 2", r => r == "ok failing 2", "Ana's next two item write versions fail once each");
+            WaitRoutine(s, 16, () => $"fail_item_writes {BotHero} 2", r => r == "ok failing 2", "Bo's next two item write versions fail once each");
+        }
+        s.At(17, ctx => SkillWindowBench.Press(Trade(ctx).ConfirmButton), "the game presses Confirm")
+            .Check(17, "the bot confirms", _ => Bot!.SendTradeAction(TradeAction.Confirm, 0, BotView!.OfferRevision))
+            .WaitUntil(17, "both got the completed end and the game's window closed", ctx =>
+                BotEnded is { Reason: TradeEnd.Completed } && !Trade(ctx).IsOpen && Trade(ctx).View is null
+                && ChatBench.Shows(ctx, ChatChannel.System, "", TradeText.Ended(TradeEnd.Completed)), NetSeconds * 2)
+            .WaitUntil(18, "the game's bag holds the gear and not the stones; Bo's holds the stones and not the gear", _ =>
+                TownWindowBench.Items.Inventory.Slots.Any(i => i?.Id == _gear) && TownWindowBench.Items.Inventory.Slots.All(i => i?.Id != _stones)
+                && Bot!.OwnItems!.Bag.Any(b => b.Item.Id == _stones && b.Item.Count == 5) && Bot.OwnItems.Bag.All(b => b.Item.Id != _gear), NetSeconds)
+            .Check(19, "no trade refusal came on either side", ctx =>
+                BotRefusals.Count == 0 && Trade(ctx).Message.Text == "");
+        Shot(s, 19, "completed");
+        WaitRoutine(s, 19, () => $"item_ids {Hero} store", r => Ids(r) == $"{_gear}:{_gearDef}:1", "the store holds the gear, with its id, in Ana's record only");
+        WaitRoutine(s, 19, () => $"item_ids {BotHero} store", r => Ids(r) == $"{_stones}:{TownWindowBench.Stone}:5", "the store holds the stones, with their id, in Bo's record only");
+        WaitRoutine(s, 19, () => $"item_ids {Hero} server", r => Ids(r) == $"{_gear}:{_gearDef}:1", "the town holds Ana with the gear");
+        WaitRoutine(s, 19, () => $"item_ids {BotHero} server", r => Ids(r) == $"{_stones}:{TownWindowBench.Stone}:5", "the town holds Bo with the stones");
+        if (FailWrites)
+        {
+            WaitRoutine(s, 20, () => $"item_writes {Hero}", r => r.Split(' ') is ["ok", "2", var n] && int.Parse(n, CultureInfo.InvariantCulture) >= 2,
+                "two of Ana's item writes failed once and their resends were stored");
+            WaitRoutine(s, 20, () => $"item_writes {BotHero}", r => r.Split(' ') is ["ok", "2", var n] && int.Parse(n, CultureInfo.InvariantCulture) >= 2,
+                "two of Bo's item writes failed once and their resends were stored");
+        }
+        s.At(21, _ => Bot?.QueueFree(), "close the bot")
+            .End(22);
+    }
+
+    private void Shot(ScenarioScript s, int frame, string label)
+    {
+        if (!FailWrites) s.Screenshot(frame, label);
+    }
+}
+
+public sealed class TownTradeSwapScenario : TownTradeSwapBase
+{
+    public override string Name => "town_trade_swap";
+
+    protected override string Token => "token_trade_swap_bo";
+}
+
+public sealed class TownTradeStoreFailureScenario : TownTradeSwapBase
+{
+    public override string Name => "town_trade_store_failure";
+
+    protected override string Token => "token_trade_fail_bo";
+
+    protected override bool FailWrites => true;
+}
+
+/// <summary>
+/// With both offers in, Bo is moved 9 m away (past the 8 m a trade keeps): the trade ends for both as out of range, the game's
+/// window closes with the chat line, and nothing moved: both bags, the town's state and the store hold what they held.
+/// </summary>
+public sealed class TownTradeOutOfRangeScenario : TownTradeScenario
+{
+    private const string Token = "token_trade_range_bo";
+    private long _stones, _gear;
+    private string _gearDef = "";
+
+    public override string Name => "town_trade_out_of_range";
+
+    public override void Build(ScenarioScript s)
+    {
+        SetUpAndLogIn(s, "ana", "Ana", 5, 0, extra: $"{TownWindowBench.Stone}:5");
+        SeedBot(s, Token, 1);
+        EnterTown(s, 4);
+        AddBot(s, Token, 2);
+        s.At(9, _ =>
+        {
+            _stones = TownWindowBench.IdOf(TownWindowBench.Stone);
+            _gear = BotItem(0);
+            _gearDef = Bot!.OwnItems!.Bag[0].Item.DefinitionId;
+        }, "note the stones' and the gear's ids");
+        Open(s, 10);
+        s.At(13, ctx => OfferFromBag(ctx, _stones), "the game offers its stones")
+            .WaitUntil(13, "the bot sees the stones offered", _ => BotView is { Theirs.Count: 1 }, NetSeconds)
+            .Check(14, "the bot offers its gear", _ => Bot!.SendTradeAction(TradeAction.Offer, _gear, BotView!.OfferRevision))
+            .WaitUntil(14, "the game's window shows both offers", ctx => Trade(ctx).View is { Mine.Count: 1, Theirs.Count: 1 }, NetSeconds);
+        Place(s, 15, 9, "9 m");
+        s.WaitUntil(16, "the trade ended out of range for both and the game's window closed with the chat line", ctx =>
+                BotEnded is { Reason: TradeEnd.OutOfRange } && !Trade(ctx).IsOpen
+                && ChatBench.Shows(ctx, ChatChannel.System, "", TradeText.Ended(TradeEnd.OutOfRange)), NetSeconds)
+            .Check(17, "nothing moved: Ana holds the stones, Bo the gear", _ =>
+                TownWindowBench.Items.Inventory.Slots.Any(i => i?.Id == _stones) && TownWindowBench.Items.Inventory.Slots.All(i => i?.Id != _gear)
+                && Bot!.OwnItems!.Bag.Any(b => b.Item.Id == _gear) && Bot.OwnItems.Bag.All(b => b.Item.Id != _stones))
+            .Screenshot(17, "ended");
+        WaitRoutine(s, 17, () => $"item_ids {Hero} server", r => Ids(r) == $"{_stones}:{TownWindowBench.Stone}:5", "the town holds Ana with her stones");
+        WaitRoutine(s, 17, () => $"item_ids {BotHero} server", r => Ids(r) == $"{_gear}:{_gearDef}:1", "the town holds Bo with his gear");
+        WaitRoutine(s, 17, () => $"item_ids {Hero} store", r => Ids(r) == $"{_stones}:{TownWindowBench.Stone}:5", "the store holds Ana with her stones");
+        WaitRoutine(s, 17, () => $"item_ids {BotHero} store", r => Ids(r) == $"{_gear}:{_gearDef}:1", "the store holds Bo with his gear");
+        s.At(18, _ => Bot?.QueueFree(), "close the bot")
+            .End(19);
+    }
+}
+
+/// <summary>
+/// Enhancing while trading: Ana (boots, gloves and 5 stones) offers the gloves; Enhance on the gloves is refused because they
+/// are offered. With the stones offered too, Enhance on the unoffered boots is refused because the material is offered.
+/// Cancel trade ends the trade for both.
+/// </summary>
+public sealed class TownTradeOfferedEnhanceScenario : TownTradeScenario
+{
+    private const string Token = "token_trade_enhance_bo";
+
+    public override string Name => "town_trade_offered_enhance";
+
+    public override void Build(ScenarioScript s)
+    {
+        SetUpAndLogIn(s, "ana", "Ana", 5, 2, extra: $"{TownWindowBench.Stone}:5");
+        SeedBot(s, Token, 0);
+        EnterTown(s, 4);
+        AddBot(s, Token, 2);
+        Open(s, 10);
+        s.At(13, ctx => OfferFromBag(ctx, TownWindowBench.IdOf(TownWindowBench.Gloves)), "the game offers its gloves")
+            .WaitUntil(13, "the gloves are offered", ctx => Trade(ctx).View is { Mine: [{ } m] } && m.Id == TownWindowBench.IdOf(TownWindowBench.Gloves), NetSeconds)
+            .At(14, ctx =>
+            {
+                InventoryBench.Window(ctx).Open();
+                TownWindowBench.SelectBag(ctx, TownWindowBench.IdOf(TownWindowBench.Gloves));
+                SkillWindowBench.Press(InventoryBench.Window(ctx).EnhanceButton);
+            }, "open the inventory, select the gloves and press Enhance")
+            .WaitUntil(14, "the inventory says the gloves are held as offered in a trade", ctx =>
+                InventoryBench.Window(ctx).Message.Text == $"{TownWindowBench.NameOf(TownWindowBench.Gloves)} can't be enhanced: it is held ({RequestText.Frozen(FreezeReason.Trade)}).", NetSeconds)
+            .Screenshot(15, "offered_item")
+            .At(15, ctx => OfferFromBag(ctx, TownWindowBench.IdOf(TownWindowBench.Stone)), "the game offers its stones too")
+            .WaitUntil(15, "both are offered", ctx => Trade(ctx).View is { Mine.Count: 2 }, NetSeconds)
+            .At(16, ctx =>
+            {
+                TownWindowBench.SelectBag(ctx, TownWindowBench.IdOf(TownWindowBench.Boots));
+                SkillWindowBench.Press(InventoryBench.Window(ctx).EnhanceButton);
+            }, "select the unoffered boots and press Enhance")
+            .WaitUntil(16, "the inventory says the material is offered in a trade", ctx =>
+                InventoryBench.Window(ctx).Message.Text == $"{TownWindowBench.NameOf(TownWindowBench.Boots)} can't be enhanced: {RequestText.MaterialOfferedText}.", NetSeconds)
+            .Check(17, "the boots and gloves are still +0 and the 5 stones all there", _ =>
+                TownWindowBench.Items.Inventory.Slots.Where(i => i?.DefinitionId is TownWindowBench.Boots or TownWindowBench.Gloves).All(i => i!.Level == 0)
+                && TownWindowBench.Items.Inventory.CountOf(TownWindowBench.Stone) == 5)
+            .Screenshot(17, "offered_material")
+            .At(17, ctx =>
+            {
+                InventoryBench.Window(ctx).Close();
+                SkillWindowBench.Press(Trade(ctx).CancelButton);
+            }, "close the inventory and press Cancel trade")
+            .WaitUntil(17, "the trade ended as cancelled for both and the window is closed", ctx =>
+                BotEnded is { Reason: TradeEnd.Cancelled } && !Trade(ctx).IsOpen
+                && ChatBench.Shows(ctx, ChatChannel.System, "", TradeText.Ended(TradeEnd.Cancelled)), NetSeconds)
+            .At(18, _ => Bot?.QueueFree(), "close the bot")
+            .End(19);
+    }
+}
+
+/// <summary>In a dungeon (offline), <c>/trade Bo</c> isn't sent: the chat shows that trades work only in town.</summary>
+public sealed class TradeInDungeonRefusedScenario : Scenario
+{
+    public override string Name => "trade_in_dungeon_refused";
+    public override string ScenePath => DungeonRun.DungeonScene;
+
+    public override void Build(ScenarioScript s) => s
+        .At(1, ctx => ChatWindow.ClearIn(ctx.Tree), "start from an empty chat")
+        .Check(2, "the dungeon run is on", _ => DungeonRun.Current is not null)
+        .At(3, ctx => ChatBench.Say(ctx, "/trade Bo"), "type /trade Bo")
+        .Check(4, "the town-only line shows and nothing was sent", ctx =>
+            ChatBench.Window(ctx).Lines.Count(l => l is { Channel: ChatChannel.System, Text: TradeText.NotInTownText }) == 1 && ChatBench.Window(ctx).Sent == 0)
+        .At(4, ctx => ChatBench.Say(ctx, "/TRADE  Bo"), "type it in capitals with two spaces")
+        .Check(5, "the same line shows again and nothing was sent", ctx =>
+            ChatBench.Window(ctx).Lines.Count(l => l.Text == TradeText.NotInTownText) == 2 && ChatBench.Window(ctx).Sent == 0)
+        .Screenshot(6, "refused")
+        .End(6);
+}
+#endif

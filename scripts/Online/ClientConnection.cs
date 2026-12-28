@@ -396,6 +396,26 @@ public partial class ClientConnection : Node
         return true;
     }
 
+    /// <summary>Answers the trade request from <paramref name="fromName"/>; false unless connected and joined.</summary>
+    public bool SendTradeAnswer(string fromName, bool accept)
+    {
+        ArgumentNullException.ThrowIfNull(fromName);
+        if (Status != ConnectionStatus.Connected || JoinResult is not { Joined: true }) return false;
+        Send(new TradeAnswerMessage(fromName, accept));
+        return true;
+    }
+
+    /// <summary>
+    /// An action in the player's open trade (<paramref name="itemId"/> for an offer or a withdraw, else 0; <paramref name="revision"/>
+    /// the offer revision of the view acted on); false unless connected and joined.
+    /// </summary>
+    public bool SendTradeAction(TradeAction action, long itemId = 0, int revision = 0)
+    {
+        if (Status != ConnectionStatus.Connected || JoinResult is not { Joined: true }) return false;
+        Send(new TradeActionMessage(action, itemId, revision));
+        return true;
+    }
+
     /// <summary>Says goodbye and closes.</summary>
     public void Quit()
     {

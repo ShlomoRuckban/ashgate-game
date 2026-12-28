@@ -122,6 +122,39 @@ public static class ServerRoutines
                 var skills = lease.Record.SkillWrite(0);
                 return Digest(items.Inventory, items.Equipment, items.RuneBoard, items.PendingChests.Count, skills.Skills, skills.Skillbar);
             },
+            // "item_ids <character id> <store|server>": every item of the character, bag, worn and board, as "id:definition:count"
+            // sorted by id, as the store holds it or as the town holds the online character now; "missing" when there is none.
+            ["item_ids"] = (server, args) =>
+            {
+                if (args.Length != 2 || !Guid.TryParse(args[0], out var id) || args[1] is not ("store" or "server"))
+                    throw new ArgumentException("expected <character id> <store|server>");
+                IEnumerable<ItemState>? all = null;
+                if (args[1] == "store" && Memory(server).Store.Stored(id) is { } s)
+                    all = s.Items.Inventory.Select(i => i.Item).Concat(s.Items.Equipment.Select(e => e.Item)).Concat(s.Items.RuneBoard.Select(r => r.Item));
+                else if (args[1] == "server" && server.Joins?.Leases.FirstOrDefault(l => l.CharacterId == id) is { } lease)
+                {
+                    var w = lease.Record.ItemWrite(0);
+                    all = w.Inventory.Select(i => i.Item).Concat(w.Equipment.Select(e => e.Item)).Concat(w.RuneBoard.Select(r => r.Item));
+                }
+                if (all is null) return "missing";
+                return string.Join(",", all.OrderBy(i => i.Id).Select(i => $"{i.Id}:{i.DefinitionId}:{i.Count}"));
+            },
+            // "fail_item_writes <character id> <versions>": the character's next item writes of <versions> different versions each
+            // fail once as unreachable, and land on their resend.
+            ["fail_item_writes"] = (server, args) =>
+            {
+                if (args.Length != 2 || !Guid.TryParse(args[0], out var id) || !int.TryParse(args[1], out var versions) || versions < 1)
+                    throw new ArgumentException("expected <character id> <versions>, at least 1");
+                Memory(server).Store.FailNewVersionsOnce(id, StoreCall.SetItems, versions);
+                return $"failing {versions}";
+            },
+            // "item_writes <character id>": "<failed> <stored>", the character's item writes the store failed and stored so far.
+            ["item_writes"] = (server, args) =>
+            {
+                if (args.Length != 1 || !Guid.TryParse(args[0], out var id)) throw new ArgumentException("expected a character id");
+                var writes = Memory(server).Store.Log.Where(e => e.Id == id && e.Call == StoreCall.SetItems).ToList();
+                return $"{writes.Count(e => !e.Stored)} {writes.Count(e => e.Stored)}";
+            },
             // "change_saves_waiting": characters changed by requests whose save waits for the save interval.
             ["change_saves_waiting"] = (server, _) => $"{server.Requests?.Waiting ?? 0}",
             // "reads <character id>": how many character reads the store answered for it.

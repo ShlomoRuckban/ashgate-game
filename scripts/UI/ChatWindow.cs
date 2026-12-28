@@ -5,6 +5,7 @@ using Ashgate.Dungeon;
 using Ashgate.Online;
 using Ashgate.Online.Chat;
 using Ashgate.Online.Protocol;
+using Ashgate.Online.Town;
 using Godot;
 
 namespace Ashgate.UI;
@@ -164,12 +165,26 @@ public partial class ChatWindow : GatedPanel
         InputLine.Clear();
         Close();
         if (text.Trim().Length == 0) return;
+        if (InDungeon && IsTradeCommand(text))
+        {
+            Add(new ChatLineMessage(ChatChannel.System, "", TradeText.NotInTownText));
+            return;
+        }
         if (!WorldEntry.InTown || _connection is null || !_connection.SendChat(Channel, text))
         {
             Add(new ChatLineMessage(ChatChannel.System, "", NoConnectionText));
             return;
         }
         Sent++;
+    }
+
+    /// <summary>The trade command, as the server reads a command's name (case folded, then whitespace).</summary>
+    public static bool IsTradeCommand(string text)
+    {
+        var line = text.Trim();
+        if (!line.StartsWith('/')) return false;
+        var name = line[1..].Split((char[]?)null, 2)[0];
+        return string.Equals(name, TownTrades.CommandName, System.StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>Closes without sending; the typed text is dropped.</summary>

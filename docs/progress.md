@@ -5,9 +5,9 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 ## Next up
 
 - **M8: Online is planned** (M8.0, #39, PR #273 merged): `plan/M8-online.md`, 39 tasks in four orchestrator chats (its "Chat split"), started with `/run-milestone M8`. PR #248 (the contract refresh M8.2a needed) is merged.
-  - **Next:** M8.3c chat in the game (#256, PR #326, 290079e, `OnlineProtocol.Version` 13) is merged (see "2026-12-28: M8 fourteenth task chat handover" below). M8.4b parties in the game (#257, PR #328, 71dfdbb, `OnlineProtocol.Version` 14) is merged (see "2026-12-28: M8.4b Parties in the game" below). M8.7b trading in the game (#267, PR #329, 6736689, `OnlineProtocol.Version` 15) is merged (see "2026-12-28: M8.7b Trading in the game" below). M8.5b is split into M8.5b1 (#258, PR #332, 5e03ca8, `OnlineProtocol.Version` 16, merged; see "2026-12-28: M8.5b1 The archway's ready check and countdown in town" below), M8.5b2 and M8.5b3 (#331), run in that order. M8.5b2 is split again: M8.5b2a, the servers' side: the dungeon process and the lease move (#330, branch `feat/m8.5b2-solo-dungeon-handoff`, PR #339, `OnlineProtocol.Version` 17; see "2026-12-28: M8.5b2a The dungeon process and the lease move" below), and M8.5b2b, the game in the dungeon (#336), which waits for M8.5b2a. Both run before M8.5b3; see "2026-12-28: M8 sixteenth task chat handover" below. The M8.6 tasks after M8.6a follow SR's answer (B) to plan question 1 and wait only on their dependencies; M8.9b waits on backend BE-4.
+  - **Next:** M8.3c chat in the game (#256, PR #326, 290079e, `OnlineProtocol.Version` 13) is merged (see "2026-12-28: M8 fourteenth task chat handover" below). M8.4b parties in the game (#257, PR #328, 71dfdbb, `OnlineProtocol.Version` 14) is merged (see "2026-12-28: M8.4b Parties in the game" below). M8.7b trading in the game (#267, PR #329, 6736689, `OnlineProtocol.Version` 15) is merged (see "2026-12-28: M8.7b Trading in the game" below). M8.5b is split into M8.5b1 (#258, PR #332, 5e03ca8, `OnlineProtocol.Version` 16, merged; see "2026-12-28: M8.5b1 The archway's ready check and countdown in town" below), M8.5b2 and M8.5b3 (#331), run in that order. M8.5b2 is split again: M8.5b2a, the servers' side: the dungeon process and the lease move (#330, PR #339, cecd701, merged, `OnlineProtocol.Version` 17; see "2026-12-28: M8.5b2a The dungeon process and the lease move" below), and M8.5b2b, the game in the dungeon (#336), which is next. Both run before M8.5b3; see "2026-12-29: M8 seventeenth task chat handover" below. The M8.6 tasks after M8.6a follow SR's answer (B) to plan question 1 and wait only on their dependencies; M8.9b waits on backend BE-4.
   - **Plan's first chat of tasks** (in progress). Merged: M8.2a (PR #281, f1c4b77), M8.1a (PR #280, df782e4), M8.2b (PR #283, 61b66c1), M8.2d (PR #282, 75b0db3), M8.10a (PR #286, e6968c3), M8.2c (PR #287, 89b0706), M8.1b (PR #284, c447da6, `OnlineProtocol.Version` 7) and M8.1c (#274, PR #298, bots and network conditions; no codec change, the version stays 7) and M8.2e1 (#253, PR #306, join rules, `OnlineProtocol.Version` 8) and M8.2e2a (#304, the town server's joins; no codec change, the version stays 8) and M8.2e2b1 (#308, PR #312, 08c8abb, the town scene and Enter world). M8.2e is split into M8.2e1 (merged; see "2026-12-26: M8.2e1 Join rules" below), M8.2e2a (merged, PR #309, e0cbef1), M8.2e2b1 (merged, PR #312, 08c8abb), M8.2e2b2 (#311, merged, PR #316, protocol version 10) and M8.2e3 (#305, merged, PR #317, protocol version 9). M8.2g (#314, PR #321, c00ce07) and M8.10b (#272, PR #323, 7a08238, `OnlineProtocol.Version` 11) are merged. M8.3a (#42, PR #324, 77da471, `OnlineProtocol.Version` 12) is merged. M8.3c (#256, PR #326, 290079e, `OnlineProtocol.Version` 13) is merged. Follow-ups from PR #317's review are in #318 (Todo).
-  - **Bug fixes outside the plan:** M8.12 data version mismatch (#300, PR #301, 86d3315) is merged; M8.13 (#302, now also the server's GC handle errors at start-up) has no local repro; its diagnostics PR makes CI's next repeat name the data file (see "2026-12-28: M8.13 Data file trace for the server's GC handle errors" below). M8.14 the bot outcome race in scenario waits (#334, PR #335, a2ad918) is merged.
+  - **Bug fixes outside the plan:** M8.12 data version mismatch (#300, PR #301, 86d3315) is merged; M8.13 (#302, now also the server's GC handle errors at start-up) has no local repro; its diagnostics PR #337 is merged (52ab8d5) and makes CI's next repeat name the data file; #302 stays open (see "2026-12-28: M8.13 Data file trace for the server's GC handle errors" below). M8.14 the bot outcome race in scenario waits (#334, PR #335, a2ad918) is merged.
   - **Later chats' tasks run early** (the plan allows tasks whose dependencies are merged): M8.3b chat rules (#255, PR #289, 4cb2b69), M8.5a dungeon instance rules (#44, PR #290, ed2a211), M8.7a trade rules (#46, PR #292, 639977e) and M8.4a party rules (#43, PR #291, ee9f85c) are merged. M8.3c, M8.5b, M8.4b and M8.7b build on them.
   - **M8.9a the client under Steam's test app 480** (#48, PR #295, 86d9b85) and **M8.6a one world clock and player ids** (#45, PR #294, b77905f) are merged.
   - **M8.12 data version mismatch fix** (#300, a bug fix outside the plan file): merged (PR #301, 86d3315); see "2026-12-25: M8.12 Fix the data version mismatch between server and client" below. It hardens the data version and adds diagnostics, but the cause of the CI failure it came from (the server's `569c7e30`) is still unknown: **M8.13, #302** tracks it.
@@ -34,6 +34,45 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - What M4 delivered: enemy life, death, poise and reactions; telegraph zones (circle, ring, rectangle, cone; red guardable, orange not); the grunt, ranged and heavy enemies driven by an engine-free brain; rooms that seal and spawn waves; a five-room dungeon reached through the test room's archway; a mid-boss and a three-phase final boss with a load-time avoidability check; player HP, deaths and 3 revives per run; run grades with a badge and a results or run failed screen; a stacked input gate for UI panels. Screenshots: `docs/screenshots/m4.*.png`.
   - The M4 working assumptions and designer questions are on #52, each phrased so "yes" accepts what was built. A "no" becomes a follow-up task.
   - Left for later (from the task entries): the two per-call physics queries at `scripts/Dev/DevCheats.cs:206` and `scripts/Rooms/Room.cs:473` still rely on the GC (fixed in M5.9). The wall check for the final boss's escape attacks treats the boss room as an empty square. `boss_phases_no_skip` takes its phase 3 screenshot after the kill, so `m4.5c-phase3-eruption.png` comes from `boss_multizone_shapes`.
+
+## 2026-12-29: M8 seventeenth task chat handover
+
+The seventeenth M8 task chat hands over with context margin. No worker and no reviewer is running, and no PR is open.
+- **Merged:** M8.13 diagnostics (PR #337, 52ab8d5, Part of #302).
+  - The orchestrator merged `dev` first (c11ce42).
+  - Round 2 had 2 should-fix: the failure summary printed the game's `done` trace line on unrelated failures, now only an unfinished load; and the checks paperwork.
+  - Round 3 had none. The designer's two should-fix were rated low: one was a round 2 low, and "the file or one it references" was already in "Reading the trace".
+  - pr-reviewer round 1: APPROVE.
+  - dev CI is green on 52ab8d5 (run 52373129090).
+  - #302 stays open (card Todo) until CI repeats with the trace on.
+- **Merged:** M8.5b2a, the dungeon process and the lease move (#330, PR #339, cecd701, `OnlineProtocol.Version` 17).
+  - Round 1 had 1 blocker (a newer join replacing a moved lease's connection locked the character out) and 5 should-fix (party state after a cancel, closing a connection that stays in town with `HandoffNotFollowed`, the town's stop waiting for dungeon saves, 4 missing unit tests, working assumption 4 on #52).
+  - Round 2: 1 should-fix (a start not cancelled when its dungeon exits before the handoff).
+  - Round 3: the designer's should-fix (the dungeon's goodbye not waiting for game peers) moved to M8.5b2b, #336.
+  - pr-reviewer round 1 asked for a token-removal test.
+  - Round 4: 1 should-fix (the town's stop now kills a dungeon it gives up on).
+  - Round 5: none. pr-reviewer round 2: APPROVE.
+  - #330 is closed and its card is Done. Both worktrees and their branches are removed.
+- **Flakes seen locally:**
+  - a Combat `NullReferenceException` in `FinalBossDataTests` (`PlacedZone.Yaw`), passed on rerun;
+  - a town server `0xC0000005` inside `GD.Print` in `TownServer.ApplyJoinEvents` (`town_window_requests`), passed on rerun.
+  - Both are noted on #318 and #302, the second only as a guess.
+- **Questions on #52:**
+  - "M8.5b2a (PR #339)" working assumptions 1-4, with a follow-up on 2;
+  - designer questions 1-3: start the dungeon process at the countdown, one port per dungeon for internet play, refuse party starts until M8.5b3.
+- **Hand-offs posted:**
+  - M8.5b2b (#336): the goodbye flush, the town-stop goodbye reason, the retried `CharacterUnavailable` refusal.
+  - M8.5b3 (#331): a returning party member leaves the party.
+  - M8.5e (#277): an account with a dungeon character and a town character; the lockout when the handoff is lost.
+  - Lows on #330, #318 and #302.
+- **Next chat** (`/run-milestone M8`):
+  - M8.5b2b (#336, Todo), then M8.5b3 (#331).
+  - M8.5b2b must read #336's comments first. The plan names the scenario `dungeon_handoff_solo`; the merged one is `dungeon_solo_handoff`.
+  - Rules carried over:
+    - Workers keep CI's unit filter (#297), rerun a dungeon-load exit 139 or frame-0 exception once, and give each log its own `run-locked` start and end lines.
+    - The orchestrator watches every CI run to its end itself.
+    - A paperwork-only pr-reviewer round doesn't count toward the 3 rounds.
+    - Leave `feat/m8.2e2b2-skill-window-server-state` alone (SR's T3 worktree).
 
 ## 2026-12-28: M8.5b2a The dungeon process and the lease move
 

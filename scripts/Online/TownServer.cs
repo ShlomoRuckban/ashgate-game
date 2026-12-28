@@ -58,6 +58,7 @@ public partial class TownServer : Node
     private TownRequests? _requests;
     private TownChat? _chat;
     private TownParties? _parties;
+    private ArchwayArea? _archway;
     private GameServerBackendClient? _backend;
     private readonly System.Diagnostics.Stopwatch _presenceWatch = new();
 
@@ -235,8 +236,13 @@ public partial class TownServer : Node
         GD.Print($"{Tag} chat: nearby range {_chat.Rules.Limits.NearbyRange:0.#} m, at most {_chat.Rules.Limits.MaxMessageChars} characters, "
             + $"{_chat.Rules.Limits.MaxPerWindow} lines per {_chat.Rules.Limits.RateWindowTicks} ticks");
         _parties = new TownParties(_joins, registry, global::Ashgate.Characters.PlayerLifeData.Load(Tag), line => GD.PushError($"{Tag} {line}"));
+        _parties.Starts.Log = line => GD.Print($"{Tag} {line}");
         _parties.RegisterCommands(_chat);
         GD.Print($"{Tag} parties: up to {registry.Limits.MaxMembers} members, invites run out after {registry.Limits.InviteExpiryTicks} ticks");
+        _archway = TownArchway();
+        GD.Print($"{Tag} dungeon starts: countdown {registry.Limits.StartCountdownTicks} ticks, saves settle within {registry.Limits.StartSettleTicks} ticks, "
+            + $"ready checks at most every {registry.Limits.ReadyCheckCooldownTicks} ticks"
+            + (_archway is { } a ? FormattableString.Invariant($"; archway x {a.MinX:0.##}..{a.MaxX:0.##}, z {a.MinZ:0.##}..{a.MaxZ:0.##}") : ""));
 
         _log = new RefusedPacketLog(line => GD.Print($"{Tag} {line}"));
         _registry = new PeerRegistry(config.Limits, DataVersion.Current, _log);
@@ -276,6 +282,8 @@ public partial class TownServer : Node
         ApplyJoinEvents();
         if (_stopTick is null) SendPresence();
         _requests!.Update(_tick);
+        _parties!.Tick(_tick);
+        SendParties();
         if (_tick % PartySweepTicks == 0)
         {
             _parties!.Update(_tick);
@@ -518,11 +526,20 @@ public partial class TownServer : Node
         else if (outcome.Message is Disconnect) _joins!.Leave(id, _tick);
     }
 
-    // Only an online lease's connection reports for its player; a report from any other is ignored.
+    // Only an online lease's connection reports for its player; a report from any other is ignored. The archway is judged on the
+    // server's pose (after the speed caps), never the client's.
     private void OnPoseReport(int id, PoseReportMessage report)
     {
-        if (_joins!.LeaseOf(id) is not { State: LeaseState.Online } lease || lease.PeerId != id
-            || _presence!.Report(lease.PlayerId, report, _tick) == ReportOutcome.NotInTown) ReportsNotInTown++;
+        if (_joins!.LeaseOf(id) is not { State: LeaseState.Online } lease || lease.PeerId != id)
+        {
+            ReportsNotInTown++;
+            return;
+        }
+        var outcome = _presence!.Report(lease.PlayerId, report, _tick);
+        if (outcome == ReportOutcome.NotInTown) ReportsNotInTown++;
+        if (outcome is not (ReportOutcome.Taken or ReportOutcome.Clamped) || _archway is not { } archway || _presence.PoseOf(lease.PlayerId) is not { } pose) return;
+        _parties!.Archway(lease.PlayerId, archway.Contains(pose), _tick);
+        SendParties();
     }
 
     /// <summary>On a snapshot tick, sends each player the others near it (shown, hidden, then the snapshot).</summary>
@@ -559,6 +576,53 @@ public partial class TownServer : Node
         }
         GD.PushWarning($"{Tag} {WorldEntry.TownScene} has no readable SpawnPoint; players are judged from the origin");
         return new PresencePose(0, 0, 0, 0, PoseState.Idle, PoseFlags.None);
+    }
+
+    /// <summary>
+    /// The archway's trigger (<see cref="WorldEntry.TownScene"/>'s <c>DungeonArchway/Trigger/Shape</c> box) in world space, read
+    /// from the scene's state without instancing it; null, with a warning, if it can't be read (no ready check opens then).
+    /// </summary>
+    private static ArchwayArea? TownArchway()
+    {
+        using var state = SceneCache.Load(WorldEntry.TownScene)?.GetState();
+        if (state is not null)
+        {
+            var transform = Transform3D.Identity;
+            Vector3? size = null;
+            foreach (var path in new[] { "DungeonArchway", "DungeonArchway/Trigger", "DungeonArchway/Trigger/Shape" })
+            {
+                if (NodeIndex(state, path) is not { } i) break;
+                for (var k = 0; k < state.GetNodePropertyCount(i); k++)
+                {
+                    var name = state.GetNodePropertyName(i, k);
+                    if (name == Node3D.PropertyName.Transform) transform *= state.GetNodePropertyValue(i, k).AsTransform3D();
+                    else if (name == CollisionShape3D.PropertyName.Shape)
+                    {
+                        // Disposed here rather than by the GC's thread.
+                        using var shape = state.GetNodePropertyValue(i, k).As<BoxShape3D>();
+                        size = shape?.Size;
+                    }
+                }
+            }
+            if (size is { } s)
+            {
+                var box = transform * new Aabb(-s / 2, s);
+                var area = new ArchwayArea(box.Position.X, box.Position.Y, box.Position.Z, box.End.X, box.End.Y, box.End.Z);
+                if (area.Valid) return area;
+            }
+        }
+        GD.PushWarning($"{Tag} {WorldEntry.TownScene} has no readable DungeonArchway/Trigger/Shape box; the archway opens no ready check");
+        return null;
+    }
+
+    private static int? NodeIndex(SceneState state, string path)
+    {
+        for (var i = 0; i < state.GetNodeCount(); i++)
+        {
+            var at = state.GetNodePath(i).ToString();
+            if (at == path || at == "./" + path) return i;
+        }
+        return null;
     }
 
     private void Apply(int id, PeerOutcome outcome)

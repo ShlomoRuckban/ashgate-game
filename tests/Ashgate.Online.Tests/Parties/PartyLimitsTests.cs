@@ -36,6 +36,19 @@ public class PartyLimitsTests
     }
 
     [Fact]
+    public void A_start_counts_down_5_s_and_waits_15_s_for_its_saves_and_both_fall_back_or_are_capped()
+    {
+        var limits = new PartyLimits().Sanitized();
+        Assert.Equal(5 * 60, limits.StartCountdownTicks);
+        Assert.Equal(15 * 60, limits.StartSettleTicks);
+
+        var low = new PartyLimits { StartCountdownTicks = 0, StartSettleTicks = -1 }.Sanitized();
+        Assert.Equal((5 * 60, 15 * 60), (low.StartCountdownTicks, low.StartSettleTicks));
+        var high = new PartyLimits { StartCountdownTicks = int.MaxValue, StartSettleTicks = int.MaxValue }.Sanitized();
+        Assert.Equal((PartyLimits.MaxStartCountdownTicks, PartyLimits.MaxStartSettleTicks), (high.StartCountdownTicks, high.StartSettleTicks));
+    }
+
+    [Fact]
     public void The_registry_uses_sanitized_limits()
     {
         var parties = new PartyRegistry(new PartyLimits { MaxMembers = 0 });

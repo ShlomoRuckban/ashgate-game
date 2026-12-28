@@ -358,15 +358,20 @@ public sealed class PartyRegistry : IPartyLookup
     }
 
     /// <summary>
-    /// The server cancels start <paramref name="startId"/> of <paramref name="partyId"/> (0 for solo), for example for saves that
-    /// didn't settle. False, changing nothing, unless that start runs.
+    /// The server cancels start <paramref name="startId"/> of <paramref name="partyId"/> (0 for solo) for <paramref name="reason"/>,
+    /// one of the server's own (<see cref="IsServerReason"/>; any other counts as <see cref="PartyReason.StartFailed"/>). False,
+    /// changing nothing, unless that start runs.
     /// </summary>
-    public bool CancelStart(long partyId, long startId, long tick)
+    public bool CancelStart(long partyId, long startId, long tick, PartyReason reason = PartyReason.StartFailed)
     {
         if (FindStart(partyId, startId) is not { } party) return false;
-        CancelStart(party, 0, PartyReason.StartFailed, tick);
+        CancelStart(party, 0, IsServerReason(reason) ? reason : PartyReason.StartFailed, tick);
         return true;
     }
+
+    /// <summary>A reason only the server cancels a start for, caused by no player.</summary>
+    public static bool IsServerReason(PartyReason reason) =>
+        reason is PartyReason.StartFailed or PartyReason.SavesNotSettled or PartyReason.DungeonUnavailable;
 
     /// <summary>
     /// <paramref name="player"/>'s connection ended. Their invites go. A player in town leaves their party (cancelling a start

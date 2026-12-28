@@ -54,7 +54,8 @@ public class ServerConfigTests
                      "spare_connections", "stop_flush_ticks", "close_wait_ms", "save_first_resend_delay_ticks", "save_max_resend_delay_ticks",
                      "save_alert_after_tries", "save_shutdown_timeout_ticks", "id_start_retry_ticks", "save_change_interval_ticks",
                      "max_pending_joins", "joins_per_address", "join_window_ticks", "max_requests_per_second", "chat_max_chars", "chat_lines_per_window",
-                     "chat_window_ticks", "chat_nearby_range", "party_max_members", "party_invite_expiry_ticks" })
+                     "chat_window_ticks", "chat_nearby_range", "party_max_members", "party_invite_expiry_ticks", "party_ready_check_cooldown_ticks",
+                     "party_start_countdown_ticks", "party_start_settle_ticks" })
             Assert.Contains(result.Notes, n => n.Contains($"no {name}"));
         // The defaults' save timeout is longer than their close wait; that is only told when the file set one of them.
         Assert.DoesNotContain(result.Notes, n => n.Contains("is longer than close_wait_ms"));
@@ -83,7 +84,8 @@ public class ServerConfigTests
               "save_max_resend_delay_ticks": 600, "save_alert_after_tries": 3, "save_shutdown_timeout_ticks": 60, "id_start_retry_ticks": 120,
               "save_change_interval_ticks": 90, "max_pending_joins": 4, "joins_per_address": 6, "join_window_ticks": 300,
               "max_requests_per_second": 12, "chat_max_chars": 150, "chat_lines_per_window": 4, "chat_window_ticks": 300,
-              "chat_nearby_range": 25, "party_max_members": 6, "party_invite_expiry_ticks": 900 }
+              "chat_nearby_range": 25, "party_max_members": 6, "party_invite_expiry_ticks": 900, "party_ready_check_cooldown_ticks": 120,
+              "party_start_countdown_ticks": 90, "party_start_settle_ticks": 450 }
             """);
         Assert.Null(result.Error);
         var c = result.Config!;
@@ -103,18 +105,28 @@ public class ServerConfigTests
         Assert.Equal(new Ashgate.Online.Requests.RequestLimits { MaxPerSecond = 12 }, c.Requests);
         Assert.Equal(new Ashgate.Online.Town.JoinLimits { MaxPendingJoins = 4, JoinsPerAddress = 6, JoinWindowTicks = 300 }, c.Joins);
         Assert.Equal(new Ashgate.Online.Chat.ChatLimits { MaxMessageChars = 150, MaxPerWindow = 4, RateWindowTicks = 300, NearbyRange = 25 }, c.Chat);
-        Assert.Equal(new Ashgate.Online.Parties.PartyLimits { MaxMembers = 6, InviteExpiryTicks = 900 }, c.Parties);
+        Assert.Equal(new Ashgate.Online.Parties.PartyLimits
+        {
+            MaxMembers = 6, InviteExpiryTicks = 900, ReadyCheckCooldownTicks = 120, StartCountdownTicks = 90, StartSettleTicks = 450,
+        }, c.Parties);
         Assert.Empty(result.Notes);
     }
 
     [Fact]
     public void Party_limits_out_of_range_are_sanitized_with_a_note()
     {
-        var result = Parse("""{ "party_max_members": 1, "party_invite_expiry_ticks": 99999999 }""");
+        var result = Parse("""
+            { "party_max_members": 1, "party_invite_expiry_ticks": 99999999, "party_ready_check_cooldown_ticks": 0,
+              "party_start_countdown_ticks": 99999999, "party_start_settle_ticks": -3 }
+            """);
         Assert.Null(result.Error);
-        Assert.Equal(Ashgate.Online.Parties.PartyLimits.DefaultMaxMembers, result.Config!.Parties.MaxMembers);
-        Assert.Equal(Ashgate.Online.Parties.PartyLimits.MaxInviteExpiryTicks, result.Config.Parties.InviteExpiryTicks);
-        foreach (var name in new[] { "party_max_members", "party_invite_expiry_ticks" })
+        var parties = result.Config!.Parties;
+        Assert.Equal(Ashgate.Online.Parties.PartyLimits.DefaultMaxMembers, parties.MaxMembers);
+        Assert.Equal(Ashgate.Online.Parties.PartyLimits.MaxInviteExpiryTicks, parties.InviteExpiryTicks);
+        Assert.Equal(Ashgate.Online.Parties.PartyLimits.DefaultReadyCheckCooldownTicks, parties.ReadyCheckCooldownTicks);
+        Assert.Equal(Ashgate.Online.Parties.PartyLimits.MaxStartCountdownTicks, parties.StartCountdownTicks);
+        Assert.Equal(Ashgate.Online.Parties.PartyLimits.DefaultStartSettleTicks, parties.StartSettleTicks);
+        foreach (var name in new[] { "party_max_members", "party_invite_expiry_ticks", "party_ready_check_cooldown_ticks", "party_start_countdown_ticks", "party_start_settle_ticks" })
             Assert.Contains(result.Notes, n => n.Contains($"{name} ") && n.Contains("is out of range"));
     }
 

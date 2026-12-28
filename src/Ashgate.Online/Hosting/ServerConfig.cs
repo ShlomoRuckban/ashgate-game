@@ -119,6 +119,9 @@ public static class ServerConfigReader
     public const string ChatNearbyRange = "chat_nearby_range";
     public const string PartyMaxMembers = "party_max_members";
     public const string PartyInviteExpiryTicks = "party_invite_expiry_ticks";
+    public const string PartyReadyCheckCooldownTicks = "party_ready_check_cooldown_ticks";
+    public const string PartyStartCountdownTicks = "party_start_countdown_ticks";
+    public const string PartyStartSettleTicks = "party_start_settle_ticks";
 
     private static readonly string[] Known =
     [
@@ -126,6 +129,7 @@ public static class ServerConfigReader
         SpareConnections, StopFlushTicks, CloseWaitMs, SaveFirstResendDelayTicks, SaveMaxResendDelayTicks, SaveAlertAfterTries,
         SaveShutdownTimeoutTicks, IdStartRetryTicks, SaveChangeIntervalTicks, MaxPendingJoins, JoinsPerAddress, JoinWindowTicks,
         MaxRequestsPerSecond, ChatMaxChars, ChatLinesPerWindow, ChatWindowTicks, ChatNearbyRange, PartyMaxMembers, PartyInviteExpiryTicks,
+        PartyReadyCheckCooldownTicks, PartyStartCountdownTicks, PartyStartSettleTicks,
     ];
 
     /// <summary>
@@ -268,10 +272,20 @@ public static class ServerConfigReader
             var rawParties = new Parties.PartyLimits();
             if (!ReadInt(root, PartyMaxMembers, source, notes, out var partySize, rawParties.MaxMembers, out error)) return Fail(error);
             if (!ReadInt(root, PartyInviteExpiryTicks, source, notes, out var inviteExpiry, rawParties.InviteExpiryTicks, out error)) return Fail(error);
-            rawParties = rawParties with { MaxMembers = partySize, InviteExpiryTicks = inviteExpiry };
+            if (!ReadInt(root, PartyReadyCheckCooldownTicks, source, notes, out var checkCooldown, rawParties.ReadyCheckCooldownTicks, out error)) return Fail(error);
+            if (!ReadInt(root, PartyStartCountdownTicks, source, notes, out var countdown, rawParties.StartCountdownTicks, out error)) return Fail(error);
+            if (!ReadInt(root, PartyStartSettleTicks, source, notes, out var settle, rawParties.StartSettleTicks, out error)) return Fail(error);
+            rawParties = rawParties with
+            {
+                MaxMembers = partySize, InviteExpiryTicks = inviteExpiry, ReadyCheckCooldownTicks = checkCooldown, StartCountdownTicks = countdown,
+                StartSettleTicks = settle,
+            };
             var parties = rawParties.Sanitized();
             Note(PartyMaxMembers, rawParties.MaxMembers, parties.MaxMembers);
             Note(PartyInviteExpiryTicks, rawParties.InviteExpiryTicks, parties.InviteExpiryTicks);
+            Note(PartyReadyCheckCooldownTicks, rawParties.ReadyCheckCooldownTicks, parties.ReadyCheckCooldownTicks);
+            Note(PartyStartCountdownTicks, rawParties.StartCountdownTicks, parties.StartCountdownTicks);
+            Note(PartyStartSettleTicks, rawParties.StartSettleTicks, parties.StartSettleTicks);
 
             return new ServerConfigResult(new ServerConfig
             {

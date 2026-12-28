@@ -266,7 +266,7 @@ M8.2e3                         ──► M8.2g
 M8.2e (all five parts)         ──► M8.3a, M8.10b (+ M8.10a), M8.8a (+ M8.3c), M8.2f (+ BE-1)
 M8.3a + M8.3b + M8.10b         ──► M8.3c
 M8.4a + M8.3c                  ──► M8.4b
-M8.5a + M8.4b + M8.2c          ──► M8.5b ──► M8.5c, M8.5d, M8.5e
+M8.5a + M8.4b + M8.2c          ──► M8.5b ──► M8.5c, M8.5d, M8.5e (M8.5b1 needs only M8.4b and M8.2c; M8.5b1 ──► M8.5b2 ──► M8.5b3)
 M8.6a + M8.5b + M8.5d + M8.5e  ──► M8.6b (+ question 1)
 M8.6b + M8.5d                  ──► M8.6c ──► M8.6d ──► M8.6e ──► M8.6j, M8.6i
 M8.6e + M8.6j                  ──► M8.6f (gate)
@@ -702,6 +702,57 @@ Acceptance:
 - Online scenario: during the countdown the client's split is refused, and the dungeon loads the state from before the countdown.
 - Online scenario: a split in the dungeon before M8.5c is refused with its reason.
 - Online scenario: a bot disconnecting during the countdown cancels the start for everyone, and its leave applies after the cancel.
+
+**Split** (M8.5b task chat, 2026-12-28): too big for one PR, so it runs as three, the town's side first, each with its own issue. Together they cover the list and acceptance above; a task that depends on M8.5b waits for all three. The hand-offs on #258 (M8.2c's start order, M8.5a's roster over the link and exit order, M8.4a's archway edge and ghost member, M8.2g's `WorldEntry.Server`) go to the part that builds what they name.
+
+### M8.5b1: The archway's ready check and countdown in town
+
+Depends on: M8.4b, M8.2c  
+Gate: none  
+Issue: #258
+
+- **Archway:** the town decides from each player's server pose (M8.3a) when it walks into the archway's trigger (authored in `Town.tscn`); the entry, not every tick inside, opens the ready check (M8.4a) for the leader or a solo player (a party of one); anyone else entering is told why with a system line.
+- **Freeze** (M8.10a): from the ready check until the start ends every member's `ServerPlayer` is frozen (`FreezeReason.DungeonStart`: requests refused with their reason), invites wait (M8.4a), and open trades are cancelled (a hook until M8.7b's trades are on `dev`).
+- **Countdown and saves:** when everyone is ready, a countdown (data, 5 s, estimate) runs; at its end the launch begins (answers no longer change it, `PartyRegistry.BeginLaunch`), the town saves each member and waits for every save to settle (M8.2c); a member whose writes stopped cancels the start at once, and saves not settled within `SaveSettleSeconds` (data, 15 s) cancel it with a reason; a cancel unfreezes everyone. A leave, disconnect or `/remove` cancels the start, then applies (M8.4a). Nothing is released: the leases move in M8.5b2. Until M8.5b2, a launch whose saves settled ends with "no dungeon could be started" (the same reason M8.5b2 uses when no instance can start) and everyone unfreezes.
+- **Client:** a ready check panel (Ready and Not now, each member's answer, the countdown; placeholder look and text), the wire `Ready`/`NotNow` answers (M8.4b's pass-through) going live; the archway's label no longer says closed.
+
+Acceptance:
+- Unit tests (engine-free town start): an entry opens one check, and staying in the trigger after a "not now" opens no second one; a member who isn't the leader is told why; the freeze on open and the thaw on every cancel; countdown, launch and saves; saves not settled in time cancel with the reason and thaw; a member whose writes stopped cancels at once; a leave, disconnect or removal during the countdown cancels, then applies.
+- Online scenario (client and a bot in a party): the bot answers "not now" and both stay in town and in the party, and the leader standing in the trigger sees no second check.
+- Online scenario: during the countdown the client's split is refused, and the save the launch takes holds the state from before the countdown (the store's saved record).
+- Online scenario: a bot disconnecting during the countdown cancels the start for everyone, and its leave applies after the cancel.
+
+### M8.5b2: The solo dungeon handoff and back
+
+Depends on: M8.5b1, M8.5a  
+Gate: none  
+Issue: #330
+
+- **Start:** after M8.5b1's saves settled: the town's `InstanceManager` (limits from the server configuration; the dungeon port range checked against the town's game and control-link ports), the control link (the town listens; the dungeon connects with its secret, M8.5a), the leases moved (freeze, `Save`, settled, move the lease, `Release`, and the tokens handed out only after `Released` with `Saved`; #258), the dungeon process started (`-- --server dungeon` with the port, the instance id, the secret and the link address; the roster comes over the link, M8.5a's working assumption 2; the secret never logged), its ready report, then each member's address and join token, and `HandOff`. A `Released` with `Saved = false` leaves that member in town frozen with writes stopped and an alert (#258).
+- **In the dungeon:** a dungeon server process (`--server dungeon`) checks each join's token (`JoinTokens`), loads each character through the store and builds its one `ServerPlayer` by M8.2e1's rules, and spawns the players into the dungeon scene, owner-simulated with presence as in town; the rooms' enemies don't spawn in a dungeon process until M8.6c. The dungeon refuses every request that would issue an item id (split, chest opening) with a reason, drops no loot, and refuses Drop until M8.6h. Scenarios and CI have no backend, so this task decides how a dungeon process reaches the in-memory store (one store log for the town's and the dungeon's reads and writes).
+- **Client:** disconnect from the town, connect to the dungeon with the token, load the dungeon scene, and back; `WorldEntry.Server` carried across both (#258, M8.2g); the online dungeon never falls back to the local request handler (#272).
+- **Back:** a server test routine sends a player back (until M8.5d's Leave run); the dungeon saves it, reports `PlayerSaved` and removes its token (`JoinTokens.Remove`); the town takes the lease back and the client joins the town again. The dungeon exits when its last player left or after the end timeout (assumption 8), saving anyone still in, and sends `ShuttingDown` only after the last `PlayerSaved`; the town calls `ProcessGone` once the link closed or a short drain passed, so a clean exit ends `Exited` with `Saved` (M8.5a hand-offs). Dungeon processes are keyed by instance id; instance event handlers catch and log.
+- **Presence reuse** (#318): the report sequence reset when a player enters a scene on a new server; a rejoin within one snapshot interval re-shown; the air cap covering a dodge off a ledge; the throttle and the timeline's catch-up checked for the dungeon. A server-side check that no loaded data resource is collected (#318; M8.3a's GC crash).
+- **Cost** stated in the PR: boot time, memory and CPU of the town and of one solo dungeon process on this PC (measured); M8.5a's instance maximum set from it.
+
+Acceptance:
+- Online scenario `dungeon_handoff_solo`: a solo player enters the archway, passes the ready check, lands in a dungeon process (a second server process exists), returns, and is back in town with the same level and items; the store's log shows the town's save before the dungeon's read, and the dungeon's save before the town's next read; the instance ends `Exited` with `Saved`.
+- Online scenario: the dungeon loads the state from before the countdown (a split refused during it).
+- Online scenario: a split in the dungeon is refused with its reason.
+
+### M8.5b3: Parties in the dungeon
+
+Depends on: M8.5b2  
+Gate: none  
+Issue: #331
+
+- A party's whole roster reaches the same dungeon process; party chat runs in the dungeon, routed by the dungeon over its run roster (a member invited in town after the split gets no dungeon lines, #257) with the mutes and roles the roster carries (assumption 7); once some members are back in town and others still in the dungeon, party lines go through the town over the control link (`PartyChatLine`).
+- A member sent back is put in town by `PartyRegistry.LeftDungeon` only once its town join arrives; one whose join doesn't arrive within the token expiry is treated as disconnected, and is kept out of ready checks until then (#258, M8.4a).
+- The chat window in a networked dungeon (#256): typing over a run-end or revive panel keeps the last lines visible.
+
+Acceptance:
+- Online scenario (client and a bot in a party): both ready and reach the same dungeon process; party chat works there; the dungeon exits after both left.
+- Online scenario: with the client back in town and the bot still in the dungeon, a party line from each reaches the other.
 
 ## M8.5c: Item id ranges for dungeons
 

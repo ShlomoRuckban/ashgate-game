@@ -75,7 +75,32 @@ public static class PartyText
             },
             PartyEventKind.LeaderChanged => mine ? "You lead the party now." : $"{n.PlayerName} leads the party now.",
             PartyEventKind.Dissolved => "The party ended.",
+            PartyEventKind.ReadyCheckOpened => mine ? "You opened the dungeon's ready check." : $"{n.PlayerName} opened the dungeon's ready check.",
+            PartyEventKind.MemberReady => mine ? null : $"{n.PlayerName} is ready.",
+            PartyEventKind.StartReady => "Everyone is ready. The dungeon starts after the countdown.",
+            PartyEventKind.StartCancelled => StartCancelled(n.Reason, mine, n.PlayerName),
             _ => null,
         };
     }
+
+    /// <summary>The line for a cancelled start, by its reason and who caused it.</summary>
+    public static string StartCancelled(PartyReason reason, bool mine, string name) => reason switch
+    {
+        PartyReason.NotNow => mine ? "You said not now. The dungeon start is cancelled." : $"{name} said not now. The dungeon start is cancelled.",
+        PartyReason.Left => $"The dungeon start is cancelled: {(mine ? "you" : name)} left the party.",
+        PartyReason.Removed => $"The dungeon start is cancelled: {(mine ? "you were" : name + " was")} removed from the party.",
+        PartyReason.Disconnected => $"The dungeon start is cancelled: {name} disconnected.",
+        PartyReason.SavesNotSettled => "The dungeon start is cancelled: the characters couldn't be saved in time. Try again.",
+        PartyReason.DungeonUnavailable => "The dungeon start is cancelled: no dungeon could be started. Try again later.",
+        _ => "The dungeon start is cancelled.",
+    };
+
+    /// <summary>The ready check panel's lines (placeholder text).</summary>
+    public const string ReadyCheckTitle = "Dungeon ready check";
+
+    public static string Countdown(int seconds) => $"Starting in {seconds} s";
+
+    public const string Launching = "Starting the dungeon...";
+
+    public static string MemberAnswer(string name, bool ready) => $"{name}: {(ready ? "ready" : "waiting")}";
 }

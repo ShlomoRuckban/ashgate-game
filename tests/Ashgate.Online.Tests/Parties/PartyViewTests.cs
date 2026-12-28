@@ -108,4 +108,67 @@ public class PartyViewTests
         Assert.Empty(view.Invites);
         Assert.Equal(0, view.Applied);
     }
+
+    private static PartyNoticeMessage StartNotice(PartyEventKind kind, long player, string name, long start, PartyReason reason = PartyReason.None) =>
+        new(kind, reason, player, name, 0, "", start);
+
+    [Fact]
+    public void A_solo_start_is_followed_from_its_notices_and_the_empty_states_that_come_with_them_change_nothing()
+    {
+        var view = new PartyView { Self = Me };
+
+        Assert.Equal("You opened the dungeon's ready check.", view.Apply(StartNotice(PartyEventKind.ReadyCheckOpened, Me, "Me", 4)));
+        view.Apply(new PartyStateMessage(0, 0, PartyPhase.Open, 0, []));
+        Assert.Equal((4L, StartView.ReadyCheck, 1), (view.StartId, view.Start, view.ReadyChecksOpened));
+
+        Assert.Null(view.Apply(StartNotice(PartyEventKind.MemberReady, Me, "Me", 4)));
+        Assert.True(view.IsReady(Me));
+        view.Apply(StartNotice(PartyEventKind.StartReady, Me, "Me", 4));
+        view.Apply(new PartyCountdownMessage(4, 3));
+        Assert.Equal((StartView.Countdown, 3), (view.Start, view.CountdownTicks));
+
+        view.Step();
+        view.Step();
+        Assert.Equal((StartView.Countdown, 1), (view.Start, view.CountdownTicks));
+        view.Step();
+        Assert.Equal(StartView.Launching, view.Start);
+
+        Assert.Equal(PartyText.StartCancelled(PartyReason.DungeonUnavailable, false, ""),
+            view.Apply(new PartyNoticeMessage(PartyEventKind.StartCancelled, PartyReason.DungeonUnavailable, 0, "", 0, "", 4)));
+        Assert.Equal((0L, StartView.None, false), (view.StartId, view.Start, view.IsReady(Me)));
+    }
+
+    [Fact]
+    public void A_party_start_follows_its_state_and_a_cancel_for_another_start_changes_nothing()
+    {
+        var view = new PartyView { Self = Me };
+        PartyStateMessage State(PartyPhase phase, long start, bool rookReady = false) => new(2, Rook, phase, start,
+            [new PartyMemberEntry(Rook, "Rook", MemberPlace.Town, false, rookReady), new PartyMemberEntry(Me, "Me", MemberPlace.Town, false, false)]);
+
+        // A client that joined mid-check learns of it from the state alone.
+        view.Apply(State(PartyPhase.ReadyCheck, 9, rookReady: true));
+        Assert.Equal((9L, StartView.ReadyCheck), (view.StartId, view.Start));
+        Assert.True(view.IsReady(Rook));
+        Assert.False(view.IsReady(Me));
+
+        Assert.Equal("Rook said not now. The dungeon start is cancelled.",
+            view.Apply(StartNotice(PartyEventKind.StartCancelled, Rook, "Rook", 8, PartyReason.NotNow)));
+        Assert.Equal(9L, view.StartId);
+
+        view.Apply(new PartyCountdownMessage(9, 300));
+        view.Apply(State(PartyPhase.Starting, 9));
+        Assert.Equal((StartView.Countdown, 300), (view.Start, view.CountdownTicks));
+
+        view.Apply(State(PartyPhase.Open, 0));
+        Assert.Equal(StartView.None, view.Start);
+    }
+
+    [Theory]
+    [InlineData(PartyReason.Left, true, "The dungeon start is cancelled: you left the party.")]
+    [InlineData(PartyReason.Left, false, "The dungeon start is cancelled: Rook left the party.")]
+    [InlineData(PartyReason.Removed, false, "The dungeon start is cancelled: Rook was removed from the party.")]
+    [InlineData(PartyReason.Disconnected, false, "The dungeon start is cancelled: Rook disconnected.")]
+    [InlineData(PartyReason.SavesNotSettled, false, "The dungeon start is cancelled: the characters couldn't be saved in time. Try again.")]
+    public void A_cancelled_start_says_why(PartyReason reason, bool mine, string line) =>
+        Assert.Equal(line, PartyText.StartCancelled(reason, mine, "Rook"));
 }

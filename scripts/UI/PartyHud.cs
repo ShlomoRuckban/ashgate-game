@@ -12,7 +12,8 @@ namespace Ashgate.UI;
 /// Autoload. The party as the town sends it (<see cref="PartyView"/>, fed by the game's connection): a frame at the top left with
 /// the other members' names, levels and HP and who leads, shown while in a party; and the invite prompt at the top centre with
 /// Accept and Decline (hold Ctrl for the cursor; <c>/accept</c> and <c>/decline</c> in chat do the same), shown while an invite
-/// waits. Party notices and refusals go to the chat as system lines, and the chat's party tab follows <see cref="PartyView.InParty"/>.
+/// waits; and the dungeon's ready check under it (each member's answer, the countdown, Ready and Not now), shown while a start
+/// runs. Party notices and refusals go to the chat as system lines, and the chat's party tab follows <see cref="PartyView.InParty"/>.
 /// Takes no input gate. Emptied when a new session begins. Placeholder look and text (PROVENANCE.md).
 /// </summary>
 public partial class PartyHud : CanvasLayer
@@ -42,6 +43,19 @@ public partial class PartyHud : CanvasLayer
     public Button AcceptButton { get; } = new() { Name = "Accept", Text = "Accept", FocusMode = Control.FocusModeEnum.None };
 
     public Button DeclineButton { get; } = new() { Name = "Decline", Text = "Decline", FocusMode = Control.FocusModeEnum.None };
+
+    /// <summary>The dungeon's ready check (a party's or a solo start): who answered, the countdown, Ready and Not now.</summary>
+    public PanelContainer ReadyPanel { get; } = new() { Name = "ReadyPanel" };
+
+    /// <summary>One line per member of the start: its name and whether it answered ready.</summary>
+    public Label ReadyMembers { get; } = new() { Name = "ReadyMembers", MouseFilter = Control.MouseFilterEnum.Ignore };
+
+    /// <summary>Waiting for answers, the countdown, or the launch.</summary>
+    public Label ReadyStatus { get; } = new() { Name = "ReadyStatus", MouseFilter = Control.MouseFilterEnum.Ignore };
+
+    public Button ReadyButton { get; } = new() { Name = "Ready", Text = "Ready", FocusMode = Control.FocusModeEnum.None };
+
+    public Button NotNowButton { get; } = new() { Name = "NotNow", Text = "Not now", FocusMode = Control.FocusModeEnum.None };
 
     /// <summary>What each member row says, in the frame's order (the other members, in join order).</summary>
     public IReadOnlyList<string> RowTexts => [.. _rows.GetChildren().OfType<Control>().Select(r => r.GetNode<Label>("Name").Text + " " + r.GetNode<Label>("Bar/Hp").Text)];
@@ -78,10 +92,44 @@ public partial class PartyHud : CanvasLayer
         if (ChatWindow.In(GetTree()) is { } chat) chat.InParty = View.InParty;
         Frame.Visible = shown && View.InParty;
         Prompt.Visible = shown && View.Invites.Count > 0;
+        ReadyPanel.Visible = shown && View.Start != StartView.None;
+        if (ReadyPanel.Visible) DrawReady();
         if (_drawn == View.Applied) return;
         _drawn = View.Applied;
         Redraw();
     }
+
+    public override void _PhysicsProcess(double delta) => View.Step();
+
+    /// <summary>Answers the running ready check, through the town.</summary>
+    public void AnswerReady(bool ready)
+    {
+        if (View.StartId == 0) return;
+        if (_connection?.SendPartyCommand(ready ? PartyCommand.Ready : PartyCommand.NotNow, View.StartId) is null)
+            ChatWindow.SystemLine(GetTree(), ChatWindow.NoConnectionText);
+    }
+
+    private void DrawReady()
+    {
+        var self = View.Self;
+        var members = View.InParty
+            ? View.State.Members.Select(m => PartyText.MemberAnswer(m.Player == self ? "You" : m.Name, View.IsReady(m.Player)))
+            : [PartyText.MemberAnswer("You", View.IsReady(self))];
+        ReadyMembers.Text = string.Join("\n", members);
+        ReadyStatus.Text = View.Start switch
+        {
+            StartView.Countdown => PartyText.Countdown((View.CountdownTicks + Engine.PhysicsTicksPerSecond - 1) / Engine.PhysicsTicksPerSecond),
+            StartView.Launching => PartyText.Launching,
+            _ => ReadyHint,
+        };
+        // "Not now" still cancels during the countdown; once the launch began answers change nothing.
+        ReadyButton.Visible = View.Start == StartView.ReadyCheck;
+        ReadyButton.Disabled = View.IsReady(self);
+        NotNowButton.Visible = View.Start is StartView.ReadyCheck or StartView.Countdown;
+    }
+
+    /// <summary>The ready check's line while answers are awaited (placeholder text).</summary>
+    public const string ReadyHint = "Hold Ctrl to click.";
 
     private void OnSessionStarted()
     {
@@ -197,5 +245,40 @@ public partial class PartyHud : CanvasLayer
         Prompt.AddChild(prompt);
         Prompt.Visible = false;
         _root.AddChild(Prompt);
+
+        // Under the invite prompt, which can still be up from before the check.
+        ReadyPanel.AnchorLeft = 0.5f;
+        ReadyPanel.AnchorRight = 0.5f;
+        ReadyPanel.OffsetLeft = -150;
+        ReadyPanel.OffsetRight = 150;
+        ReadyPanel.OffsetTop = 230;
+        ReadyPanel.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+        {
+            BgColor = new Color(0.06f, 0.06f, 0.09f, 0.85f),
+            BorderColor = ChatWindow.PartyColor, BorderWidthLeft = 1, BorderWidthRight = 1, BorderWidthTop = 1, BorderWidthBottom = 1,
+            ContentMarginLeft = 12, ContentMarginRight = 12, ContentMarginTop = 10, ContentMarginBottom = 10,
+        });
+        var ready = new VBoxContainer { Name = "Box" };
+        ready.AddThemeConstantOverride("separation", 6);
+        var title = new Label { Name = "Title", Text = PartyText.ReadyCheckTitle, HorizontalAlignment = HorizontalAlignment.Center, MouseFilter = Control.MouseFilterEnum.Ignore };
+        title.AddThemeFontSizeOverride("font_size", 15);
+        title.AddThemeColorOverride("font_color", ChatWindow.PartyColor);
+        ready.AddChild(title);
+        ReadyMembers.HorizontalAlignment = HorizontalAlignment.Center;
+        ReadyMembers.AddThemeFontSizeOverride("font_size", 14);
+        ready.AddChild(ReadyMembers);
+        ReadyStatus.HorizontalAlignment = HorizontalAlignment.Center;
+        ReadyStatus.AddThemeFontSizeOverride("font_size", 13);
+        ready.AddChild(ReadyStatus);
+        var readyButtons = new HBoxContainer { Name = "Buttons", Alignment = BoxContainer.AlignmentMode.Center };
+        readyButtons.AddThemeConstantOverride("separation", 16);
+        ReadyButton.Pressed += () => AnswerReady(true);
+        NotNowButton.Pressed += () => AnswerReady(false);
+        readyButtons.AddChild(ReadyButton);
+        readyButtons.AddChild(NotNowButton);
+        ready.AddChild(readyButtons);
+        ReadyPanel.AddChild(ready);
+        ReadyPanel.Visible = false;
+        _root.AddChild(ReadyPanel);
     }
 }

@@ -66,25 +66,50 @@ public static class DataVersion
     internal static IEnumerable<string> Files() => ListTres(DataDir);
 #endif
 
+    /// <summary>Set to <c>1</c> to log each data file before its load (CI's scenario step sets it).</summary>
+    public const string TraceVariable = "ASHGATE_TRACE_DATA_FILES";
+
+    private static volatile string? _tracing;
+
+    /// <summary>With the trace on, the data file being loaded right now, or null; read by the scenario error logger on any thread.</summary>
+    public static string? TracedLoad => _tracing;
+
     private static DataVersionBuilder Compute()
     {
+        // On standard error, like engine errors, so a GC handle error lands right after the file that hit it. Straight to
+        // the console: GD.PrintErr cost about 12 ms a line here (measured), about 0.9 s per data version.
+        var trace = System.Environment.GetEnvironmentVariable(TraceVariable) == "1";
         var builder = new DataVersionBuilder();
-        foreach (var path in ListTres(DataDir))
+        try
         {
-            // Not from the cache: a cached resource whose C# wrapper was collected can come back empty or with its class
-            // defaults. Other files it references still come from the cache, so those must stay kept by their loaders.
-            var resource = ResourceLoader.Load(path, "", ResourceLoader.CacheMode.Ignore);
-            if (resource is null)
+            foreach (var path in ListTres(DataDir))
             {
-                // Still part of the version: a client missing a file must not match a server that has it.
-                builder.Add(path, "(not loadable)");
-                continue;
+                if (trace)
+                {
+                    _tracing = path;
+                    System.Console.Error.WriteLine($"[online] data trace: loading {path}");
+                }
+                // Not from the cache: a cached resource whose C# wrapper was collected can come back empty or with its class
+                // defaults. Other files it references still come from the cache, so those must stay kept by their loaders.
+                var resource = ResourceLoader.Load(path, "", ResourceLoader.CacheMode.Ignore);
+                if (resource is null)
+                {
+                    if (trace) System.Console.Error.WriteLine($"[online] data trace: {path} gave no resource");
+                    // Still part of the version: a client missing a file must not match a server that has it.
+                    builder.Add(path, "(not loadable)");
+                    continue;
+                }
+                Kept.Add(resource);
+                var text = new StringBuilder();
+                Write(resource, text, 0);
+                builder.Add(path, text.ToString());
             }
-            Kept.Add(resource);
-            var text = new StringBuilder();
-            Write(resource, text, 0);
-            builder.Add(path, text.ToString());
         }
+        finally
+        {
+            _tracing = null;
+        }
+        if (trace) System.Console.Error.WriteLine($"[online] data trace: done, {builder.Count} files");
         return builder;
     }
 

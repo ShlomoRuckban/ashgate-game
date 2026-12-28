@@ -60,6 +60,9 @@ public sealed class TradeRules
     /// <summary>The open trades, each once.</summary>
     public IReadOnlyCollection<Trade> Trades => [.. _trades.Values.Distinct()];
 
+    /// <summary>Nothing open, waiting or cooling down: <see cref="Watch"/> would do nothing.</summary>
+    public bool Idle => _trades.Count == 0 && _requests.Count == 0 && _declined.Count == 0 && _prompted.Count == 0 && _actions.Count == 0;
+
     /// <summary>
     /// <paramref name="from"/> asks <paramref name="to"/> to trade; a request from <paramref name="from"/> to someone else
     /// still waiting is replaced. The same request again within the prompt cooldown changes nothing
@@ -278,7 +281,7 @@ public sealed class TradeRules
     {
         ArgumentNullException.ThrowIfNull(context);
         var tick = context.Tick;
-        if (_trades.Count == 0 && _requests.Count == 0 && _declined.Count == 0 && _prompted.Count == 0 && _actions.Count == 0) return [];
+        if (Idle) return [];
         // Removing while enumerating a dictionary leaves the enumerator valid, so nothing is copied.
         foreach (var (from, request) in _requests)
             if (Expired(request, tick)) _requests.Remove(from);

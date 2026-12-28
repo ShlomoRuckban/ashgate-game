@@ -212,6 +212,8 @@ public partial class InventoryWindow : GatedPanel
                 ChatWindow.SystemLine(GetTree(), now.Inventory.FreeSlots == 0 ? FullBagNoticeText : NoRoomNoticeText);
                 _chestRefusal = (now, now.Inventory.Revision, RoomReason(now));
             }
+            else if (answer is { Refusal: RequestRefusal.ItemFrozen, Result.Freeze: FreezeReason.Trade })
+                Message.Text = $"The chest stays shut: {RequestText.ChestStackOfferedText}.";
             else Message.Text = $"The chest stays shut: {ItemReason(answer)}.";
         });
     }
@@ -319,7 +321,7 @@ public partial class InventoryWindow : GatedPanel
         var material = MaterialName(items.Inventory.Catalog);
         Request(new EnhanceRequest(item.Id), answer => Message.Text = answer.Result.Enhance is { } outcome
             ? EnhanceResultText(name, outcome, material)
-            : $"{name} can't be enhanced: {RequestText.Enhance(answer.Refusal, answer.Result.Freeze)}.");
+            : $"{name} can't be enhanced: {RequestText.Enhance(answer.Refusal, answer.Result.Freeze, TradeWindow.In(GetTree())?.Offered(item.Id) ?? false)}.");
     }
 
     /// <summary>
@@ -531,7 +533,7 @@ public partial class InventoryWindow : GatedPanel
 
     private static bool WrathUnlocked(PlayerController player) => player.SkillProgress?.Wrath.Gauge.IsUnlocked == true;
 
-    private static Color RarityColor(Rarity rarity)
+    public static Color RarityColor(Rarity rarity)
     {
         var c = (GroundDrops.Current?.Look ?? new DropLook()).BeamColor(rarity);
         return new Color(c.R, c.G, c.B);

@@ -13,6 +13,29 @@ public class MemoryStoreTests
         new([], [], [], [.. Enumerable.Range(0, chests).Select(_ => Chest())], rng!, version);
 
     [Fact]
+    public async Task Failing_new_versions_once_fails_each_new_version_once_and_lets_its_resend_land()
+    {
+        var store = new MemoryCharacterStore();
+        var id = Guid.NewGuid();
+        store.AddNew(id, "Tester");
+        var version = store.Stored(id)!.Value.Character.Version;
+        store.FailNewVersionsOnce(id, StoreCall.SetItems, 2);
+
+        var first = await store.SetItemsAsync(id, Items(0, null, version));
+        var resent = await store.SetItemsAsync(id, Items(0, null, version));
+        var second = await store.SetItemsAsync(id, Items(0, null, resent.Value!.Version));
+        var secondResent = await store.SetItemsAsync(id, Items(0, null, resent.Value!.Version));
+        var third = await store.SetItemsAsync(id, Items(0, null, secondResent.Value!.Version));
+
+        Assert.Equal(BackendFailure.Unreachable, first.Failure);
+        Assert.Equal(BackendFailure.None, resent.Failure);
+        Assert.Equal(BackendFailure.Unreachable, second.Failure);
+        Assert.Equal(BackendFailure.None, secondResent.Failure);
+        Assert.Equal(BackendFailure.None, third.Failure);
+        Assert.Equal([false, true, false, true, true], store.Log.Where(e => e.Call == StoreCall.SetItems).Select(e => e.Stored));
+    }
+
+    [Fact]
     public async Task An_item_write_with_no_enhancement_generator_is_stored_as_none()
     {
         var store = new MemoryCharacterStore();

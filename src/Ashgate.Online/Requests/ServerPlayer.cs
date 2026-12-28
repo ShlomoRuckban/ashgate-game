@@ -56,6 +56,10 @@ public sealed class ServerPlayer
     /// </summary>
     public long Revision { get; private set; }
 
+    /// <summary>
+    /// Raises <see cref="Revision"/>. Whoever calls it sends the player the new item and skill state: the client answers a
+    /// request only once it holds the state of the result's revision, so a raise with no state sent leaves every later answer waiting.
+    /// </summary>
     internal void Changed() => Revision++;
 
     /// <summary>

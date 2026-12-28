@@ -22,7 +22,8 @@ namespace Ashgate.Online;
 /// The town server (<c>-- --server town</c>, ADR 0005): reads its configuration, listens with ENet, runs the
 /// handshake through <see cref="PeerRegistry"/>, takes joins through <see cref="TownJoins"/> (the store and the join check
 /// from the configuration), the joined players' item and skill requests through <see cref="TownRequests"/>, their chat lines
-/// through <see cref="TownChat"/> and their party commands through <see cref="TownParties"/>, prints <c>Ashgate server OK &lt;port&gt;</c> when ready, and stops cleanly on a <c>quit</c> line,
+/// through <see cref="TownChat"/>, their party commands through <see cref="TownParties"/> and their trades through <see cref="TownTrades"/>,
+/// prints <c>Ashgate server OK &lt;port&gt;</c> when ready, and stops cleanly on a <c>quit</c> line,
 /// a signal or its parent exiting (<see cref="ServerConsole"/>): the stop waits for every held character's save, and a
 /// second stop request forces it. It polls the <see cref="ENetMultiplayerPeer"/> itself, with no <c>SceneMultiplayer</c>
 /// on top, so every packet reaches the registry with its channel and transfer mode.
@@ -57,6 +58,7 @@ public partial class TownServer : Node
     private TownPresence? _presence;
     private TownRequests? _requests;
     private TownChat? _chat;
+    private TownTrades? _trades;
     private TownParties? _parties;
     private ArchwayArea? _archway;
     private GameServerBackendClient? _backend;
@@ -129,6 +131,9 @@ public partial class TownServer : Node
 
     /// <summary>The town's chat; null until the server started.</summary>
     public TownChat? Chat => _chat;
+
+    /// <summary>The town's trades; null until the server started.</summary>
+    public TownTrades? Trades => _trades;
 
     /// <summary>The town's parties; null until the server started.</summary>
     public TownParties? Parties => _parties;
@@ -233,6 +238,11 @@ public partial class TownServer : Node
         _requests = new TownRequests(_joins, config.Requests);
         var registry = new PartyRegistry(config.Parties);
         _chat = new TownChat(_joins, _presence, registry, config.Chat, log: line => GD.PushError($"{Tag} {line}"));
+        _trades = new TownTrades(_joins, _presence, LootSession.Current, config.Trade, line => GD.Print($"{Tag} {line}"));
+        _trades.Register(_chat);
+        var trade = _trades.Rules.Limits;
+        GD.Print($"{Tag} trade: range {trade.Range:0.#} m (kept to {trade.KeepRange:0.#} m), at most {trade.MaxOfferItems} items offered, requests wait "
+            + $"{trade.RequestTimeoutTicks} ticks, {trade.MaxActionsPerSecond} actions per second");
         GD.Print($"{Tag} chat: nearby range {_chat.Rules.Limits.NearbyRange:0.#} m, at most {_chat.Rules.Limits.MaxMessageChars} characters, "
             + $"{_chat.Rules.Limits.MaxPerWindow} lines per {_chat.Rules.Limits.RateWindowTicks} ticks");
         _parties = new TownParties(_joins, registry, global::Ashgate.Characters.PlayerLifeData.Load(Tag), line => GD.PushError($"{Tag} {line}"));
@@ -280,6 +290,8 @@ public partial class TownServer : Node
         _dropped.Clear();
         _joins!.Update(_tick);
         ApplyJoinEvents();
+        _trades!.Update(_tick);
+        SendTrades();
         if (_stopTick is null) SendPresence();
         _requests!.Update(_tick);
         _parties!.Tick(_tick);
@@ -401,6 +413,8 @@ public partial class TownServer : Node
         if (alert.Kind == SaveAlertKind.UnsettledAtShutdown)
             GD.PushWarning($"{Tag} {NotSavedLine} character {alert.CharacterId} (player {alert.PlayerId}): {alert.Text}");
         else GD.Print($"{Tag} ALERT {alert.Kind}: character {alert.CharacterId} (player {alert.PlayerId}): {alert.Text}");
+        // Sent with the tick's other trade messages.
+        _trades?.Alert(alert);
     }
 
     /// <summary>Sends what the joins decided: join answers with the player's state, refusals, and goodbyes for ended connections.</summary>
@@ -412,6 +426,8 @@ public partial class TownServer : Node
             {
                 case PlayerJoined joined:
                     GD.Print($"{Tag} peer {joined.PeerId} joined the town as player {joined.Lease.PlayerId}{(joined.Resumed ? " (resumed)" : "")}");
+                    // The old connection's trade ends in this step, before either side's next trade message: the new one has no window.
+                    if (joined.Resumed) _trades!.Leave(joined.Lease.PlayerId);
                     Send(joined.PeerId, joined.Result);
 #if DEBUG
                     if (DropNextItemState)
@@ -448,6 +464,7 @@ public partial class TownServer : Node
                     GD.Print($"{Tag} player {departed.Lease.PlayerId} left the town; saving character {departed.Lease.CharacterId}");
                     _presence!.Leave(departed.Lease.PlayerId);
                     _chat!.Leave(departed.Lease.PlayerId);
+                    _trades!.Leave(departed.Lease.PlayerId);
                     _parties!.Departed(departed.Lease.PlayerId, _tick);
                     SendParties();
                     if (Players.GetNodeOrNull(TownPlayer.NodeName(departed.Lease.PlayerId)) is { } node)
@@ -512,11 +529,12 @@ public partial class TownServer : Node
         else if (outcome.Message is PoseReportMessage report) OnPoseReport(id, report);
         else if (outcome.Message is PlayerRequestMessage request) Answer(id, request);
         // The server's own tick, never one from the client: the rules reset a sender's rate window on an earlier tick.
-        else if (outcome.Message is ChatSendMessage line)
-        {
-            foreach (var send in _chat!.Handle(id, line, _tick)) Send(send.PeerId, send.Message);
-            SendParties();
-        }
+        else if (outcome.Message is ChatSendMessage line) HandleChat(id, line);
+        // A request sent as a message runs as the /trade command, so a mute and the command rate limit hold for it too.
+        else if (outcome.Message is TradeRequestMessage asked)
+            HandleChat(id, new ChatSendMessage(Online.Chat.ChatChannel.Nearby, $"/{TownTrades.CommandName} {asked.Name}"));
+        else if (outcome.Message is TradeAnswerMessage answer) _trades!.Handle(id, answer, _tick);
+        else if (outcome.Message is TradeActionMessage action) _trades!.Handle(id, action, _tick);
         else if (outcome.Message is PartyCommandMessage command)
         {
             _parties!.Handle(id, command, _tick);
@@ -524,6 +542,19 @@ public partial class TownServer : Node
         }
         // A goodbye is the player leaving; its connection closes after it.
         else if (outcome.Message is Disconnect) _joins!.Leave(id, _tick);
+        SendTrades();
+    }
+
+    private void HandleChat(int id, ChatSendMessage line)
+    {
+        foreach (var send in _chat!.Handle(id, line, _tick)) Send(send.PeerId, send.Message);
+        SendParties();
+    }
+
+    /// <summary>The trade messages the last calls made: views, prompts, refusals, ends and the states after a swap.</summary>
+    private void SendTrades()
+    {
+        foreach (var send in _trades!.TakeSends()) Send(send.PeerId, send.Message);
     }
 
     // Only an online lease's connection reports for its player; a report from any other is ignored. The archway is judged on the

@@ -214,6 +214,13 @@ public partial class TradeWindow : GatedPanel
         _changed.IntersectWith(now);
     }
 
+    /// <summary>Asks <paramref name="name"/> to trade, as typing <c>/trade name</c> does (the party frame's Trade button).</summary>
+    public void Ask(string name)
+    {
+        if (ChatWindow.InDungeon) ChatWindow.SystemLine(GetTree(), TradeText.NotInTownText);
+        else if (!WorldEntry.InTown || _connection?.SendTradeRequest(name) != true) ChatWindow.SystemLine(GetTree(), ChatWindow.NoConnectionText);
+    }
+
     /// <summary>Accepts the request from <paramref name="name"/>; the window opens when the town sends the trade.</summary>
     public void Accept(string name) => Answer(name, true);
 

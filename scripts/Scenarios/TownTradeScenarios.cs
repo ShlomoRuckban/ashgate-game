@@ -445,6 +445,47 @@ public sealed class TownTradeFullOfferScenario : TownTradeScenario
 }
 
 /// <summary>
+/// The party frame asks for a trade: Bo invites Ana with <c>/invite Ana</c> and she accepts from the party prompt; her frame
+/// shows Bo's row with a Trade button. She presses it: Bo gets her request, as from <c>/trade Bo</c>, accepts, and the trade
+/// window opens on both sides.
+/// </summary>
+public sealed class TownTradeFromPartyFrameScenario : TownTradeScenario
+{
+    private const string Token = "token_trade_party_bo";
+
+    public override string Name => "town_trade_from_party_frame";
+
+    private static PartyHud Hud(ScenarioContext ctx) => PartyHud.In(ctx.Tree) ?? throw new ScenarioSetupError("no party HUD autoload");
+
+    public override void Build(ScenarioScript s)
+    {
+        SetUpAndLogIn(s, "ana", "Ana", 5, 1);
+        SeedBot(s, Token, 1);
+        EnterTown(s, 4);
+        AddBot(s, Token, 2);
+        s.Check(9, "the bot sends /invite Ana", _ => Bot!.SendChat(ChatChannel.Nearby, "/invite Ana"))
+            .WaitUntil(9, "Ana's party prompt shows", ctx => Hud(ctx).View.Invites.Count > 0 && Hud(ctx).Prompt.IsVisibleInTree(), NetSeconds)
+            .At(10, ctx => SkillWindowBench.Press(Hud(ctx).AcceptButton), "Ana accepts the invite")
+            .WaitUntil(10, "Ana's frame shows Bo's row with a Trade button", ctx => Hud(ctx).View.InParty && Hud(ctx).TradeButton(BotId) is { } b && b.IsVisibleInTree(), NetSeconds)
+            .Screenshot(11, "party_frame_trade")
+            .At(11, ctx =>
+            {
+                BotAskedBy = null;
+                SkillWindowBench.Press(Hud(ctx).TradeButton(BotId)!);
+            }, "Ana presses Trade on Bo's row")
+            .WaitUntil(11, "Bo got Ana's trade request and her chat says it was sent", ctx =>
+                BotAskedBy == "Ana" && ChatBench.Shows(ctx, ChatChannel.System, "", TownTrades.SentText(BotName)), NetSeconds)
+            .Check(12, "the bot accepts", _ => Bot!.SendTradeAnswer("Ana", true))
+            .WaitUntil(12, "the trade window opened on Ana's side with Bo and the bot has its view", ctx =>
+                Trade(ctx) is { IsOpen: true, View.PartnerName: BotName } && BotView is { PartnerName: "Ana" }, NetSeconds)
+            .At(13, ctx => SkillWindowBench.Press(Trade(ctx).CancelButton), "cancel the trade")
+            .WaitUntil(13, "the trade ended for the bot", _ => BotEnded is { Reason: TradeEnd.Cancelled }, NetSeconds)
+            .At(14, _ => Bot?.QueueFree(), "close the bot")
+            .End(15);
+    }
+}
+
+/// <summary>
 /// A long change note keeps the window usable: both lock, then Bo offers 12 single stones and takes all 12 back. The note
 /// names the first few and counts the rest, the bag still shows at least one row and Lock is on screen.
 /// </summary>

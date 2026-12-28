@@ -10,7 +10,8 @@ namespace Ashgate.UI;
 
 /// <summary>
 /// Autoload. The party as the town sends it (<see cref="PartyView"/>, fed by the game's connection): a frame at the top left with
-/// the other members' names, levels and HP and who leads, shown while in a party; and the invite prompt at the top centre with
+/// the other members' names, levels and HP and who leads, each with a Trade button that sends the same request as
+/// <c>/trade name</c>, shown while in a party; and the invite prompt at the top centre with
 /// Accept and Decline (hold Ctrl for the cursor; <c>/accept</c> and <c>/decline</c> in chat do the same), shown while an invite
 /// waits. Party notices and refusals go to the chat as system lines, and the chat's party tab follows <see cref="PartyView.InParty"/>.
 /// Takes no input gate. Emptied when a new session begins. Placeholder look and text (PROVENANCE.md).
@@ -44,7 +45,10 @@ public partial class PartyHud : CanvasLayer
     public Button DeclineButton { get; } = new() { Name = "Decline", Text = "Decline", FocusMode = Control.FocusModeEnum.None };
 
     /// <summary>What each member row says, in the frame's order (the other members, in join order).</summary>
-    public IReadOnlyList<string> RowTexts => [.. _rows.GetChildren().OfType<Control>().Select(r => r.GetNode<Label>("Name").Text + " " + r.GetNode<Label>("Bar/Hp").Text)];
+    public IReadOnlyList<string> RowTexts => [.. _rows.GetChildren().OfType<Control>().Select(r => r.GetNode<Label>("Line/Name").Text + " " + r.GetNode<Label>("Bar/Hp").Text)];
+
+    /// <summary>The Trade button on member <paramref name="player"/>'s row, or null.</summary>
+    public Button? TradeButton(long player) => _rows.GetNodeOrNull<Button>($"Member{player}/Line/Trade");
 
     /// <summary>The party HUD in <paramref name="tree"/>, or null.</summary>
     public static PartyHud? In(SceneTree tree) => tree.GetFirstNodeInGroup(Group) as PartyHud;
@@ -122,9 +126,20 @@ public partial class PartyHud : CanvasLayer
     {
         var row = new VBoxContainer { Name = $"Member{m.Player}", MouseFilter = Control.MouseFilterEnum.Ignore };
         row.AddThemeConstantOverride("separation", 1);
-        var name = new Label { Name = "Name", Text = MemberLine(m.Name, m.Level, leads), MouseFilter = Control.MouseFilterEnum.Ignore };
+        var line = new HBoxContainer { Name = "Line", MouseFilter = Control.MouseFilterEnum.Ignore };
+        var name = new Label
+        {
+            Name = "Name", Text = MemberLine(m.Name, m.Level, leads), MouseFilter = Control.MouseFilterEnum.Ignore,
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, ClipText = true,
+        };
         name.AddThemeFontSizeOverride("font_size", 14);
-        row.AddChild(name);
+        line.AddChild(name);
+        var trade = new Button { Name = "Trade", Text = TradeButtonText, FocusMode = Control.FocusModeEnum.None, TooltipText = TradeTip(m.Name) };
+        trade.AddThemeFontSizeOverride("font_size", 11);
+        var member = m.Name;
+        trade.Pressed += () => TradeWindow.In(trade.GetTree())?.Ask(member);
+        line.AddChild(trade);
+        row.AddChild(line);
         var bar = new Control { Name = "Bar", CustomMinimumSize = new Vector2(FrameWidth - 20, 14), MouseFilter = Control.MouseFilterEnum.Ignore };
         bar.AddChild(new ColorRect { Name = "Back", Color = new Color(0.05f, 0.05f, 0.06f, 0.9f), Size = new Vector2(FrameWidth - 20, 14), MouseFilter = Control.MouseFilterEnum.Ignore });
         var ratio = m.MaxHp > 0 ? (float)m.Hp / m.MaxHp : 0f;
@@ -143,6 +158,11 @@ public partial class PartyHud : CanvasLayer
 
     /// <summary>A member's line: name, level and a lead mark (placeholder text).</summary>
     public static string MemberLine(string name, int level, bool leads) => $"{name}  Lv {level}{(leads ? "  (leader)" : "")}";
+
+    /// <summary>A member row's trade button and its tooltip (placeholder text).</summary>
+    public const string TradeButtonText = "Trade";
+
+    public static string TradeTip(string name) => $"Ask {name} to trade (hold Ctrl to click)";
 
     /// <summary>The invite prompt's line (placeholder text).</summary>
     public static string PromptLine(string inviter) => $"{inviter} invites you to a party.\nHold Ctrl to click, or type /accept or /decline.";

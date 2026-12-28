@@ -400,6 +400,15 @@ public partial class ClientConnection : Node
         return true;
     }
 
+    /// <summary>Asks <paramref name="name"/> to trade (the town runs it as <c>/trade name</c>); false unless connected and joined.</summary>
+    public bool SendTradeRequest(string name)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        if (Status != ConnectionStatus.Connected || JoinResult is not { Joined: true }) return false;
+        Send(new TradeRequestMessage(name));
+        return true;
+    }
+
     /// <summary>Answers the trade request from <paramref name="fromName"/>; false unless connected and joined.</summary>
     public bool SendTradeAnswer(string fromName, bool accept)
     {

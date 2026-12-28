@@ -2,15 +2,70 @@ using Ashgate.Online.Protocol;
 
 namespace Ashgate.Online.Parties;
 
+/// <summary>Where the dungeon start this client is in stands, as it sees it.</summary>
+public enum StartView : byte
+{
+    None = 0,
+    /// <summary>The ready check waits for answers.</summary>
+    ReadyCheck = 1,
+    /// <summary>Everyone is ready; <see cref="PartyView.CountdownTicks"/> runs down.</summary>
+    Countdown = 2,
+    /// <summary>The countdown ended (or its length isn't known): the server is launching.</summary>
+    Launching = 3,
+}
+
 /// <summary>
 /// A client's picture of its party, built only from what the server sends: the last <see cref="PartyStateMessage"/>, the invites
-/// waiting for an answer (each until the server says it was answered, ran out or was cancelled) and the chat lines the party
-/// messages make. Engine-free, so the party frame and the scenarios' second connections read the same thing.
+/// waiting for an answer (each until the server says it was answered, ran out or was cancelled), the dungeon start it is in (a
+/// party's or its own solo start: the ready check, who answered ready, the countdown) and the chat lines the party messages make.
+/// Engine-free, so the party frame and the scenarios' second connections read the same thing.
 /// </summary>
 public sealed class PartyView
 {
     private static readonly PartyStateMessage NoParty = new(0, 0, PartyPhase.Open, 0, []);
     private readonly List<PartyInviteMessage> _invites = [];
+    private readonly HashSet<long> _ready = [];
+
+    /// <summary>The ready check or start this client is in, or 0.</summary>
+    public long StartId { get; private set; }
+
+    public StartView Start { get; private set; }
+
+    /// <summary>Ticks left in the countdown while <see cref="Start"/> is <see cref="StartView.Countdown"/>.</summary>
+    public int CountdownTicks { get; private set; }
+
+    /// <summary>Ready checks seen opening since the last <see cref="Clear"/> (scenarios count them).</summary>
+    public int ReadyChecksOpened { get; private set; }
+
+    /// <summary>Whether <paramref name="player"/> answered Ready to the running check.</summary>
+    public bool IsReady(long player) =>
+        StartId != 0 && (_ready.Contains(player) || (State.StartId == StartId && State.Members.Any(m => m.Player == player && m.Ready)));
+
+    /// <summary>One client tick: the countdown runs down, and at 0 the server is launching.</summary>
+    public void Step()
+    {
+        if (Start != StartView.Countdown) return;
+        if (--CountdownTicks <= 0)
+        {
+            CountdownTicks = 0;
+            Start = StartView.Launching;
+        }
+    }
+
+    private void EndStart()
+    {
+        StartId = 0;
+        Start = StartView.None;
+        CountdownTicks = 0;
+        _ready.Clear();
+    }
+
+    private void BeginStart(long startId, StartView phase)
+    {
+        EndStart();
+        StartId = startId;
+        Start = phase;
+    }
 
     /// <summary>The player this client plays (the server's id); notices read from its side.</summary>
     public long Self { get; set; }
@@ -36,6 +91,8 @@ public sealed class PartyView
         State = NoParty;
         _invites.Clear();
         _answering.Clear();
+        EndStart();
+        ReadyChecksOpened = 0;
         Applied = 0;
     }
 
@@ -58,6 +115,18 @@ public sealed class PartyView
             case PartyStateMessage state:
                 Applied++;
                 State = state;
+                // A solo start has no party state (the empty one comes with its events), so only a party's state says where its start is.
+                if (state.PartyId != 0)
+                {
+                    if (state.Phase == PartyPhase.Open) EndStart();
+                    else if (state.StartId != StartId) BeginStart(state.StartId, state.Phase == PartyPhase.ReadyCheck ? StartView.ReadyCheck : StartView.Launching);
+                }
+                return null;
+            case PartyCountdownMessage countdown:
+                Applied++;
+                if (countdown.StartId != StartId) BeginStart(countdown.StartId, StartView.Countdown);
+                Start = StartView.Countdown;
+                CountdownTicks = countdown.Ticks;
                 return null;
             case PartyInviteMessage invite:
                 Applied++;
@@ -70,6 +139,7 @@ public sealed class PartyView
                 if (notice.Player == Self && notice.Event is PartyEventKind.InviteDeclined or PartyEventKind.InviteExpired
                         or PartyEventKind.InviteCancelled or PartyEventKind.Joined)
                     _invites.RemoveAll(i => i.Inviter == notice.Other);
+                ApplyStart(notice);
                 return PartyText.Notice(notice, Self);
             case PartyCommandResultMessage result:
                 Applied++;
@@ -79,6 +149,23 @@ public sealed class PartyView
                 return result.Refusal == PartyRefusal.None ? null : PartyText.Refusal(result.Refusal);
             default:
                 return null;
+        }
+    }
+
+    private void ApplyStart(PartyNoticeMessage notice)
+    {
+        switch (notice.Event)
+        {
+            case PartyEventKind.ReadyCheckOpened:
+                ReadyChecksOpened++;
+                BeginStart(notice.StartId, StartView.ReadyCheck);
+                break;
+            case PartyEventKind.MemberReady when notice.StartId == StartId:
+                _ready.Add(notice.Player);
+                break;
+            case PartyEventKind.StartCancelled or PartyEventKind.HandedOff when notice.StartId == StartId:
+                EndStart();
+                break;
         }
     }
 }

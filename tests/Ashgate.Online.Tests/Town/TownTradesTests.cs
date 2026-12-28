@@ -377,6 +377,34 @@ public class TownTradesTests
     }
 
     [Fact]
+    public void A_ready_check_opening_for_one_side_ends_its_trade_for_both_and_nothing_moves()
+    {
+        using var w = new World();
+        var parties = new TownParties(w.Town.Joins, new Ashgate.Online.Parties.PartyRegistry(), log: w.Lines.Add);
+        foreach (var lease in w.Town.Joins.Leases) parties.Joined(lease, resumed: false, w.Town.Tick);
+        w.Open();
+        w.Act(0, TradeAction.Offer, 102);
+        w.Act(1, TradeAction.Offer, 201);
+        w.Act(0, TradeAction.Lock);
+        w.Act(1, TradeAction.Lock);
+        w.Act(0, TradeAction.Confirm);
+        var before = (w.Bag(0), w.Bag(1));
+
+        // Hero0 walks into the archway alone: its start freezes it, and Hero1's confirm in the same tick is refused.
+        parties.Archway(w.PlayerOf(0), inside: true, w.Town.Tick);
+        w.Act(1, TradeAction.Confirm);
+        w.Run(1);
+
+        Assert.Equal([new TradeEndedMessage(TradeEnd.ReadyCheck)], w.To<TradeEndedMessage>(0));
+        Assert.Equal([new TradeEndedMessage(TradeEnd.ReadyCheck)], w.To<TradeEndedMessage>(1));
+        Assert.Null(w.Trades.Rules.TradeOf(w.PlayerOf(0)));
+        Assert.Equal(before, (w.Bag(0), w.Bag(1)));
+        Assert.Empty(w.Lease(0).Player.FrozenItems);
+        Assert.Empty(w.Lease(1).Player.FrozenItems);
+        Assert.Equal(Ashgate.Online.Requests.FreezeReason.DungeonStart, w.Lease(0).Player.PlayerFreeze);
+    }
+
+    [Fact]
     public void A_player_who_isnt_in_the_towns_presence_cant_be_asked()
     {
         using var w = new World();

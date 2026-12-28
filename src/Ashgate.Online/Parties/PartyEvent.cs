@@ -111,6 +111,10 @@ public enum PartyReason : byte
     JoinedParty = 7,
     /// <summary>The inviting or invited player went into a dungeon.</summary>
     EnteredDungeon = 8,
+    /// <summary>The server cancelled the start: a member's save didn't settle in time, or its writes stopped.</summary>
+    SavesNotSettled = 9,
+    /// <summary>The server cancelled the start: no dungeon could be started for it.</summary>
+    DungeonUnavailable = 10,
 }
 
 /// <summary>

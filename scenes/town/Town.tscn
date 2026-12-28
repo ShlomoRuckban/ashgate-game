@@ -1,4 +1,4 @@
-[gd_scene load_steps=32 format=3]
+[gd_scene load_steps=33 format=3]
 
 [ext_resource type="Script" path="res://scripts/Online/TownScene.cs" id="town_scene"]
 [ext_resource type="PackedScene" path="res://scenes/kit/Lighting.tscn" id="lighting"]
@@ -68,6 +68,9 @@ albedo_color = Color(0.01, 0.01, 0.015, 1)
 [sub_resource type="BoxMesh" id="BoxMesh_arch_dark"]
 material = SubResource("StandardMaterial3D_arch_dark")
 size = Vector3(3.2, 3.6, 0.05)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_arch_trigger"]
+size = Vector3(3.2, 3.2, 1.6)
 
 [node name="Town" type="Node3D"]
 script = ExtResource("town_scene")
@@ -221,7 +224,17 @@ mesh = SubResource("BoxMesh_arch_dark")
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 4.6, 0)
 pixel_size = 0.006
 billboard = 1
-text = "Dungeon (closed)"
+text = "Dungeon"
+
+[node name="Trigger" type="Area3D" parent="DungeonArchway"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.4, -0.4)
+collision_layer = 0
+collision_mask = 0
+monitoring = false
+monitorable = false
+
+[node name="Shape" type="CollisionShape3D" parent="DungeonArchway/Trigger"]
+shape = SubResource("BoxShape3D_arch_trigger")
 
 [node name="SpawnPoint" type="Marker3D" parent="."]
 transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, 0, 0, 8)

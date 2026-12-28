@@ -198,6 +198,12 @@ public static class ServerRoutines
                 if (lease.Player.AddExp(amount) is null) throw new InvalidOperationException("refused: the player is leaving");
                 return $"{lease.Player.Level.Level} {lease.Player.Level.Exp}";
             },
+            // "freeze <player id>": why the player is frozen now (a FreezeReason name, "None" when not), or "none" without a lease.
+            ["freeze"] = (server, args) =>
+            {
+                if (args.Length != 1 || !long.TryParse(args[0], out var id)) throw new ArgumentException("expected a player id");
+                return server.Joins?.Leases.FirstOrDefault(l => l.PlayerId == id) is { } lease ? $"{lease.Player.PlayerFreeze}" : "none";
+            },
             // "freeze_item <character id> <definition>" and "thaw_item ...": freeze or thaw, for a trade, the online player's bag
             // items of that definition, sending nothing; answers how many.
             ["freeze_item"] = (server, args) => FreezeBagItems(server, args, freeze: true),

@@ -37,16 +37,20 @@ internal static class StartBench
 /// <summary>
 /// Ana leads Bo and walks into the dungeon's archway: the ready check opens for both, the game shows its panel (title, both
 /// members waiting, Ready and Not now, no input gate) and both players are frozen for the start. Bo says not now: the check
-/// ends for both, the chat says who, the freeze ends and the party stays. Ana goes on standing in the archway for 15 s, past
-/// the 10 s cooldown: no second check opens for anyone, and the server still has her inside the trigger.
+/// ends for both, the chat says who, the freeze ends and the party stays. Ana goes on standing in the archway for 3 s, past
+/// the town's 1 s cooldown: no second check opens for anyone, and the server still has her inside the trigger.
 /// </summary>
 public sealed class TownReadyCheckNotNowScenario : TownPartyScenario
 {
+    private const int CooldownTicks = 60;
+    private const ulong StandMs = 3000;
+    private ulong _standFrom;
+
     public override string Name => "town_ready_check_not_now";
 
     public override void Build(ScenarioScript s)
     {
-        SetUp(s);
+        SetUp(s, config: $$"""{ "port": {port}, "store": "memory", "party_ready_check_cooldown_ticks": {{CooldownTicks}} }""");
         s.At(11, ctx => ChatBench.Say(ctx, "/invite Bo"), "Ana types /invite Bo")
             .WaitUntil(11, "Bo got Ana's invite", _ => Bo.HasInviteFrom(AnaId), NetSeconds, setup: true)
             .At(12, _ => Bo.Answer(AnaId, accept: true), "Bo accepts")
@@ -83,15 +87,20 @@ public sealed class TownReadyCheckNotNowScenario : TownPartyScenario
         WaitRoutine(s, 23, () => $"freeze {AnaId}", r => r == "ok None", "Ana's freeze ended");
         WaitRoutine(s, 23, () => $"freeze {Bo.Id}", r => r == "ok None", "Bo's freeze ended");
 
-        // 15 s standing in the archway: the server checks every report, and only an entry may open a check.
-        s.Check(24 + 900, "no second check opened for Ana or Bo", ctx =>
+        // The server ticks in real time while the game runs faster, so the standing is timed on the real clock: the server checks
+        // every report meanwhile, and only an entry may open a check.
+        s.At(24, _ => _standFrom = Time.GetTicksMsec(), "note when the standing began")
+            .WaitUntil(24, $"{StandMs} ms of real time standing in the trigger, past the {CooldownTicks}-tick cooldown",
+                _ => Time.GetTicksMsec() - _standFrom >= StandMs, NetSeconds)
+            .Check(25, "no second check opened for Ana or Bo, and no refusal was shown", ctx =>
             {
                 ctx.Log(StartBench.DescribeStart(ctx));
-                return Hud(ctx).View is { Start: StartView.None, ReadyChecksOpened: 1 } && Bo.View is { Start: StartView.None, ReadyChecksOpened: 1 };
+                return Hud(ctx).View is { Start: StartView.None, ReadyChecksOpened: 1 } && Bo.View is { Start: StartView.None, ReadyChecksOpened: 1 }
+                    && !ShowsSystem(ctx, PartyText.Refusal(PartyRefusal.ReadyCheckCooldown));
             });
-        WaitRoutine(s, 925, () => $"pose {AnaId}", StartBench.InArchway, "the server still has Ana inside the trigger");
-        CloseBots(s, 926);
-        s.End(927);
+        WaitRoutine(s, 26, () => $"pose {AnaId}", StartBench.InArchway, "the server still has Ana inside the trigger");
+        CloseBots(s, 27);
+        s.End(28);
     }
 }
 

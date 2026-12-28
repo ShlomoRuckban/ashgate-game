@@ -83,14 +83,7 @@ public abstract class EnterWorldScenario : TownJoinScenario
 
     /// <summary>Waits until the bot reports <paramref name="key"/>; a bot that ends first fails the wait with what happened to it.</summary>
     protected static ScenarioScript WaitForBot(ScenarioScript s, int frame, Func<BotProcess> bot, string key, double seconds = BootSeconds) =>
-        s.WaitUntil(frame, $"the bot reported {key}", _ =>
-        {
-            var b = bot();
-            if (b.Report(key) is not null) return true;
-            if (b.Outcome == BotOutcome.SetupError) ScenarioContext.SetupError($"{b.Describe()}, before it reported {key}");
-            if (b.Outcome != BotOutcome.Running) throw new ScenarioFailure($"{b.Describe()}, before it reported {key}");
-            return false;
-        }, seconds);
+        s.WaitUntil(frame, $"the bot reported {key}", _ => bot().ReportedOrFail(key, $"before it reported {key}"), seconds);
 
     /// <summary>The game is back on the select view with the replaced goodbye's text, and no join is out or waiting.</summary>
     protected static bool SentBackReplaced(ScenarioContext ctx) =>
@@ -129,8 +122,7 @@ public sealed class TownJoinReplacedScenario : EnterWorldScenario
         WaitLeases(s, 127, "1 0 0 0 0", "one online lease");
         s.At(128, _ => _bot!.Signal(LoginJoinBot.Leave), "let the second game leave");
         WaitForBot(s, 128, () => _bot!, "left", NetSeconds);
-        s.WaitUntil(129, "the second game passed", _ => _bot!.Outcome == BotOutcome.Passed || (_bot.Outcome != BotOutcome.Running
-                ? throw new ScenarioFailure(_bot.Describe()) : false), NetSeconds);
+        s.WaitUntil(129, "the second game passed", _ => _bot!.PassedOrFail(), NetSeconds);
         WaitLeases(s, 130, "0 0 0 0 0", "the character was saved and let go");
         s.End(130);
     }
@@ -182,8 +174,7 @@ public sealed class TownJoinReplacedOtherCharacterScenario : EnterWorldScenario
         WaitRoutine(s, 11, () => "release_writes", r => r == "ok released", "let the writes through");
         WaitLeases(s, 11, "1 0 0 0 0", "Beta was saved and let go; Alpha is online");
         WaitRoutine(s, 12, () => $"reads {Hero}", r => r == "ok 3", "Alpha still wasn't read again");
-        s.WaitUntil(12, "the second game passed", _ => _bot!.Outcome == BotOutcome.Passed || (_bot.Outcome != BotOutcome.Running
-                ? throw new ScenarioFailure(_bot.Describe()) : false), NetSeconds)
+        s.WaitUntil(12, "the second game passed", _ => _bot!.PassedOrFail(), NetSeconds)
             .End(13);
     }
 }

@@ -420,6 +420,31 @@ public sealed class QuitEarlyBot : BotRoutine
         .End(30);
 }
 
+/// <summary>
+/// Reports <c>x</c> and passes, then exits with code 3, for the self-test that a bot which printed PASS but exited
+/// with another code than 0 as its scenario ends still fails it.
+/// </summary>
+public sealed class PassThenCrashBot : BotRoutine
+{
+    public const int ExitCode = 3;
+
+    public override string Name => "pass_then_crash";
+
+    public override void Build(ScenarioScript s) => s
+        .At(1, ctx =>
+        {
+            ctx.Tree.Root.AddChild(new PassThenCrashExitCode());
+            Report("x", "1");
+        }, "report x and set the exit code for the shutdown")
+        .End(1);
+}
+
+/// <summary>Left on the root, so it exits the tree only at shutdown, after the runner's PASS line and its quit.</summary>
+public sealed partial class PassThenCrashExitCode : Node
+{
+    public override void _ExitTree() => GetTree().Quit(PassThenCrashBot.ExitCode);
+}
+
 /// <summary>Reports <c>x</c> and fails a check on the same frame, for the self-test that a bot failing as its scenario ends still fails it.</summary>
 public sealed class FailAtEndBot : BotRoutine
 {

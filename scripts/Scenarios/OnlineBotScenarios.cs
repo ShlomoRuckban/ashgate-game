@@ -31,14 +31,7 @@ public abstract class OnlineBotScenario : OnlineScenario
     /// the server) or <c>started</c> (a routine that connects to nothing) yet is a setup ERROR; one that has, fails.
     /// </summary>
     protected static ScenarioScript WaitForReport(ScenarioScript s, int frame, Func<BotProcess> bot, string key, double seconds = BootSeconds) =>
-        s.WaitUntil(frame, $"the bot reported {key}", _ =>
-        {
-            var b = bot();
-            if (b.Report(key) is not null) return true;
-            if (b.Outcome == BotOutcome.SetupError) ScenarioContext.SetupError($"{b.Describe()}, before it reported {key}");
-            if (b.Outcome != BotOutcome.Running) throw new ScenarioFailure($"{b.Describe()}, before it reported {key}");
-            return false;
-        }, seconds, setupWhile: () => bot().Report("connected") is null && bot().Report("started") is null);
+        s.WaitUntil(frame, $"the bot reported {key}", _ => bot().ReportedOrFail(key, $"before it reported {key}"), seconds, setupWhile: () => bot().Report("connected") is null && bot().Report("started") is null);
 
     /// <summary>Waits until the bot exits on its own and checks that it passed.</summary>
     protected static ScenarioScript WaitForPass(ScenarioScript s, int frame, Func<BotProcess> bot) =>
@@ -186,8 +179,10 @@ public sealed class OnlineBotKilledScenario : OnlineBotScenario
             .WaitUntil(2, "the bot is no longer running", _ => _bot!.Outcome != BotOutcome.Running, NetSeconds)
             .Check(3, "the harness reports it as gone, not as a pass", ctx =>
             {
-                ctx.Log(_bot!.Describe());
-                return _bot.Outcome == BotOutcome.Gone && _bot.Describe().Contains("is gone", StringComparison.Ordinal);
+                var outcome = _bot!.Outcome;
+                var text = _bot.Describe(outcome);
+                ctx.Log(text);
+                return outcome == BotOutcome.Gone && text.Contains("is gone", StringComparison.Ordinal);
             })
             .Check(3, "it never printed its routine's verdict or its last report", _ => _bot!.Verdict is null && _bot.Report("ended") is null)
             .Check(3, "the bot process is gone", _ => ChildProcess.IsGone(_bot!.Pid))
@@ -279,6 +274,23 @@ public sealed class SelftestOnlineBotFailAtEndScenario : OnlineBotScenario
         StartBot(s, 0, "fail_at_end", b => _bot = b);
         WaitForReport(s, 0, () => _bot!, "x");
         s.End(1);
+    }
+}
+
+/// <summary>Expected to fail: a bot that prints PASS but exits with another code than 0 as its scenario ends fails the scenario.</summary>
+public sealed class SelftestOnlineBotPassThenCrashScenario : OnlineBotScenario
+{
+    private BotProcess? _bot;
+
+    public override string Name => "selftest_online_bot_pass_then_crash";
+    public override bool ExpectFailure => true;
+    public override string ExpectedFailDetail => $"printed PASS but exited with code {PassThenCrashBot.ExitCode}";
+
+    public override void Build(ScenarioScript s)
+    {
+        StartBot(s, 0, "pass_then_crash", b => _bot = b);
+        WaitForReport(s, 0, () => _bot!, "x");
+        s.End(0);
     }
 }
 
@@ -412,8 +424,9 @@ public sealed class OnlineBotParentExitScenario : OnlineBotScenario
             .WaitUntil(1, "the bot ended", _ => !_bot!.Running, NetSeconds)
             .Check(2, "it ended because its parent exited", ctx =>
             {
-                ctx.Log(_bot!.Describe());
-                return _bot.Outcome == BotOutcome.Failed && _bot.Verdict!.Contains($"the parent process {_parentPid} exited", StringComparison.Ordinal);
+                var outcome = _bot!.Outcome;
+                ctx.Log(_bot.Describe(outcome));
+                return outcome == BotOutcome.Failed && _bot.Verdict!.Contains($"the parent process {_parentPid} exited", StringComparison.Ordinal);
             })
             .Check(2, "the bot process is gone", _ => ChildProcess.IsGone(_bot!.Pid))
             .End(2);

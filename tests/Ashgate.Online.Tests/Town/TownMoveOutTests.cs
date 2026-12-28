@@ -150,5 +150,57 @@ public class TownMoveOutTests
         Assert.Equal(DisconnectReason.ProgressNotSaved, kicked.Reason);
         Assert.Null(lease.PeerId);
         Assert.Null(world.Joins.LeaseOf(2));
+        // The player leaves the town too (presence, chat, trades, party), not a normal leave's save: the lease is held already.
+        Assert.False(world.Single<PlayerDeparted>().ToDungeon);
+    }
+
+    [Theory]
+    [InlineData(LeaseState.Moved)]
+    [InlineData(LeaseState.Moving)]
+    public void A_newer_join_for_another_character_departs_a_moving_or_moved_lease_and_the_character_joins_again_once_let_go(LeaseState state)
+    {
+        var world = new TownWorld();
+        using var _ = world;
+        var hero = world.Character("Hero", level: 5);
+        var alt = world.Character("Alt", level: 2);
+        var (token, _) = world.Account("ann", hero, alt);
+        world.Join(2, token, hero);
+        world.Run();
+        var lease = world.Single<PlayerJoined>().Lease;
+        var inDungeon = true;
+        world.Joins.HeldByDungeon = id => inDungeon && id == hero;
+        if (state == LeaseState.Moving)
+        {
+            // A change to save, held: the lease stays moving.
+            world.Store.HoldWrites();
+            lease.Player.AddExp(5);
+        }
+        world.Joins.MoveOut(hero);
+        world.Run(3);
+        Assert.Equal(state, lease.State);
+        world.Events.Clear();
+
+        world.Join(3, token, alt);
+        world.Run();
+
+        Assert.Equal(new PeerKicked(2, DisconnectReason.ReplacedByNewerJoin), world.Single<PeerKicked>());
+        var departed = world.Single<PlayerDeparted>();
+        Assert.Same(lease, departed.Lease);
+        Assert.True(departed.ToDungeon);
+        Assert.Equal(3, world.Single<PlayerJoined>().PeerId);
+        Assert.Null(world.Joins.LeaseOf(2));
+        if (state == LeaseState.Moving)
+        {
+            world.Store.ReleaseHeld();
+            world.RunUntil(() => world.Events.OfType<LeaseMoved>().Any());
+        }
+        Assert.DoesNotContain(world.Joins.Leases, l => l.CharacterId == hero);
+
+        // The dungeon lets the character go: the account's next join for it is taken, not refused in dungeon.
+        inDungeon = false;
+        world.Events.Clear();
+        world.Join(4, token, hero);
+        world.Run();
+        Assert.Equal(4, world.Single<PlayerJoined>().PeerId);
     }
 }

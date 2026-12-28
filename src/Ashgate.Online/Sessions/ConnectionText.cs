@@ -26,6 +26,7 @@ public static class ConnectionText
         DisconnectReason.SaveRefused => "The server can't save this character's data. Ask an admin for help.",
         DisconnectReason.ReturnedToTown => "You left the dungeon.",
         DisconnectReason.DungeonFailed => "The dungeon couldn't be started. Enter the world again.",
+        DisconnectReason.HandoffNotFollowed => "You were sent to a dungeon but stayed in town. Enter the world again.",
         DisconnectReason.ClientQuit => "Disconnected.",
         _ => "Disconnected by the server.",
     };

@@ -54,7 +54,10 @@ public sealed class TownDungeons
     private readonly List<int> _linkCloses = [];
     private readonly List<TownChatSend> _sends = [];
     private readonly List<(int Peer, DisconnectReason Reason)> _kicks = [];
+    // Handed-off connections still in town, with the tick they are closed at if they haven't left for the dungeon by then.
+    private readonly Dictionary<Guid, (int Peer, long At)> _staying = [];
     private long _tick;
+    private long? _stoppingAt;
 
     private sealed class Run(long startId, long partyId, DungeonInstance instance, (long Player, Guid Character)[] members)
     {
@@ -166,12 +169,26 @@ public sealed class TownDungeons
         });
     }
 
-    /// <summary>The town stops: every linked dungeon is told, saves its players and exits.</summary>
-    public void BeginShutdown()
+    /// <summary>
+    /// The town stops: a start not handed off yet is cancelled (its process stopped), and every linked dungeon is told, saves its
+    /// players and exits. <see cref="ShutdownDone"/> says when every process is gone.
+    /// </summary>
+    public void BeginShutdown(long tick)
     {
+        if (_stoppingAt is not null) return;
+        _stoppingAt = _tick = tick;
+        foreach (var run in _runs.Values.Where(r => !r.HandedOff && !r.Cancelled).ToList())
+            Guarded("a start at shutdown", () => Cancel(run, PartyReason.DungeonUnavailable, "the town is stopping"));
         foreach (var (link, l) in _links)
             if (l is { State: LinkState.Linked, Instance: { ProcessGone: false } }) _linkSends.Add((link, new ShuttingDown(ShutdownReason.TownStopping)));
     }
+
+    /// <summary>
+    /// After <see cref="BeginShutdown"/>: every instance's process is confirmed gone (so its saves landed before the town exits), or
+    /// <see cref="InstanceLimits.ExitTimeoutTicks"/> plus <see cref="DrainTicks"/> passed.
+    /// </summary>
+    public bool ShutdownDone(long tick) =>
+        _stoppingAt is { } at && (Manager.Live.All(i => i.ProcessGone) || tick - at >= Manager.Limits.ExitTimeoutTicks + DrainTicks);
 
     /// <summary>The town's join events: moved leases go on to the handoff; a moving lease not saved cancels its start.</summary>
     public void Observe(TownEvent e)
@@ -193,6 +210,10 @@ public sealed class TownDungeons
                 case LeaseEnded { Saved: false } ended when RunOf(ended.Lease.CharacterId) is { HandedOff: false } unsaved:
                     Cancel(unsaved, PartyReason.SavesNotSettled, $"character {ended.Lease.CharacterId}'s last town save didn't go through ({ended.Problem})");
                     break;
+                case PlayerDeparted { ToDungeon: true } departed when LiveRunOf(departed.Lease.CharacterId) is null:
+                    // Only a live run's dungeon tells the party the player left (its release); a cancelled start never will.
+                    _parties.Departed(departed.Lease.PlayerId, _tick);
+                    break;
             }
         });
     }
@@ -208,6 +229,12 @@ public sealed class TownDungeons
             {
                 _exitedAt.Remove(id);
                 Manager.ProcessGone(id);
+            }
+            // By the token's expiry the player is in the dungeon or never will be: a connection still in town only holds a frozen avatar.
+            foreach (var (character, (peer, at)) in _staying.Where(s => tick >= s.Value.At).ToList())
+            {
+                _staying.Remove(character);
+                KickIfStaying(character, peer);
             }
         });
         _refused.Flush(tick);
@@ -301,6 +328,7 @@ public sealed class TownDungeons
             if (peer is not { } p) continue;
             if (!run.Tokens.TryGetValue(character, out var token)) continue;
             _sends.Add(new TownChatSend(p, new DungeonHandoffMessage(Address, run.Instance.Port, token)));
+            _staying[character] = (p, _tick + Manager.Limits.TokenExpiryTicks);
         }
         Log($"start {run.StartId} handed off to {run.Instance}");
         _parties.Flush(_tick);
@@ -329,6 +357,9 @@ public sealed class TownDungeons
     {
         foreach (var (_, peer) in run.Moved)
             if (peer is { } p) _kicks.Add((p, DisconnectReason.DungeonFailed));
+        // A member whose connection already left for the dungeon is out of the party now: no dungeon will report it left.
+        foreach (var (player, character) in run.Members)
+            if (_joins.Leases.FirstOrDefault(l => l.CharacterId == character) is not { PeerId: not null }) _parties.Departed(player, _tick);
         if (run.Instance.State != InstanceState.Failed) Manager.Fail(run.Instance.Id, InstanceFailure.StartCancelled);
         else if (run.Instance.NeedsStop) _launcher.Stop(run.Instance.Id);
     }
@@ -352,10 +383,20 @@ public sealed class TownDungeons
         var player = run?.Members.FirstOrDefault(m => m.Character == release.CharacterId).Player ?? 0;
         Log($"character {release.CharacterId} is the town's again ({(release.Saved ? "saved by the dungeon" : "not saved by the dungeon; the store holds its last save")})");
         // A connection that never left the town after its handoff would keep the moved lease, frozen, and refuse its own rejoins.
-        if (_joins.Leases.FirstOrDefault(l => l.CharacterId == release.CharacterId) is { State: LeaseState.Moved, PeerId: { } stayed })
-            _kicks.Add((stayed, DisconnectReason.DungeonFailed));
+        _staying.Remove(release.CharacterId);
+        KickIfStaying(release.CharacterId, null);
         if (run is { HandedOff: true } && player != 0 && _parties.Registry.LeftDungeon(player, connected: false, _tick)) _parties.Flush(_tick);
     }
+
+    // Only the moved lease's own connection (the one handed the dungeon, when given) is closed; a newer one is left alone.
+    private void KickIfStaying(Guid characterId, int? peer)
+    {
+        if (_joins.Leases.FirstOrDefault(l => l.CharacterId == characterId) is { State: LeaseState.Moved, PeerId: { } stayed } && (peer is null || peer == stayed))
+            _kicks.Add((stayed, DisconnectReason.HandoffNotFollowed));
+    }
+
+    // The character's run, unless its start was cancelled (a handed-off run stays live until its process is gone).
+    private Run? LiveRunOf(Guid characterId) => _runs.Values.FirstOrDefault(r => !r.Cancelled && r.Members.Any(m => m.Character == characterId));
 
     private Run? RunOf(Guid characterId) => Manager.HolderOf(characterId) is { } i ? _runs.GetValueOrDefault(i.Id) : null;
 

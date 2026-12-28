@@ -147,6 +147,25 @@ public class DungeonPlayersTests
     }
 
     [Fact]
+    public void A_join_with_its_token_after_the_token_ran_out_is_refused_bad_token_and_reads_nothing()
+    {
+        var w = new World();
+        var tokens = w.Ready();
+        var hero = w.Heroes[0];
+        var reads = w.Store.Log.Count(e => e.Call == StoreCall.GetCharacter);
+
+        // On the expiry tick, before the update that would let the character go.
+        w.Players.Join(6, new JoinDungeonMessage(hero, tokens[hero]), w.Tick + TokenExpiry);
+        w.Take();
+
+        var refused = Assert.Single(w.Events.OfType<DungeonJoinRefused>());
+        Assert.Equal((6, JoinRefusal.BadToken), (refused.PeerId, refused.Refusal));
+        Assert.Contains(nameof(JoinCheck.Expired), refused.Detail, StringComparison.Ordinal);
+        Assert.Empty(w.Events.OfType<DungeonJoined>());
+        Assert.Equal(reads, w.Store.Log.Count(e => e.Call == StoreCall.GetCharacter));
+    }
+
+    [Fact]
     public void Sent_back_a_player_is_frozen_saved_reported_then_told_and_the_dungeon_ends_after_the_last()
     {
         var w = new World();

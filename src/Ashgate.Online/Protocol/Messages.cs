@@ -168,6 +168,8 @@ public enum DisconnectReason : byte
     ReturnedToTown = 10,
     /// <summary>The dungeon couldn't be started or stopped before the player got there; the character is the town's again once it let go.</summary>
     DungeonFailed = 11,
+    /// <summary>The town handed the player to a dungeon, but this connection stayed in town; the character is the dungeon's until it lets go.</summary>
+    HandoffNotFollowed = 12,
 }
 
 /// <summary>

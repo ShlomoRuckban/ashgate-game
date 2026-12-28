@@ -476,12 +476,16 @@ public sealed class TownJoins : IDisposable
         {
             if (current.PeerId is { } old)
             {
-                _byPeer.Remove(old);
-                current.PeerId = null;
                 Kick(old, DisconnectReason.ReplacedByNewerJoin);
                 Log($"peer {old} replaced by peer {pending.PeerId}: account {account.AccountId} joined again");
             }
+            // Depart takes the old connection off itself: a moving or moved lease departs only while it still has one.
             if (current.CharacterId != pending.CharacterId) Depart(current);
+            else if (current.PeerId is { } same)
+            {
+                _byPeer.Remove(same);
+                current.PeerId = null;
+            }
         }
 
         if (held is not null)
@@ -604,27 +608,21 @@ public sealed class TownJoins : IDisposable
             Add(new LeaseMoved(lease));
             return;
         }
-        if (lease.State == LeaseState.Moving && !Saves.IsHeld(release.CharacterId) && lease.PeerId is { } moving)
+        if (lease.State == LeaseState.Moving && lease.PeerId is { } stuck)
         {
-            // Deleted meanwhile: its connection is told and closed, as an online player's is.
-            _byPeer.Remove(moving);
+            // Its handoff won't come (deleted meanwhile, or not saved and held): the connection is told and closed instead of
+            // waiting frozen in town, and the player leaves the town as on any leave.
+            _byPeer.Remove(stuck);
             lease.PeerId = null;
             if (_online.TryGetValue(lease.Account.AccountId, out var on) && ReferenceEquals(on, lease)) _online.Remove(lease.Account.AccountId);
-            Kick(moving, DisconnectReason.CharacterGone);
+            Kick(stuck, Saves.IsHeld(release.CharacterId) ? DisconnectReason.ProgressNotSaved : DisconnectReason.CharacterGone);
+            Add(new PlayerDeparted(lease));
         }
         if (release.Saved || !Saves.IsHeld(release.CharacterId))
         {
             _leases.Remove(release.CharacterId);
             Add(new LeaseEnded(lease, release.Saved, release.Problem));
             return;
-        }
-        if (lease.State == LeaseState.Moving && lease.PeerId is { } stuck)
-        {
-            // Its handoff won't come: the connection is told and closed instead of waiting frozen in town.
-            _byPeer.Remove(stuck);
-            lease.PeerId = null;
-            if (_online.TryGetValue(lease.Account.AccountId, out var on) && ReferenceEquals(on, lease)) _online.Remove(lease.Account.AccountId);
-            Kick(stuck, DisconnectReason.ProgressNotSaved);
         }
         // Not saved and still held: the frozen player stays, so a rejoin can't load a second copy over it.
         lease.State = LeaseState.Held;

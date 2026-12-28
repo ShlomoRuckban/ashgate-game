@@ -38,7 +38,7 @@ public class TownDungeonsTests
     {
         private int _observed;
 
-        public World(int players = 1)
+        public World(int players = 1, InstanceLimits? limits = null)
         {
             for (var i = 0; i < players; i++)
             {
@@ -50,7 +50,7 @@ public class TownDungeonsTests
             Town.Run();
             Registry = new PartyRegistry(new PartyLimits { ReadyCheckCooldownTicks = 1, StartCountdownTicks = Countdown, StartSettleTicks = Settle });
             Parties = new TownParties(Town.Joins, Registry, log: Log.Add);
-            Dungeons = new TownDungeons(Town.Joins, Parties, Launcher, new InstanceLimits { StartTimeoutTicks = StartTimeout }, new StoreLinkServer(Town.Store),
+            Dungeons = new TownDungeons(Town.Joins, Parties, Launcher, limits ?? new InstanceLimits { StartTimeoutTicks = StartTimeout }, new StoreLinkServer(Town.Store),
                 "", Log.Add, new SeededSecrets(), Errors.Add);
             foreach (var joined in Town.Events.OfType<PlayerJoined>()) Parties.Joined(joined.Lease, joined.Resumed, Town.Tick);
             _observed = Town.Events.Count;
@@ -205,8 +205,187 @@ public class TownDungeonsTests
 
         w.Packet(new PlayerSaved(w.Heroes[0]));
 
+        Assert.Equal((World.Peer(0), DisconnectReason.HandoffNotFollowed), Assert.Single(w.Kicks));
+        Assert.Empty(w.Errors);
+    }
+
+    [Fact]
+    public void A_connection_still_in_town_once_its_token_ran_out_is_closed_though_the_dungeon_still_holds_its_character()
+    {
+        const int expiry = 120;
+        using var w = new World(limits: new InstanceLimits { StartTimeoutTicks = StartTimeout, TokenExpiryTicks = expiry });
+        w.Launch();
+        w.Ready();
+        w.StepUntil(() => w.Sends.Any(s => s.Message is DungeonHandoffMessage));
+
+        w.Step(expiry - 2);
+        Assert.Empty(w.Kicks);
+        w.Step(2);
+
+        Assert.Equal((World.Peer(0), DisconnectReason.HandoffNotFollowed), Assert.Single(w.Kicks));
+        Assert.NotNull(w.Dungeons.InstanceOf(w.Heroes[0]));
+        Assert.Empty(w.Errors);
+    }
+
+    [Fact]
+    public void A_start_cancelled_after_its_leases_moved_takes_every_member_out_of_the_party()
+    {
+        using var w = new World(players: 2);
+        w.Launch();
+        var ids = new[] { w.Id(0), w.Id(1) };
+        Assert.All(ids, id => Assert.NotEqual(0, w.Registry.PartyIdOf(id)));
+        w.Ready();
+        w.Dungeons.LinkClosed(Link);
+        w.Take();
+        w.StepUntil(() => w.Kicks.Count == 2);
+
+        // As TownServer does: each kicked connection closes, and the town's events reach the dungeons.
+        foreach (var (peer, _) in w.Kicks) w.Town.Leave(peer);
+        w.Observe();
+        w.Take();
+
+        Assert.All(w.Town.Events.OfType<PlayerDeparted>(), d => Assert.True(d.ToDungeon));
+        Assert.All(ids, id => Assert.Equal(0, w.Registry.PartyIdOf(id)));
+        Assert.Empty(w.Errors);
+    }
+
+    [Fact]
+    public void A_member_whose_connection_left_before_the_cancel_is_taken_out_of_the_party_by_the_cancel()
+    {
+        using var w = new World(players: 2);
+        w.Launch();
+        var ids = new[] { w.Id(0), w.Id(1) };
+        w.Town.Store.HoldWrites();
+        w.Ready();
+        // Both are moving (their release saves held); the first one's connection leaves for the dungeon early.
+        w.Town.Leave(World.Peer(0));
+        w.Observe();
+        Assert.True(w.Town.Events.OfType<PlayerDeparted>().Single().ToDungeon);
+        Assert.NotEqual(0, w.Registry.PartyIdOf(ids[0]));
+
+        w.Dungeons.LinkClosed(Link);
+        w.Take();
+        w.Town.Store.ReleaseHeld();
+        w.StepUntil(() => w.Kicks.Count == 1);
+        foreach (var (peer, _) in w.Kicks) w.Town.Leave(peer);
+        w.Observe();
+        w.Take();
+
+        Assert.All(ids, id => Assert.Equal(0, w.Registry.PartyIdOf(id)));
+        Assert.Empty(w.Errors);
+    }
+
+    [Fact]
+    public void A_start_past_the_instance_limit_is_refused_and_nobody_leaves_the_town()
+    {
+        using var w = new World(players: 2, limits: new InstanceLimits { StartTimeoutTicks = StartTimeout, MaxInstances = 1 });
+        // Two solo starts: the first takes the only instance.
+        foreach (var i in new[] { 0, 1 })
+        {
+            w.Parties.Archway(w.Id(i), true, w.Town.Tick);
+            w.Parties.Handle(World.Peer(i), new PartyCommandMessage(1, PartyCommand.Ready, w.Registry.StartIdOf(w.Id(i))), w.Town.Tick);
+        }
+        w.Take();
+        w.StepUntil(() => Cancels(w).Count > 0);
+
+        Assert.Single(w.Launcher.Started);
+        Assert.Equal(PartyReason.DungeonUnavailable, Assert.Single(Cancels(w)).Reason);
+        Assert.Contains(w.Log, l => l.Contains("no instance", StringComparison.Ordinal));
+        Assert.Equal(LeaseState.Online, w.Lease(1)!.State);
+        Assert.Equal(FreezeReason.None, w.Lease(1)!.Player.PlayerFreeze);
+        Assert.Null(w.Dungeons.InstanceOf(w.Heroes[1]));
+        Assert.NotNull(w.Dungeons.InstanceOf(w.Heroes[0]));
+    }
+
+    [Fact]
+    public void A_members_last_town_save_failing_cancels_the_start_stops_the_process_and_sends_the_moved_member_back()
+    {
+        using var w = new World(players: 2);
+        w.Launch();
+        var instance = w.Instance;
+        var added = w.Lease(1)!.Player.Items.Inventory.TryAdd(w.Town.Session.Ids.Issue(TownWorld.Ore, Ashgate.Combat.Items.Rarity.Uncommon, 3));
+        Assert.Equal(Ashgate.Combat.Items.ItemRefusal.None, added.Refusal);
+        w.Town.Store.Inject(w.Heroes[1], StoreCall.SetItems, StoreInjection.Fail(Ashgate.BackendClient.BackendFailure.Invalid, 400));
+
+        w.Ready();
+        w.StepUntil(() => Cancels(w).Count > 0);
+        w.StepUntil(() => w.Kicks.Count > 0);
+
+        Assert.Equal(PartyReason.SavesNotSettled, Assert.Single(Cancels(w)).Reason);
+        Assert.Equal(InstanceFailure.StartCancelled, instance.Failure);
+        Assert.Contains(instance.Id, w.Launcher.Stopped);
+        Assert.DoesNotContain(w.Sends, s => s.Message is DungeonHandoffMessage);
+        Assert.Equal(LeaseState.Held, w.Lease(1)!.State);
+        Assert.Contains(new PeerKicked(World.Peer(1), DisconnectReason.ProgressNotSaved), w.Town.Events);
         Assert.Equal((World.Peer(0), DisconnectReason.DungeonFailed), Assert.Single(w.Kicks));
         Assert.Empty(w.Errors);
+    }
+
+    [Fact]
+    public void An_exited_process_whose_link_stays_open_is_counted_gone_once_the_drain_passed()
+    {
+        using var w = new World();
+        w.Launch();
+        w.Ready();
+        w.StepUntil(() => w.Sends.Any(s => s.Message is DungeonHandoffMessage));
+        var instance = w.Instance;
+
+        w.Dungeons.ProcessExited(instance.Id, w.Town.Tick);
+        w.Step(TownDungeons.DrainTicks - 1);
+        Assert.False(instance.ProcessGone);
+        w.Step(1);
+
+        Assert.True(instance.ProcessGone);
+        Assert.Empty(w.Dungeons.Manager.Live);
+    }
+
+    [Fact]
+    public void The_towns_stop_tells_each_dungeon_and_is_done_only_once_its_process_is_gone()
+    {
+        using var w = new World();
+        w.Launch();
+        w.Ready();
+        w.StepUntil(() => w.Sends.Any(s => s.Message is DungeonHandoffMessage));
+        var instance = w.Instance;
+        w.LinkSends.Clear();
+        Assert.False(w.Dungeons.ShutdownDone(w.Town.Tick));
+
+        w.Dungeons.BeginShutdown(w.Town.Tick);
+        w.Take();
+
+        Assert.Equal((Link, (IMessage)new ShuttingDown(ShutdownReason.TownStopping)), Assert.Single(w.LinkSends));
+        w.Step(10);
+        Assert.False(w.Dungeons.ShutdownDone(w.Town.Tick));
+        w.Packet(new PlayerSaved(w.Heroes[0]));
+        w.Packet(new ShuttingDown(ShutdownReason.TownStopping));
+        w.Dungeons.ProcessExited(instance.Id, w.Town.Tick);
+        Assert.False(w.Dungeons.ShutdownDone(w.Town.Tick));
+        w.Dungeons.LinkClosed(Link);
+
+        Assert.True(w.Dungeons.ShutdownDone(w.Town.Tick));
+        Assert.Empty(w.Errors);
+    }
+
+    [Fact]
+    public void The_towns_stop_cancels_a_start_not_handed_off_and_gives_up_on_a_silent_dungeon_after_the_exit_timeout()
+    {
+        const int exit = 90;
+        using var w = new World(limits: new InstanceLimits { StartTimeoutTicks = StartTimeout, ExitTimeoutTicks = exit });
+        w.Launch();
+        var instance = w.Instance;
+
+        w.Dungeons.BeginShutdown(w.Town.Tick);
+        w.Take();
+
+        Assert.Equal(PartyReason.DungeonUnavailable, Assert.Single(Cancels(w)).Reason);
+        Assert.Contains(instance.Id, w.Launcher.Stopped);
+        Assert.Equal(LeaseState.Online, w.Lease(0)!.State);
+        var at = w.Town.Tick;
+        w.Step(exit + TownDungeons.DrainTicks - 2);
+        Assert.False(w.Dungeons.ShutdownDone(w.Town.Tick));
+        w.Step(2);
+        Assert.True(w.Town.Tick - at >= exit + TownDungeons.DrainTicks);
+        Assert.True(w.Dungeons.ShutdownDone(w.Town.Tick));
     }
 
     [Fact]

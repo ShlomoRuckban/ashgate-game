@@ -343,7 +343,8 @@ public partial class TownServer : Node
         if (_stopTick is null && _console.StopReason is { } reason) BeginStop(reason);
         else if (_stopTick is not null && _console.ForceReason is { } force) BeginStop(force);
         else if (_stopTick is not null && _console.SignalCount > _signalsAtStop) BeginStop($"second stop request: {_console.LastSignal}");
-        if (_done || _stopTick is null || !_joins.ShutdownDone) return;
+        // The dungeons save through this town's store link (or the backend) too: a restart before their saves land would read old data.
+        if (_done || _stopTick is null || !_joins.ShutdownDone || _dungeons?.ShutdownDone(_tick) == false) return;
         // The goodbyes get their flush time once the saves are done.
         _savedTick ??= _tick;
         if (_registry.Count == 0 || _tick - _savedTick >= Config!.StopFlushTicks) FinishStop(0);
@@ -403,9 +404,11 @@ public partial class TownServer : Node
         if (_done || _registry is null || _joins is null) return;
         if (_stopTick is not null)
         {
-            if (_joins.ShutdownDone) return;
+            var dungeonsLeft = _dungeons?.ShutdownDone(_tick) == false ? _dungeons.Manager.Live.Count(i => !i.ProcessGone) : 0;
+            if (_joins.ShutdownDone && dungeonsLeft == 0) return;
             var unsaved = _joins.Saves.Held.Where(id => !_joins.Saves.IsSettled(id)).ToList();
-            GD.PushWarning($"{Tag} stop forced ({reason}): {unsaved.Count} characters may not be saved{(unsaved.Count > 0 ? ": " + string.Join(", ", unsaved) : "")}");
+            GD.PushWarning($"{Tag} stop forced ({reason}): {unsaved.Count} characters may not be saved{(unsaved.Count > 0 ? ": " + string.Join(", ", unsaved) : "")}"
+                + (dungeonsLeft > 0 ? $"; {dungeonsLeft} dungeons still running may not have saved theirs" : ""));
             FinishStop(ForcedExitCode);
             return;
         }
@@ -414,7 +417,7 @@ public partial class TownServer : Node
         _signalsAtStop = _console!.SignalCount;
         _peer!.RefuseNewConnections = true;
         _joins.BeginShutdown(_tick);
-        _dungeons?.BeginShutdown();
+        _dungeons?.BeginShutdown(_tick);
         ApplyJoinEvents();
         SendDungeons();
         foreach (var id in new List<int>(_registry.PeerIds)) Apply(id, _registry.Leave(id, DisconnectReason.ServerShutdown, _tick));
@@ -422,6 +425,9 @@ public partial class TownServer : Node
         var waiting = _joins.Leases.Count(l => l.State == LeaseState.Leaving);
         if (waiting > 0)
             GD.Print($"{Tag} {WaitingLine} {waiting} characters (up to {_joins.Saves.Tuning.ShutdownTimeoutTicks / (double)OnlineLimits.TicksPerSecond:0.#} s); stop again to force it");
+        if (_dungeons is { } dungeons && dungeons.Manager.Live.Count(i => !i.ProcessGone) is var running and > 0)
+            GD.Print($"{Tag} waiting for {running} dungeons to save and exit (up to "
+                + $"{(dungeons.Manager.Limits.ExitTimeoutTicks + TownDungeons.DrainTicks) / (double)OnlineLimits.TicksPerSecond:0.#} s); stop again to force it");
     }
 
     private void FinishStop(int exitCode)

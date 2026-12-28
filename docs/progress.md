@@ -116,6 +116,8 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - Round 2 (9b5b448): test-runner PASS on logs; plan-reviewer READY, 1 should-fix (trade limits not from data) + 2 lows; designer 4 should-fix (withdrawn item unnamed; swap before any lock unmarked; refused accept drops the prompt; prompts under the inventory/skill windows) + 5 lows, fixed in ca64e6c and 19d5fc5. Lows on #267 and #318.
   - Round 3 (2bdfe90): test-runner PASS on logs; plan-reviewer READY, 4 lows; designer 2 should-fix (prompts over the inventory/skill windows take their clicks; the took-back note has no length cap) + 5 lows, fixed in 49e4a81. Lows on #267 and #318.
   - Round 4 (7d809be): test-runner PASS on logs; plan-reviewer READY, 1 should-fix (trade prompts over the party prompt) + 1 low; designer 2 should-fix (the same overlap; the Trade button clips "(leader)") + 2 lows, fixed in 290eb56. Lows on #267 and #318.
+  - Round 5 (0a5af10): test-runner PASS on logs; plan-reviewer READY, 1 low; designer no should-fix (the orchestrator rated the prompt-over-chat item low), 4 lows. Lows on #267 and #318.
+- **Screenshots:** rendered windowed by the orchestrator on 0a5af10 (all 11 scenarios passed): `docs/screenshots/m8.7b-*.png` (18).
 
 ## 2026-12-28: M8.4b Parties in the game
 

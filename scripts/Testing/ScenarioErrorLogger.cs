@@ -42,7 +42,8 @@ public partial class ScenarioErrorLogger : Logger
                 return;
             }
             var firstLine = message.Split('\n', 2)[0].TrimEnd();
-            _firstError ??= $"{firstLine} ({file}:{line})";
+            var load = Online.DataVersion.TracedLoad;
+            _firstError ??= $"{firstLine} ({file}:{line})" + (load is null ? "" : $" [during the data version's load of {load}]");
         }
     }
 

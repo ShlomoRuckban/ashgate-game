@@ -104,6 +104,10 @@ while read -r _ name expected; do
     else
       echo "FAIL  $name (exited 1, but not from the expected failed check)"
     fi
+    # With ASHGATE_TRACE_DATA_FILES=1: a game data file load still unfinished at the game's first error (or at the log's
+    # end, for a crash), so a crash during the data version names the file; the tail below leaves untagged lines out.
+    trace=$(awk '/^ERROR:/ { exit } /^\[online\] data trace: loading / { open = $0; next } /^\[online\] data trace: / { open = "" } END { if (open != "") print open }' <<<"$log")
+    [ -n "$trace" ] && echo "      (the game's data load unfinished at its first error or crash) $trace"
     # The run's own last lines and tagged warnings (a refusal's details are one), without child process lines or Godot's
     # exit-time leak lines, which would crowd them out of the tail; then every child process line (the runner caps those).
     leaks='^(ERROR|WARNING): ([0-9]+ RID allocations of type .* were leaked at exit\.$|Pages in use exist at exit in PagedAllocator: |[0-9]+ resources still in use at exit |[0-9]+ ObjectDB instances were leaked at exit |Leaked instance dependency: )'

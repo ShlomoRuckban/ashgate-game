@@ -35,8 +35,9 @@ public abstract class OnlineBotScenario : OnlineScenario
         {
             var b = bot();
             if (b.Report(key) is not null) return true;
-            if (b.Outcome == BotOutcome.SetupError) ScenarioContext.SetupError($"{b.Describe()}, before it reported {key}");
-            if (b.Outcome != BotOutcome.Running) throw new ScenarioFailure($"{b.Describe()}, before it reported {key}");
+            var outcome = b.Outcome;
+            if (outcome == BotOutcome.SetupError) ScenarioContext.SetupError($"{b.Describe(outcome)}, before it reported {key}");
+            if (outcome != BotOutcome.Running) throw new ScenarioFailure($"{b.Describe(outcome)}, before it reported {key}");
             return false;
         }, seconds, setupWhile: () => bot().Report("connected") is null && bot().Report("started") is null);
 
@@ -186,8 +187,10 @@ public sealed class OnlineBotKilledScenario : OnlineBotScenario
             .WaitUntil(2, "the bot is no longer running", _ => _bot!.Outcome != BotOutcome.Running, NetSeconds)
             .Check(3, "the harness reports it as gone, not as a pass", ctx =>
             {
-                ctx.Log(_bot!.Describe());
-                return _bot.Outcome == BotOutcome.Gone && _bot.Describe().Contains("is gone", StringComparison.Ordinal);
+                var outcome = _bot!.Outcome;
+                var text = _bot.Describe(outcome);
+                ctx.Log(text);
+                return outcome == BotOutcome.Gone && text.Contains("is gone", StringComparison.Ordinal);
             })
             .Check(3, "it never printed its routine's verdict or its last report", _ => _bot!.Verdict is null && _bot.Report("ended") is null)
             .Check(3, "the bot process is gone", _ => ChildProcess.IsGone(_bot!.Pid))

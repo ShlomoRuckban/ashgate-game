@@ -374,8 +374,21 @@ public sealed class BotProcess : ChildProcess
         }
     }
 
+    /// <summary>
+    /// For a wait on the bot's end: true once it passed, false while it runs; any other end throws a
+    /// <see cref="ScenarioFailure"/>. Reads <see cref="Outcome"/> once, so a bot exiting meanwhile can't turn a pass into a failure.
+    /// </summary>
+    public bool PassedOrFail()
+    {
+        var outcome = Outcome;
+        return outcome == BotOutcome.Passed || (outcome != BotOutcome.Running ? throw new ScenarioFailure(Describe(outcome)) : false);
+    }
+
     /// <summary>What happened to the bot, for a failure message.</summary>
-    public string Describe() => Outcome switch
+    public string Describe() => Describe(Outcome);
+
+    /// <summary>The message for an outcome already read, so it matches what the caller decided on.</summary>
+    public string Describe(BotOutcome outcome) => outcome switch
     {
         BotOutcome.Running => $"bot {Pid} ({Routine}) is running",
         BotOutcome.Passed => $"bot {Pid} ({Routine}) passed",
@@ -495,8 +508,9 @@ public static class ScenarioChildren
         foreach (var p in Processes)
         {
             if (p is not BotProcess { MayEndEarly: false } bot) continue;
-            if (bot.Outcome is BotOutcome.Failed or BotOutcome.Gone or BotOutcome.SetupError)
-                return (bot.Describe(), bot.Outcome == BotOutcome.SetupError);
+            var outcome = bot.Outcome;
+            if (outcome is BotOutcome.Failed or BotOutcome.Gone or BotOutcome.SetupError)
+                return (bot.Describe(outcome), outcome == BotOutcome.SetupError);
         }
         return null;
     }

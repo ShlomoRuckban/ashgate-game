@@ -69,6 +69,9 @@ public sealed record ServerConfig
     /// <summary>The trade limits (ranges, request timeout, cooldowns, offer size, action rate), sanitized.</summary>
     public Trading.TradeLimits Trade { get; init; } = new();
 
+    /// <summary>The party limits (size, invite expiry), sanitized.</summary>
+    public Parties.PartyLimits Parties { get; init; } = new();
+
     /// <summary>
     /// The boot warning for a build that can't add sessions to the in-memory store (only debug builds can), so every
     /// join would be refused; null when there is nothing to warn about.
@@ -124,6 +127,8 @@ public static class ServerConfigReader
     public const string TradeDeclineCooldownTicks = "trade_decline_cooldown_ticks";
     public const string TradePromptCooldownTicks = "trade_prompt_cooldown_ticks";
     public const string TradeActionsPerSecond = "trade_actions_per_second";
+    public const string PartyMaxMembers = "party_max_members";
+    public const string PartyInviteExpiryTicks = "party_invite_expiry_ticks";
 
     private static readonly string[] Known =
     [
@@ -132,6 +137,7 @@ public static class ServerConfigReader
         SaveShutdownTimeoutTicks, IdStartRetryTicks, SaveChangeIntervalTicks, MaxPendingJoins, JoinsPerAddress, JoinWindowTicks,
         MaxRequestsPerSecond, ChatMaxChars, ChatLinesPerWindow, ChatWindowTicks, ChatNearbyRange, TradeRange, TradeKeepRange,
         TradeMaxOfferItems, TradeRequestTimeoutTicks, TradeDeclineCooldownTicks, TradePromptCooldownTicks, TradeActionsPerSecond,
+        PartyMaxMembers, PartyInviteExpiryTicks,
     ];
 
     /// <summary>
@@ -294,12 +300,21 @@ public static class ServerConfigReader
             Note(TradePromptCooldownTicks, rawTrade.PromptCooldownTicks, trade.PromptCooldownTicks);
             Note(TradeActionsPerSecond, rawTrade.MaxActionsPerSecond, trade.MaxActionsPerSecond);
 
+            var rawParties = new Parties.PartyLimits();
+            if (!ReadInt(root, PartyMaxMembers, source, notes, out var partySize, rawParties.MaxMembers, out error)) return Fail(error);
+            if (!ReadInt(root, PartyInviteExpiryTicks, source, notes, out var inviteExpiry, rawParties.InviteExpiryTicks, out error)) return Fail(error);
+            rawParties = rawParties with { MaxMembers = partySize, InviteExpiryTicks = inviteExpiry };
+            var parties = rawParties.Sanitized();
+            Note(PartyMaxMembers, rawParties.MaxMembers, parties.MaxMembers);
+            Note(PartyInviteExpiryTicks, rawParties.InviteExpiryTicks, parties.InviteExpiryTicks);
+
             return new ServerConfigResult(new ServerConfig
             {
                 Joins = joins,
                 Requests = requests,
                 Chat = chat,
                 Trade = trade,
+                Parties = parties,
                 Port = port,
                 BindAddress = bind!,
                 BackendUrl = url,

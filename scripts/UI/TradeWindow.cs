@@ -119,12 +119,19 @@ public partial class TradeWindow : GatedPanel
         AddToGroup(Group);
         BuildUi();
         _connection = WorldEntry.Connection(GetTree());
-        if (_connection is not null) _connection.MessageReceived += OnMessage;
+        if (_connection is null) return;
+        _connection.MessageReceived += OnMessage;
+        // Cleared when a session begins, not at Enter world, as the chat is: a prompt can arrive before the town loads.
+        _connection.SessionStarted += Clear;
     }
 
     public override void _ExitTree()
     {
-        if (_connection is not null) _connection.MessageReceived -= OnMessage;
+        if (_connection is not null)
+        {
+            _connection.MessageReceived -= OnMessage;
+            _connection.SessionStarted -= Clear;
+        }
         _connection = null;
         base._ExitTree();
     }

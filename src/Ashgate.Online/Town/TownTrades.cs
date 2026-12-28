@@ -49,11 +49,11 @@ public sealed class TownTrades
     /// <summary>Prompts sent whose request still waits (or whose withdrawal wasn't checked yet).</summary>
     public int Prompts => _prompts.Count;
 
-    /// <summary>Registers <c>/trade</c> on <paramref name="commands"/>, refused for a muted sender (the default).</summary>
-    public void Register(ChatCommands commands)
+    /// <summary>Registers <c>/trade</c> on <paramref name="chat"/>, refused for a muted sender (the default).</summary>
+    public void Register(TownChat chat)
     {
-        ArgumentNullException.ThrowIfNull(commands);
-        commands.Register(CommandName, Command);
+        ArgumentNullException.ThrowIfNull(chat);
+        chat.Register(CommandName, Command);
     }
 
     /// <summary>The messages to send since the last call, in order.</summary>

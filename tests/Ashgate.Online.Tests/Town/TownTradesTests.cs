@@ -52,9 +52,9 @@ public class TownTradesTests
                 Presence.Join(joined.Lease.PlayerId, joined.PeerId, joined.Result.CharacterName, Town.Tick);
             Assert.Equal(players, Town.Joins.Leases.Count(l => l.State == LeaseState.Online));
             for (var i = 0; i < players; i++) Place(i, i);
-            Chat = new TownChat(Town.Joins, Presence, new NoParties(), null, Lines.Add);
+            Chat = new TownChat(Town.Joins, Presence, new NoParties(), log: Lines.Add);
             Trades = new TownTrades(Town.Joins, Presence, Town.Session, limits, Lines.Add);
-            Trades.Register(Chat.Rules.Commands);
+            Trades.Register(Chat);
             Settle();
         }
 
@@ -150,8 +150,9 @@ public class TownTradesTests
     public void Trade_is_a_command_a_muted_player_cant_send()
     {
         using var w = new World();
-        var rules = new ChatRules(ChatPlace.Town, new NoParties(), null, new Mutes(w.PlayerOf(0)));
-        w.Trades.Register(rules.Commands);
+        var chat = new TownChat(w.Town.Joins, w.Presence, new NoParties(), mutes: new Mutes(w.PlayerOf(0)));
+        w.Trades.Register(chat);
+        var rules = chat.Rules;
         Assert.True(rules.Commands.TryGet(TownTrades.CommandName, out var command));
         Assert.False(command.AllowWhenMuted);
 

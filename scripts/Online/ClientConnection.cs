@@ -79,6 +79,9 @@ public partial class ClientConnection : Node
     /// <summary>Every message the session accepted from the server, in the order it was handed on, except pings it answers.</summary>
     public event Action<IMessage>? MessageReceived;
 
+    /// <summary>A new session began (<see cref="ConnectTo"/>): what the last one sent (chat lines, the party) is over.</summary>
+    public event Action? SessionStarted;
+
     public ConnectionStatus Status { get; private set; } = ConnectionStatus.Idle;
 
     /// <summary>Why the connection is not up, for the player (placeholder text); empty while idle, connecting or connected.</summary>
@@ -259,6 +262,7 @@ public partial class ClientConnection : Node
         ChatMaxChars = null;
         IgnoredJoinAnswers = 0;
         _joinSent = false;
+        SessionStarted?.Invoke();
 #if DEBUG
         _arrived.Clear();
         _outLink = Conditions is { IsNone: false } c ? new ConditionedLink<Held>(c, 1) : null;
@@ -414,6 +418,20 @@ public partial class ClientConnection : Node
         if (Status != ConnectionStatus.Connected || JoinResult is not { Joined: true }) return false;
         Send(new TradeActionMessage(action, itemId, revision));
         return true;
+    }
+
+    private uint _partySequence;
+
+    /// <summary>
+    /// Sends a party command (the invite prompt's accept or decline) to the town this connection joined; its sequence (the result
+    /// answers it), or null when not connected and joined.
+    /// </summary>
+    public uint? SendPartyCommand(PartyCommand command, long target)
+    {
+        if (Status != ConnectionStatus.Connected || JoinResult is not { Joined: true }) return null;
+        var sequence = ++_partySequence;
+        Send(new PartyCommandMessage(sequence, command, target));
+        return sequence;
     }
 
     /// <summary>Says goodbye and closes.</summary>

@@ -36,6 +36,7 @@ OnlineConnection="*res://scripts/Online/ClientConnection.cs"
 ServerBoot="*res://scripts/Online/ServerBoot.cs"
 ChatWindow="*res://scripts/UI/ChatWindow.cs"
 TradeWindow="*res://scripts/UI/TradeWindow.cs"
+PartyHud="*res://scripts/UI/PartyHud.cs"
 
 [dotnet]
 

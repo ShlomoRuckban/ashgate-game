@@ -58,6 +58,7 @@ public sealed class TownDungeons
     private readonly Dictionary<Guid, (int Peer, long At)> _staying = [];
     private long _tick;
     private long? _stoppingAt;
+    private bool _stopGaveUp;
 
     private sealed class Run(long startId, long partyId, DungeonInstance instance, (long Player, Guid Character)[] members)
     {
@@ -187,8 +188,9 @@ public sealed class TownDungeons
     /// After <see cref="BeginShutdown"/>: every instance's process is confirmed gone (so its saves landed before the town exits), or
     /// <see cref="InstanceLimits.ExitTimeoutTicks"/> plus <see cref="DrainTicks"/> passed.
     /// </summary>
-    public bool ShutdownDone(long tick) =>
-        _stoppingAt is { } at && (Manager.Live.All(i => i.ProcessGone) || tick - at >= Manager.Limits.ExitTimeoutTicks + DrainTicks);
+    public bool ShutdownDone(long tick) => _stoppingAt is not null && (Manager.Live.All(i => i.ProcessGone) || StopTimedOut(tick));
+
+    private bool StopTimedOut(long tick) => _stoppingAt is { } at && tick - at >= Manager.Limits.ExitTimeoutTicks + DrainTicks;
 
     /// <summary>The town's join events: moved leases go on to the handoff; a moving lease not saved cancels its start.</summary>
     public void Observe(TownEvent e)
@@ -235,6 +237,16 @@ public sealed class TownDungeons
             {
                 _staying.Remove(character);
                 KickIfStaying(character, peer);
+            }
+            // The stop gives up on a dungeon that never exited: it is stopped, so it can't hold its port or write after the next town loads.
+            if (!_stopGaveUp && StopTimedOut(tick))
+            {
+                _stopGaveUp = true;
+                foreach (var instance in Manager.Live.Where(i => !i.ProcessGone))
+                {
+                    Log($"{instance} didn't exit within the stop's wait; stopping its process");
+                    _launcher.Stop(instance.Id);
+                }
             }
         });
         _refused.Flush(tick);

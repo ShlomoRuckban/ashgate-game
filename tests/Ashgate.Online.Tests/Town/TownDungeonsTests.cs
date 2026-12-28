@@ -367,6 +367,30 @@ public class TownDungeonsTests
     }
 
     [Fact]
+    public void The_towns_stop_gives_up_on_a_running_dungeon_that_never_exits_and_stops_its_process()
+    {
+        const int exit = 90;
+        using var w = new World(limits: new InstanceLimits { StartTimeoutTicks = StartTimeout, ExitTimeoutTicks = exit });
+        w.Launch();
+        w.Ready();
+        w.StepUntil(() => w.Sends.Any(s => s.Message is DungeonHandoffMessage));
+        var instance = w.Instance;
+        Assert.Equal(InstanceState.Running, instance.State);
+
+        w.Dungeons.BeginShutdown(w.Town.Tick);
+        w.Take();
+        w.Step(exit + TownDungeons.DrainTicks - 2);
+        Assert.DoesNotContain(instance.Id, w.Launcher.Stopped);
+        Assert.False(w.Dungeons.ShutdownDone(w.Town.Tick));
+        w.Step(2);
+
+        Assert.True(w.Dungeons.ShutdownDone(w.Town.Tick));
+        Assert.Contains(instance.Id, w.Launcher.Stopped);
+        Assert.Contains(w.Log, l => l.Contains("didn't exit within the stop's wait", StringComparison.Ordinal));
+        Assert.Empty(w.Errors);
+    }
+
+    [Fact]
     public void The_towns_stop_cancels_a_start_not_handed_off_and_gives_up_on_a_silent_dungeon_after_the_exit_timeout()
     {
         const int exit = 90;

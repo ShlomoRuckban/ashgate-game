@@ -433,6 +433,8 @@ public partial class TownServer : Node
     private void FinishStop(int exitCode)
     {
         _done = true;
+        // No dungeon process outlives the town, also on a forced stop.
+        _processes?.StopAll();
         _peer!.Close();
         _connected.Clear();
         _closing.Clear();

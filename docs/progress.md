@@ -52,7 +52,10 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 - **Red-first, round 1** (patch `build/m8.5b/red/r8-replaced-join-keeps-start.patch` on 15bc439, script `red/run-r8.sh`, logs `red-unit-r8.log`, `red-scen-r8.log`, `red-summary-r8.log`): with the fix reverted all 4 new unit cases fail (the players stay frozen), and `town_start_solo_replaced_join` fails at frame 12 (no `StartCancelled` reached the new connection within 2 s).
 - **Logs** (`build/m8.5b/`, each its own `tools/run-locked.sh` run on 28f3b0c, review round 1): `build.log` (Debug and Release, 0 warnings), `import.log` (no errors), `unit.log` (CI's command and filter: Online 1333 passed, BackendClient 380 passed and 1 skipped (the live check), Combat 3162 passed), `scenarios.log` (652 of 652).
 - **Working assumptions** (on #52): the trigger box's size; a member who isn't the leader walking in is told why; a player in no party gets a ready check too (alone); countdown 5 s and settle 15 s; until M8.5b2 a settled launch is cancelled with "no dungeon could be started".
-- **Agent record** (the orchestrator fills this in):
+- **Agent record:**
+  - Round 1 (0f711a7, after the orchestrator merged `dev` with the handover entry): test-runner PASS (logs + CI run 52275582552); plan-reviewer READY, 1 should-fix (the dungeon trade refusal hand-off row had no part) + 5 lows; designer 1 should-fix (a replacing join during a start left the player frozen) + 6 lows, fixed in 15bc439 and 28f3b0c. Lows on #258 and #318, M8.5b2 items on #330, questions on #52.
+  - Round 2 (7b1c3ba): test-runner PASS (logs + CI run 52280970727); plan-reviewer READY, 4 lows; designer no new should-fix (its unsavable-member item is round 1's doomed-countdown low with a text note, so it stays low), lows on #258 and #318, one question on #52.
+- **Screenshots:** rendered windowed by the orchestrator on 7b1c3ba (the three scenarios passed): `docs/screenshots/m8.5b1-*.png` (6).
 
 ## 2026-12-28: M8 fifteenth task chat handover
 

@@ -10,7 +10,8 @@ using Godot;
 namespace Ashgate.UI;
 
 /// <summary>
-/// Autoload. The chat at the bottom left, above the HUD bars, shown while there is a local player. Enter (<see cref="InputActions.Chat"/>)
+/// Autoload. The chat at the bottom left, above the HUD bars, shown while there is a local player: its box only while open,
+/// otherwise just the last few lines (<see cref="ApplyLook"/>). Enter (<see cref="InputActions.Chat"/>)
 /// opens the input line, which takes the <see cref="UiInputGate"/> (gameplay reads nothing while typing); Enter sends and closes,
 /// Esc cancels. Tab (<see cref="InputActions.ChatChannel"/>) switches between nearby and party in town (party is greyed out
 /// when not in a party); in a dungeon every line goes to the party. In town a line goes to the town (<see cref="ClientConnection.SendChat"/>),
@@ -29,6 +30,9 @@ public partial class ChatWindow : GatedPanel
 
     private const float Width = 440f;
     private const float LogHeight = 170f;
+
+    /// <summary>About five lines: what stays on screen while the chat is closed.</summary>
+    private const float ClosedLogHeight = 90f;
     private const float Margin = 24f;
 
     /// <summary>Above the HUD bars at the bottom left (HP, MP, level and Wrath reach about 180 px up).</summary>
@@ -195,6 +199,7 @@ public partial class ChatWindow : GatedPanel
     {
         _inputRow.Visible = shown;
         ShowTabs();
+        ApplyLook();
     }
 
     protected override void OnClosed()
@@ -222,6 +227,7 @@ public partial class ChatWindow : GatedPanel
     private void Add(ChatLineMessage line)
     {
         _lines.Add(line);
+        ApplyLook();
         UpdateCover();
         if (Covered)
         {
@@ -247,6 +253,7 @@ public partial class ChatWindow : GatedPanel
         NoticeStrip.Text = "";
         NoticeStrip.Visible = false;
         Sent = 0;
+        ApplyLook();
     }
 
     private void Redraw()
@@ -328,12 +335,6 @@ public partial class ChatWindow : GatedPanel
         panel.OffsetLeft = Margin;
         panel.OffsetRight = Margin + Width;
         panel.OffsetBottom = -BottomOffset;
-        panel.OffsetTop = -BottomOffset - LogHeight - 34f;
-        panel.AddThemeStyleboxOverride("panel", new StyleBoxFlat
-        {
-            BgColor = new Color(0.04f, 0.04f, 0.06f, 0.55f),
-            ContentMarginLeft = 8, ContentMarginRight = 8, ContentMarginTop = 6, ContentMarginBottom = 6,
-        });
         _root.AddChild(panel);
 
         var box = new VBoxContainer { Name = "Box", MouseFilter = Control.MouseFilterEnum.Ignore };
@@ -343,8 +344,10 @@ public partial class ChatWindow : GatedPanel
         Log.MouseFilter = Control.MouseFilterEnum.Ignore;
         Log.FocusMode = Control.FocusModeEnum.None;
         Log.SizeFlagsVertical = Control.SizeFlags.ExpandFill;
-        Log.CustomMinimumSize = new Vector2(0, LogHeight);
         Log.AddThemeFontSizeOverride("normal_font_size", 13);
+        // Readable over the world when the box isn't drawn.
+        Log.AddThemeConstantOverride("outline_size", 4);
+        Log.AddThemeColorOverride("font_outline_color", Colors.Black);
         box.AddChild(Log);
 
         _inputRow.AddThemeConstantOverride("separation", 6);
@@ -375,5 +378,36 @@ public partial class ChatWindow : GatedPanel
         NoticeStrip.AddThemeConstantOverride("outline_size", 4);
         NoticeStrip.AddThemeColorOverride("font_outline_color", Colors.Black);
         _root.AddChild(NoticeStrip);
+        ApplyLook();
     }
+
+    /// <summary>
+    /// Open: the box and the full log. Closed: no box, only the last few lines over the world, and nothing at all with no
+    /// lines, so an idle chat never darkens the view in a fight.
+    /// </summary>
+    private void ApplyLook()
+    {
+        var look = IsOpen ? 2 : _lines.Count > 0 ? 1 : 0;
+        if (look == _look) return;
+        _look = look;
+        Panel.AddThemeStyleboxOverride("panel", IsOpen ? _openBox : _closedBox);
+        Log.Visible = look > 0;
+        var height = IsOpen ? LogHeight : ClosedLogHeight;
+        Log.CustomMinimumSize = new Vector2(0, height);
+        Panel.OffsetTop = -BottomOffset - height - (IsOpen ? 34f : 12f);
+    }
+
+    private int _look = -1;
+
+    private readonly StyleBoxFlat _openBox = new()
+    {
+        BgColor = new Color(0.04f, 0.04f, 0.06f, 0.55f),
+        ContentMarginLeft = 8, ContentMarginRight = 8, ContentMarginTop = 6, ContentMarginBottom = 6,
+    };
+
+    // Same margins as the open box, so the lines don't jump when it opens.
+    private readonly StyleBoxEmpty _closedBox = new()
+    {
+        ContentMarginLeft = 8, ContentMarginRight = 8, ContentMarginTop = 6, ContentMarginBottom = 6,
+    };
 }

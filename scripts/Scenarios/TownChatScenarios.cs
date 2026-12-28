@@ -77,6 +77,9 @@ internal static class ChatBench
         return !(panelShown && panel.Intersects(rect)) && !(stripShown && (strip.Intersects(rect) || !ctx.Tree.Root.GetVisibleRect().Encloses(strip)));
     }
 
+    /// <summary>Whether the chat's panel draws a background (anything but an empty style box).</summary>
+    public static bool BoxDrawn(ChatWindow chat) => chat.Panel.IsVisibleInTree() && chat.Panel.GetThemeStylebox("panel") is not StyleBoxEmpty;
+
     public static string Describe(ScenarioContext ctx) =>
         string.Join(" | ", Window(ctx).Lines.Select(l => $"{l.Channel} {l.SenderName}: {l.Text}"));
 }
@@ -294,8 +297,9 @@ public sealed class TownChatFullBagNoticeScenario : EnterWorldScenario
 }
 
 /// <summary>
-/// Chat with no server (the debug test room): the input line opens and takes the gate, and a sent line shows the
-/// no-connection system line instead of going anywhere; the gate lets go.
+/// Chat with no server (the debug test room): closed with no lines it draws nothing; the input line opens with the box and
+/// takes the gate, and a sent line shows the no-connection system line instead of going anywhere; the gate lets go, and
+/// the closed chat shows the line without the box.
 /// </summary>
 public sealed class ChatOfflineScenario : Scenario
 {
@@ -304,14 +308,21 @@ public sealed class ChatOfflineScenario : Scenario
 
     public override void Build(ScenarioScript s) => s
         .At(1, ctx => ChatWindow.ClearIn(ctx.Tree), "start from an empty chat")
-        .Tap(2, InputActions.Chat)
-        .Check(3, "the chat opened and holds the gate", ctx => ChatBench.Window(ctx).IsOpen && UiInputGate.IsHeld)
-        .At(4, _ => ChatBench.Type("hello"), "type a line")
-        .Tap(6, InputActions.Chat)
-        .Check(7, "the line wasn't sent: the no-connection line shows and the gate let go", ctx =>
+        .Check(2, "closed with no lines, the chat draws no box and no log", ctx =>
+            ChatBench.Window(ctx) is { IsOpen: false } w && !ChatBench.BoxDrawn(w) && !w.Log.Visible)
+        .Screenshot(3, "closed_empty")
+        .Tap(3, InputActions.Chat)
+        .Check(4, "the chat opened with its box and log, and holds the gate", ctx =>
+            ChatBench.Window(ctx) is { IsOpen: true } w && ChatBench.BoxDrawn(w) && w.Log.IsVisibleInTree() && UiInputGate.IsHeld)
+        .At(5, _ => ChatBench.Type("hello"), "type a line")
+        .Tap(7, InputActions.Chat)
+        .Check(8, "the line wasn't sent: the no-connection line shows and the gate let go", ctx =>
             ChatBench.Window(ctx).Lines is [{ Channel: ChatChannel.System, Text: ChatWindow.NoConnectionText }] && !UiInputGate.IsHeld
             && ChatBench.Window(ctx).Sent == 0)
-        .End(8);
+        .Check(8, "closed again, the line shows without the box", ctx =>
+            ChatBench.Window(ctx) is { IsOpen: false } w && !ChatBench.BoxDrawn(w) && w.Log.IsVisibleInTree())
+        .Screenshot(9, "closed_line")
+        .End(9);
 }
 
 /// <summary>

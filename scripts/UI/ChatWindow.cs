@@ -18,8 +18,8 @@ namespace Ashgate.UI;
 /// which routes it; the client shows only what the server sends back (the sender's own line included) and a refusal as a system
 /// line. Game notices (a chest that doesn't fit) are system lines too (<see cref="SystemLine"/>). Every line is added as plain
 /// text, never parsed as BBCode: the channel and its colour come from the line's channel field, never from its text. Lines are
-/// kept for the session, at most <see cref="MaxLines"/>. While another window takes the keys the chat hides and shows new lines
-/// in a strip under that window (<see cref="Covered"/>). Placeholder look and text (PROVENANCE.md).
+/// kept for the session, at most <see cref="MaxLines"/>. While another panel is open (a window, a menu, a run-end panel) the
+/// chat hides and shows new lines in a strip under it (<see cref="Covered"/>). Placeholder look and text (PROVENANCE.md).
 /// </summary>
 public partial class ChatWindow : GatedPanel
 {
@@ -33,6 +33,9 @@ public partial class ChatWindow : GatedPanel
 
     /// <summary>About five lines: what stays on screen while the chat is closed.</summary>
     private const float ClosedLogHeight = 90f;
+
+    /// <summary>The input row and the box's margins, in the bottom margin under a run-end panel.</summary>
+    private const float InputOnlyHeight = 44f;
     private const float Margin = 24f;
 
     /// <summary>Above the HUD bars at the bottom left (HP, MP, level and Wrath reach about 180 px up).</summary>
@@ -57,16 +60,19 @@ public partial class ChatWindow : GatedPanel
     /// <summary>The input line, shown while the chat is open; it takes at most <see cref="MaxChars"/> characters.</summary>
     public LineEdit InputLine { get; } = new() { Name = "InputLine", MaxLength = ChatLimits.DefaultMaxMessageChars, ContextMenuEnabled = false };
 
-    /// <summary>The log and the input line; hidden while another window takes the keys (<see cref="Covered"/>).</summary>
+    /// <summary>The log and the input line; while <see cref="Covered"/>, hidden, or only the input line while open.</summary>
     public PanelContainer Panel { get; } = new() { Name = "Panel", MouseFilter = Control.MouseFilterEnum.Ignore };
 
     /// <summary>
-    /// While <see cref="Covered"/>, the newest line since the cover came, alone, in the screen's bottom margin: the inventory
-    /// and skill windows leave 24 px free under them, so a notice they cause shows without covering them.
+    /// While <see cref="Covered"/> and closed, the newest line since the cover came, alone, in the screen's bottom margin: the
+    /// inventory and skill windows leave 24 px free under them and the run-end panels more, so a notice shows without covering them.
     /// </summary>
     public Label NoticeStrip { get; } = new() { Name = "NoticeStrip", Visible = false, MouseFilter = Control.MouseFilterEnum.Ignore };
 
-    /// <summary>Another window takes the keys: the chat's panel is hidden and new lines show in <see cref="NoticeStrip"/>.</summary>
+    /// <summary>
+    /// Another panel holds the input gate (a window or menu, or a run-end or revive panel): new lines show in <see cref="NoticeStrip"/>
+    /// instead of over it. The chat can still open over a panel that takes no keys, as the input line alone.
+    /// </summary>
     public bool Covered { get; private set; }
 
     /// <summary>The longest line the town takes (its chat setup), or the default before one came or with no town.</summary>
@@ -126,18 +132,8 @@ public partial class ChatWindow : GatedPanel
         _root.Visible = shown;
         if (!shown && IsOpen) Close();
         if (shown) ShowTabs();
-        UpdateCover();
+        ApplyLook();
         if (InputLine.MaxLength != MaxChars) InputLine.MaxLength = MaxChars;
-    }
-
-    private void UpdateCover()
-    {
-        var covered = _root.Visible && KeysTakenElsewhere();
-        if (covered == Covered) return;
-        Covered = covered;
-        Panel.Visible = !covered;
-        NoticeStrip.Visible = false;
-        NoticeStrip.Text = "";
     }
 
     public override void _UnhandledInput(InputEvent @event)
@@ -228,13 +224,12 @@ public partial class ChatWindow : GatedPanel
     {
         _lines.Add(line);
         ApplyLook();
-        UpdateCover();
         if (Covered)
         {
             // A Label never parses BBCode either.
             NoticeStrip.Text = Plain(line);
             NoticeStrip.Modulate = ColorOf(line.Channel);
-            NoticeStrip.Visible = true;
+            NoticeStrip.Visible = !IsOpen;
         }
         // Dropped a batch at a time, so the log is redrawn once per batch, not on every line.
         if (_lines.Count > MaxLines + MaxLines / 5)
@@ -384,20 +379,48 @@ public partial class ChatWindow : GatedPanel
     /// <summary>
     /// Open: the box and the full log. Closed: no box, only the last few lines over the world, and nothing at all with no
     /// lines, so an idle chat never darkens the view in a fight.
+    /// While <see cref="Covered"/>: closed, no panel at all (lines go to <see cref="NoticeStrip"/>); open (over a run-end panel,
+    /// which takes no keys), only the input line, in the bottom margin where the strip sits.
     /// </summary>
     private void ApplyLook()
     {
-        var look = IsOpen ? 2 : _lines.Count > 0 ? 1 : 0;
+        var covered = _root.Visible && OthersHoldGate();
+        if (covered != Covered)
+        {
+            Covered = covered;
+            NoticeStrip.Text = "";
+        }
+        NoticeStrip.Visible = covered && !IsOpen && NoticeStrip.Text.Length > 0;
+        var look = (IsOpen, covered) switch
+        {
+            (true, true) => Look.InputOnly,
+            (true, false) => Look.Open,
+            (false, true) => Look.Hidden,
+            _ => _lines.Count > 0 ? Look.Lines : Look.Empty,
+        };
         if (look == _look) return;
         _look = look;
+        Panel.Visible = look != Look.Hidden;
         Panel.AddThemeStyleboxOverride("panel", IsOpen ? _openBox : _closedBox);
-        Log.Visible = look > 0;
-        var height = IsOpen ? LogHeight : ClosedLogHeight;
+        Log.Visible = look is Look.Open or Look.Lines;
+        var height = look == Look.Open ? LogHeight : ClosedLogHeight;
         Log.CustomMinimumSize = new Vector2(0, height);
+        if (look == Look.InputOnly)
+        {
+            Panel.OffsetBottom = -2f;
+            Panel.OffsetTop = -2f - InputOnlyHeight;
+            return;
+        }
+        Panel.OffsetBottom = -BottomOffset;
         Panel.OffsetTop = -BottomOffset - height - (IsOpen ? 34f : 12f);
     }
 
-    private int _look = -1;
+    /// <summary>Another panel holds the input gate: a window or menu that takes the keys, or a run-end or revive panel.</summary>
+    private bool OthersHoldGate() => UiInputGate.OwnerCount > (UiInputGate.IsOpenBy(this) ? 1 : 0);
+
+    private enum Look { Unset, Empty, Lines, Open, Hidden, InputOnly }
+
+    private Look _look = Look.Unset;
 
     private readonly StyleBoxFlat _openBox = new()
     {

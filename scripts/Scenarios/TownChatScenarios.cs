@@ -369,9 +369,26 @@ public sealed class ChestCapNoticeScenario : Scenario
             .Check(Last, "the chat shows the cap notice once, as a system line", ctx =>
                 ChatBench.Window(ctx).Lines.Count(l => l is { Channel: ChatChannel.System, SenderName: "" } && l.Text == RunResultsPanel.ChestCapNoticeText(_refused)) == 1)
             .Check(Last, "in the dungeon the chat's channel is party", ctx => ChatBench.Window(ctx).Channel == ChatChannel.Party)
+            .At(Last, ChatBench.RequireDefaultScreen, "the screen is the default 1152x648")
+            .Check(Last, "the chat covers none of the results panel", ctx => ChatBench.ClearOf(ctx, ChestRun.Results(_r.Run!).Frame))
+            .Check(Last, "the cap notice shows in the strip under the panel", ctx =>
+                ChatBench.Window(ctx) is { Covered: true } chat && chat.NoticeStrip.IsVisibleInTree()
+                && chat.NoticeStrip.Text == ChatWindow.Plain(new ChatLineMessage(ChatChannel.System, "", RunResultsPanel.ChestCapNoticeText(_refused))))
             .Screenshot(Last, "cap_notice")
-            .At(Last, _ => RunState.Leave(), "leave the run")
-            .End(Last);
+            .Tap(Last + 1, InputActions.Chat)
+            .Check(Last + 2, "Enter opened the chat over the results panel, its input line shown and clear of the panel", ctx =>
+                ChatBench.Window(ctx) is { IsOpen: true } chat && chat.InputLine.IsVisibleInTree() && chat.InputLine.HasFocus()
+                && ChatBench.ClearOf(ctx, ChestRun.Results(_r.Run!).Frame))
+            .At(Last + 2, _ => ChatBench.Type("gg"), "type gg")
+            .Check(Last + 3, "the input line holds gg", ctx => ChatBench.Window(ctx).InputLine.Text == "gg")
+            .Screenshot(Last + 4, "typing_over_results")
+            .Tap(Last + 4, InputActions.Chat)
+            .Check(Last + 5, "Enter closed the chat; its answer shows in the strip, still clear of the panel", ctx =>
+                ChatBench.Window(ctx) is { IsOpen: false, Covered: true } chat && chat.NoticeStrip.IsVisibleInTree()
+                && chat.NoticeStrip.Text == ChatWindow.Plain(new ChatLineMessage(ChatChannel.System, "", ChatWindow.NoConnectionText))
+                && ChatBench.ClearOf(ctx, ChestRun.Results(_r.Run!).Frame))
+            .At(Last + 5, _ => RunState.Leave(), "leave the run")
+            .End(Last + 5);
     }
 }
 #endif

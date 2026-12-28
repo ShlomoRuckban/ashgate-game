@@ -181,6 +181,16 @@ public partial class RunResultsPanel : RunEndPanel
                 CappedAtStart(Run?.LevelAtStart(player), atCapNow), atCapNow, withChests: false);
         LevelLabel.Text = player?.SkillProgress is { } progress ? LevelText(progress.Level.Level, Run?.LevelAtStart(player!)) : "";
         RefreshChests(player?.Items);
+        PostCapNotice(player?.Items);
+    }
+
+    // Only once open: the chat then shows it in its strip under the panel, not in its log behind it.
+    private void PostCapNotice(PlayerItems? items)
+    {
+        if (!IsOpen || ReferenceEquals(_capNoticeRun, Run) || items is null || Run?.Chests is not { } chests) return;
+        if (chests.ClaimedRefusedForCap(items.PlayerId) is not { } refused || refused <= 0) return;
+        _capNoticeRun = Run;
+        ChatWindow.SystemLine(GetTree(), ChestCapNoticeText(refused));
     }
 
     /// <summary>
@@ -273,11 +283,6 @@ public partial class RunResultsPanel : RunEndPanel
 
         _shownChests.Clear();
         if (claimed is not null) _shownChests.AddRange(claimed);
-        if (claimed is not null && chests!.ClaimedRefusedForCap(items!.PlayerId) is > 0 and var refused && !ReferenceEquals(_capNoticeRun, Run))
-        {
-            _capNoticeRun = Run;
-            ChatWindow.SystemLine(GetTree(), ChestCapNoticeText(refused));
-        }
         ChestsLabel.Text = chests is null ? "Reward chests: none in this dungeon"
             : claimed is null ? "Reward chests: rolled when the grade is final"
             : claimed.Count == 0 && chests.ClaimedRefusedForCap(items!.PlayerId) > 0 ? "Reward chests: none, too many unopened chests"

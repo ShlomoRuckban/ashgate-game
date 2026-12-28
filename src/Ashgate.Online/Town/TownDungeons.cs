@@ -351,6 +351,9 @@ public sealed class TownDungeons
         var run = _runs.GetValueOrDefault(release.InstanceId);
         var player = run?.Members.FirstOrDefault(m => m.Character == release.CharacterId).Player ?? 0;
         Log($"character {release.CharacterId} is the town's again ({(release.Saved ? "saved by the dungeon" : "not saved by the dungeon; the store holds its last save")})");
+        // A connection that never left the town after its handoff would keep the moved lease, frozen, and refuse its own rejoins.
+        if (_joins.Leases.FirstOrDefault(l => l.CharacterId == release.CharacterId) is { State: LeaseState.Moved, PeerId: { } stayed })
+            _kicks.Add((stayed, DisconnectReason.DungeonFailed));
         if (run is { HandedOff: true } && player != 0 && _parties.Registry.LeftDungeon(player, connected: false, _tick)) _parties.Flush(_tick);
     }
 

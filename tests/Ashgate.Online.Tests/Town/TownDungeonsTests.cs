@@ -194,6 +194,22 @@ public class TownDungeonsTests
     }
 
     [Fact]
+    public void A_connection_still_in_town_when_the_dungeon_gives_its_character_back_is_closed_so_it_can_join_again()
+    {
+        using var w = new World();
+        w.Launch();
+        w.Ready();
+        w.StepUntil(() => w.Sends.Any(s => s.Message is DungeonHandoffMessage));
+        Assert.Equal(LeaseState.Moved, w.Lease(0)!.State);
+        Assert.Empty(w.Kicks);
+
+        w.Packet(new PlayerSaved(w.Heroes[0]));
+
+        Assert.Equal((World.Peer(0), DisconnectReason.DungeonFailed), Assert.Single(w.Kicks));
+        Assert.Empty(w.Errors);
+    }
+
+    [Fact]
     public void After_the_handoff_the_dungeons_report_gives_the_character_back_and_its_join_is_taken_again()
     {
         using var w = new World();

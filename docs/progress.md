@@ -104,10 +104,18 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
     - No name cap and no line limit: `town_trade_taken_back_cap` fails at frame 17; the note names all 12 stones (153 px) and the bag scroll is 0 px tall.
 - **Merge with M8.4b** (71dfdbb, merged first): `origin/dev` merged into this branch (8ba8e56), then the ledger row for the second of the two (b85775d): protocol 15, one command catch (`TownChat.Register`; this PR's TownChat throw test went too, M8.4b's `A_command_handler_that_throws_is_answered_and_logged_and_the_server_goes_on` covers it), and the party frame's Trade button (see "Party frame" above).
   - Red-first: with the Trade button not wired, `town_trade_from_party_frame` fails at frame 11, timing out waiting for Bo to get Ana's request (log `build/m8.7b/r3-red-party-trade-unwired.log`).
+- **Review round 4** (on 7d809be), two should-fix items:
+  - **Trade prompts over the party invite:** the trade prompts (layer 88, from y 70) covered the party prompt (layer 41, from y 120) and took its clicks. Now they form one top-centre column: while the party invite shows, the trade prompts start 8 px under its bottom (`PartyHud.PromptShown`, `PromptBottom`); otherwise at y 70.
+  - **Lead mark clipped:** the Trade button shared the name line, whose label clipped, so a name over about 9 characters lost "(leader)". The name line is back as M8.4b had it; the Trade button sits on the HP bar's line, with the bar 58 px shorter.
+  - New scenario `town_trade_prompts_with_party_invite`: Cy and Di `/trade` Ana, then Bartholomew (11 characters) invites her. At 1152x648, a rect check (not a real click) finds the party prompt clear of the trade prompt panel and of every control in it that takes a click. Then Ana accepts, and Bartholomew's row shows `Bartholomew  Lv 4  (leader)` whole: it needs 185 px and the unclipped label is 210 px wide, inside the frame.
+  - Red-first, the new scenario on the unfixed code:
+    - Log `build/m8.7b/r4-red-scenario-on-7d809be.log`: fails at frame 14. The trade panel (346, 70) 460x107 covers the party prompt (386, 120) 380x102.
+    - Log `build/m8.7b/r4-red-leader-clipped.log`, with only the column fix applied: fails at frame 16. The label clips at 167 px.
 - **Agent record:**
   - Round 1 (58da3d8): test-runner PASS (logs + CI run 52236052750); plan-reviewer READY, 2 should-fix (ledger rows for the online dungeon refusal and the party-frame entry) + 3 lows; designer 3 should-fix (swap bait not visible: no rarity, no offer-changed mark; offer columns overflow at 12 items; the window opens under another panel and takes its keys) + 5 lows, fixed in 42116f3. Lows on #267.
   - Round 2 (9b5b448): test-runner PASS on logs; plan-reviewer READY, 1 should-fix (trade limits not from data) + 2 lows; designer 4 should-fix (withdrawn item unnamed; swap before any lock unmarked; refused accept drops the prompt; prompts under the inventory/skill windows) + 5 lows, fixed in ca64e6c and 19d5fc5. Lows on #267 and #318.
   - Round 3 (2bdfe90): test-runner PASS on logs; plan-reviewer READY, 4 lows; designer 2 should-fix (prompts over the inventory/skill windows take their clicks; the took-back note has no length cap) + 5 lows, fixed in 49e4a81. Lows on #267 and #318.
+  - Round 4 (7d809be): test-runner PASS on logs; plan-reviewer READY, 1 should-fix (trade prompts over the party prompt) + 1 low; designer 2 should-fix (the same overlap; the Trade button clips "(leader)") + 2 lows, fixed in 290eb56. Lows on #267 and #318.
 
 ## 2026-12-28: M8.4b Parties in the game
 

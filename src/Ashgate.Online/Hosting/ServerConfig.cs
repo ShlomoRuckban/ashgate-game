@@ -66,6 +66,9 @@ public sealed record ServerConfig
     /// <summary>The chat limits (length, rate, nearby range), sanitized.</summary>
     public Chat.ChatLimits Chat { get; init; } = new();
 
+    /// <summary>The party limits (size, invite expiry), sanitized.</summary>
+    public Parties.PartyLimits Parties { get; init; } = new();
+
     /// <summary>
     /// The boot warning for a build that can't add sessions to the in-memory store (only debug builds can), so every
     /// join would be refused; null when there is nothing to warn about.
@@ -114,13 +117,15 @@ public static class ServerConfigReader
     public const string ChatLinesPerWindow = "chat_lines_per_window";
     public const string ChatWindowTicks = "chat_window_ticks";
     public const string ChatNearbyRange = "chat_nearby_range";
+    public const string PartyMaxMembers = "party_max_members";
+    public const string PartyInviteExpiryTicks = "party_invite_expiry_ticks";
 
     private static readonly string[] Known =
     [
         Port, BindAddress, BackendUrl, KeyFile, Store, MaxPeers, HandshakeTimeoutTicks, LeavingTimeoutTicks,
         SpareConnections, StopFlushTicks, CloseWaitMs, SaveFirstResendDelayTicks, SaveMaxResendDelayTicks, SaveAlertAfterTries,
         SaveShutdownTimeoutTicks, IdStartRetryTicks, SaveChangeIntervalTicks, MaxPendingJoins, JoinsPerAddress, JoinWindowTicks,
-        MaxRequestsPerSecond, ChatMaxChars, ChatLinesPerWindow, ChatWindowTicks, ChatNearbyRange,
+        MaxRequestsPerSecond, ChatMaxChars, ChatLinesPerWindow, ChatWindowTicks, ChatNearbyRange, PartyMaxMembers, PartyInviteExpiryTicks,
     ];
 
     /// <summary>
@@ -260,11 +265,20 @@ public static class ServerConfigReader
             Note(ChatWindowTicks, rawChat.RateWindowTicks, chat.RateWindowTicks);
             Note(ChatNearbyRange, chatRange, (int)chat.NearbyRange);
 
+            var rawParties = new Parties.PartyLimits();
+            if (!ReadInt(root, PartyMaxMembers, source, notes, out var partySize, rawParties.MaxMembers, out error)) return Fail(error);
+            if (!ReadInt(root, PartyInviteExpiryTicks, source, notes, out var inviteExpiry, rawParties.InviteExpiryTicks, out error)) return Fail(error);
+            rawParties = rawParties with { MaxMembers = partySize, InviteExpiryTicks = inviteExpiry };
+            var parties = rawParties.Sanitized();
+            Note(PartyMaxMembers, rawParties.MaxMembers, parties.MaxMembers);
+            Note(PartyInviteExpiryTicks, rawParties.InviteExpiryTicks, parties.InviteExpiryTicks);
+
             return new ServerConfigResult(new ServerConfig
             {
                 Joins = joins,
                 Requests = requests,
                 Chat = chat,
+                Parties = parties,
                 Port = port,
                 BindAddress = bind!,
                 BackendUrl = url,

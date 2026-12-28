@@ -202,10 +202,11 @@ public sealed class DataFilesStayLoadedScenario : Scenario
             _ = Items.ItemLibrary.Current;
             _ = Skills.SkillCatalog.Current;
             _ = TownPresenceData.Load("[scenario]");
+            _ = Characters.PlayerLifeData.Load("[scenario]");
             var kept = new[] { Items.ItemLibrary.ItemsDir, Items.ItemLibrary.EnemiesDir, Items.ItemLibrary.LootDir, Skills.SkillCatalog.SkillsDir }
                 .SelectMany(InDir)
                 .Concat([Items.ItemLibrary.TuningPath, Items.ItemLibrary.EnhancementPath, Skills.SkillCatalog.InputPath, Skills.SkillCatalog.MpPath,
-                    Skills.SkillCatalog.LimitsPath, Skills.SkillCatalog.LevelsPath, Skills.SkillCatalog.WrathPath, Skills.SkillCatalog.GuardPath, HitFeedback.DataPath, TownPresenceData.Path])
+                    Skills.SkillCatalog.LimitsPath, Skills.SkillCatalog.LevelsPath, Skills.SkillCatalog.WrathPath, Skills.SkillCatalog.GuardPath, HitFeedback.DataPath, TownPresenceData.Path, Characters.PlayerLifeData.Path])
                 .ToList();
             if (kept.Count < 40) ScenarioContext.SetupError($"only {kept.Count} data files listed for the loaders");
             var cached = DataVersion.Files().Where(p => ResourceLoader.HasCached(p)).ToList();

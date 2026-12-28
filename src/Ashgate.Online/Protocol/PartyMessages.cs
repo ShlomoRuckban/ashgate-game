@@ -19,7 +19,14 @@ public static class PartyWire
     /// <summary>A character name's UTF-8 bytes on the wire (as in chat).</summary>
     public const int MaxNameBytes = ChatWire.MaxNameBytes;
 
+    /// <summary>The highest max HP a member entry carries: the life tuning's cap plus its cap on the bonuses.</summary>
+    public const int MaxHp = 2 * Combat.Players.PlayerLifeTuning.MaxMaxHp;
+
     public static bool NeedsTarget(PartyCommand command) => command != PartyCommand.Leave;
+
+    /// <summary>A level within the level curve, a max HP of at least 1 and HP from 0 to it.</summary>
+    public static bool ValidVitals(int level, int hp, int maxHp) =>
+        level >= 1 && level <= Combat.Progress.LevelTuning.LevelCap && maxHp >= 1 && maxHp <= MaxHp && hp >= 0 && hp <= maxHp;
 }
 
 /// <summary>
@@ -93,8 +100,8 @@ public sealed record PartyInviteMessage(long Inviter, string InviterName, long E
     }
 }
 
-/// <summary>One member as a client sees it.</summary>
-public sealed record PartyMemberEntry(long Player, string Name, MemberPlace Place, bool Dropped, bool Ready);
+/// <summary>One member as a client sees it: who, where, and the level and HP the party frame shows.</summary>
+public sealed record PartyMemberEntry(long Player, string Name, MemberPlace Place, bool Dropped, bool Ready, int Level = 1, int Hp = 1, int MaxHp = 1);
 
 /// <summary>
 /// The player's party as it is now: <paramref name="PartyId"/> 0 with leader 0 and no members for none, otherwise 2 to
@@ -103,7 +110,7 @@ public sealed record PartyMemberEntry(long Player, string Name, MemberPlace Plac
 /// </summary>
 public sealed record PartyStateMessage(long PartyId, long Leader, PartyPhase Phase, long StartId, IReadOnlyList<PartyMemberEntry> Members) : IMessage
 {
-    private const int MemberBytes = 8 + 2 + PartyWire.MaxNameBytes + 1 + 1 + 1;
+    private const int MemberBytes = 8 + 2 + PartyWire.MaxNameBytes + 1 + 1 + 1 + 1 + 4 + 4;
 
     public const int MaxBytes = 1 + 8 + 8 + 1 + 8 + 1 + PartyLimits.MaxMaxMembers * MemberBytes;
 
@@ -119,7 +126,7 @@ public sealed record PartyStateMessage(long PartyId, long Leader, PartyPhase Pha
 
     public void Write(PacketWriter w)
     {
-        if (!ValidShape(PartyId, Leader, Phase, StartId, Members.Count) || Members.Any(m => m.Player < 1)
+        if (!ValidShape(PartyId, Leader, Phase, StartId, Members.Count) || Members.Any(m => m.Player < 1 || !PartyWire.ValidVitals(m.Level, m.Hp, m.MaxHp))
             || (PartyId != 0 && !Members.Any(m => m.Player == Leader))) w.Fail(RefusalReason.OutOfRange);
         w.I64(PartyId);
         w.I64(Leader);
@@ -133,6 +140,9 @@ public sealed record PartyStateMessage(long PartyId, long Leader, PartyPhase Pha
             w.Enum8(m.Place);
             w.U8(m.Dropped ? (byte)1 : (byte)0);
             w.U8(m.Ready ? (byte)1 : (byte)0);
+            w.U8((byte)Math.Clamp(m.Level, 0, byte.MaxValue));
+            w.I32(m.Hp);
+            w.I32(m.MaxHp);
         }
     }
 
@@ -145,9 +155,9 @@ public sealed record PartyStateMessage(long PartyId, long Leader, PartyPhase Pha
         for (var i = 0; i < count; i++)
         {
             if (!r.I64(out var player) || !r.Text(1, PartyWire.MaxNameBytes, out var name) || !r.Enum8<MemberPlace>(out var place)
-                || !r.U8(out var dropped) || !r.U8(out var ready)) return null;
-            if (player < 1 || dropped > 1 || ready > 1) { r.Fail(RefusalReason.OutOfRange); return null; }
-            members[i] = new PartyMemberEntry(player, name, place, dropped == 1, ready == 1);
+                || !r.U8(out var dropped) || !r.U8(out var ready) || !r.U8(out var level) || !r.I32(out var hp) || !r.I32(out var maxHp)) return null;
+            if (player < 1 || dropped > 1 || ready > 1 || !PartyWire.ValidVitals(level, hp, maxHp)) { r.Fail(RefusalReason.OutOfRange); return null; }
+            members[i] = new PartyMemberEntry(player, name, place, dropped == 1, ready == 1, level, hp, maxHp);
         }
         if (partyId != 0 && !Array.Exists(members, m => m.Player == leader)) { r.Fail(RefusalReason.OutOfRange); return null; }
         return new PartyStateMessage(partyId, leader, phase, startId, new ValueList<PartyMemberEntry>(members));

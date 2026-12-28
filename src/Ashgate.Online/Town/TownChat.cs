@@ -11,8 +11,8 @@ public readonly record struct TownChatSend(int PeerId, IMessage Message);
 /// <summary>
 /// The town's chat: each online player's line goes through <see cref="ChatRules"/> (place town) with the server's own tick and
 /// the server's position of every player in town (<see cref="TownPresence"/>), never a value from the client. A refused line
-/// answers the sender with the reason; a routed one goes to every recipient that plays an online lease here (party members
-/// elsewhere are left for the party glue to forward). Each player's rate windows live in a <see cref="ChatSender"/> kept by
+/// answers the sender with the reason; a routed one goes to every recipient that plays an online lease here. Party members
+/// the town isn't connected to (on a dungeon process) are left out: no dungeon server exists yet to relay them to. Each player's rate windows live in a <see cref="ChatSender"/> kept by
 /// player id until <see cref="Leave"/>, so a newer join for the same character keeps them. Driven from the server's main
 /// thread. Cost per line: one pass over the leases and the presence (estimate: a few microseconds at 40 players, unmeasured),
 /// at most the rate limit's lines per player.
@@ -22,16 +22,41 @@ public sealed class TownChat
     private readonly TownJoins _joins;
     private readonly TownPresence _presence;
     private readonly Dictionary<long, ChatSender> _senders = [];
+    private readonly Action<string>? _log;
 
-    public TownChat(TownJoins joins, TownPresence presence, IPartyLookup parties, ChatLimits? limits = null)
+    /// <param name="log">Where a command handler's exception is reported.</param>
+    public TownChat(TownJoins joins, TownPresence presence, IPartyLookup parties, ChatLimits? limits = null, IMuteLookup? mutes = null,
+        Action<string>? log = null)
     {
         _joins = joins ?? throw new ArgumentNullException(nameof(joins));
         _presence = presence ?? throw new ArgumentNullException(nameof(presence));
-        Rules = new ChatRules(ChatPlace.Town, parties, limits);
+        _log = log;
+        Rules = new ChatRules(ChatPlace.Town, parties, limits, mutes);
     }
 
-    /// <summary>The rules lines go through; party, trade and the GM tools register their commands on <see cref="ChatRules.Commands"/>.</summary>
+    /// <summary>The rules lines go through; commands are registered through <see cref="Register"/>.</summary>
     public ChatRules Rules { get; }
+
+    /// <summary>
+    /// Registers a <c>/</c> command whose handler's exception is caught: logged, and answered with a system line to the sender,
+    /// so a broken command never stops the server's tick.
+    /// </summary>
+    public void Register(string name, Func<ChatCommand, IReadOnlyList<ChatDelivery>> handler, bool allowWhenMuted = false)
+    {
+        ArgumentNullException.ThrowIfNull(handler);
+        Rules.Commands.Register(name, command =>
+        {
+            try
+            {
+                return handler(command);
+            }
+            catch (Exception e)
+            {
+                _log?.Invoke($"chat command /{name} from player {command.SenderId} failed: {e.GetType().Name}: {e.Message}");
+                return [ChatRules.SystemLine(command.SenderId, Parties.PartyText.CommandFailed)];
+            }
+        }, allowWhenMuted);
+    }
 
     /// <summary>Players with chat state kept (those who sent a line since they joined and haven't left).</summary>
     public int Senders => _senders.Count;

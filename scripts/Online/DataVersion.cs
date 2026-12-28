@@ -76,7 +76,8 @@ public static class DataVersion
 
     private static DataVersionBuilder Compute()
     {
-        // On standard error, like engine errors, so a GC handle error lands right after the file that hit it.
+        // On standard error, like engine errors, so a GC handle error lands right after the file that hit it. Straight to
+        // the console: GD.PrintErr cost about 12 ms a line here (measured), about 0.9 s per data version.
         var trace = System.Environment.GetEnvironmentVariable(TraceVariable) == "1";
         var builder = new DataVersionBuilder();
         foreach (var path in ListTres(DataDir))
@@ -84,14 +85,14 @@ public static class DataVersion
             if (trace)
             {
                 _tracing = path;
-                GD.PrintErr($"[online] data trace: loading {path}");
+                System.Console.Error.WriteLine($"[online] data trace: loading {path}");
             }
             // Not from the cache: a cached resource whose C# wrapper was collected can come back empty or with its class
             // defaults. Other files it references still come from the cache, so those must stay kept by their loaders.
             var resource = ResourceLoader.Load(path, "", ResourceLoader.CacheMode.Ignore);
             if (resource is null)
             {
-                if (trace) GD.PrintErr($"[online] data trace: {path} gave no resource");
+                if (trace) System.Console.Error.WriteLine($"[online] data trace: {path} gave no resource");
                 // Still part of the version: a client missing a file must not match a server that has it.
                 builder.Add(path, "(not loadable)");
                 continue;
@@ -104,7 +105,7 @@ public static class DataVersion
         if (trace)
         {
             _tracing = null;
-            GD.PrintErr($"[online] data trace: done, {builder.Count} files");
+            System.Console.Error.WriteLine($"[online] data trace: done, {builder.Count} files");
         }
         return builder;
     }

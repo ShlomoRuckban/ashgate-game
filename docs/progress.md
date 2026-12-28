@@ -74,8 +74,30 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
       - `town_trade_full_offer` fails at frame 15: the panel at (196, 94) is 760x638 and Lock is at y 689, past the 648 px screen.
       - `town_trade_opens_over_windows` fails at frame 12: the inventory stays open.
     - Log `build/m8.7b/r1-red-rarity.log`, lines without rarity: `town_trade_offer_changed` fails at frame 16.
+- **Review round 2** (on 9b5b448), five should-fix items:
+  - **Trade limits from data:** new server keys `trade_range`, `trade_keep_range`, `trade_max_offer_items`, `trade_request_timeout_ticks`, `trade_decline_cooldown_ticks`, `trade_prompt_cooldown_ticks` and `trade_actions_per_second`. They are sanitized through `TradeLimits.Sanitized` with a line per clamped value, and documented in `CLAUDE.md`. The town prints the limits it uses.
+  - **Prompt countdown:** `TradeAsked` now carries the ticks the request has left (I32, 0 to `TradeLimits.MaxRequestTimeoutTicks`), and the client counts down from that using `MpTuning.TicksPerSecond`. This changes the wire format inside protocol 14, which this PR introduced.
+  - **Withdrawn items:** an item taken back after a lock is named in the note ("... and took back <item line>") until this player locks.
+  - **Swap before any lock:** any change to the partner's offer holds Lock and Confirm off for 1 s of frame time (`LockDelaySeconds`); a press then sends nothing.
+  - **Refused accept:** when a refused accept leaves the request waiting, the server sends `TradeAsked` again with the time left, so the prompt comes back.
+  - **Prompts under windows:** the prompts draw on their own layer (88), over the item and skill windows (86) and the chat (87).
+  - **Prompt buttons:** `TradeWindow.PromptButton` now finds a prompt's buttons only while the prompt shows. Before, a hidden panel kept the old row, which made the first red run pass by mistake.
+  - **Ledger:** a row for M8.5 on refusing item-leaving actions of a trade-blocked character.
+  - **Scenarios:** `town_trade_offer_changed` now covers the Lock hold before any lock and names the withdrawn gloves. New `town_trade_refused_accept` covers the prompt over the open inventory, the countdown from a 600-tick town timeout, and an accept refused at 6 m bringing the prompt back.
+  - **Red-first** (`build/m8.7b/r2-red-*.log`):
+    - Unit variants on ca64e6c:
+      - With the config keys unread, the full-file and trade sanitize tests fail.
+      - With no prompt resend, the refused-accept test fails.
+      - With the default timeout in the prompt, the expiry test fails.
+    - Scenario variants:
+      - No Lock hold: `town_trade_offer_changed` fails at frame 15.
+      - No prompt resend: `town_trade_refused_accept` fails at frame 14. This red is on 19d5fc5. Its first run on ca64e6c passed through the stale prompt button; that log is kept as `r2-red-sA-first-stale-prompt-button.log`.
+      - No taken-back names: `town_trade_offer_changed` fails at frame 20.
+      - Prompts on layer 84: `town_trade_refused_accept` fails at frame 12.
+      - The client's default countdown: `town_trade_refused_accept` fails at frame 12.
 - **Agent record:**
   - Round 1 (58da3d8): test-runner PASS (logs + CI run 52236052750); plan-reviewer READY, 2 should-fix (ledger rows for the online dungeon refusal and the party-frame entry) + 3 lows; designer 3 should-fix (swap bait not visible: no rarity, no offer-changed mark; offer columns overflow at 12 items; the window opens under another panel and takes its keys) + 5 lows, fixed in 42116f3. Lows on #267.
+  - Round 2 (9b5b448): test-runner PASS on logs; plan-reviewer READY, 1 should-fix (trade limits not from data) + 2 lows; designer 4 should-fix (withdrawn item unnamed; swap before any lock unmarked; refused accept drops the prompt; prompts under the inventory/skill windows) + 5 lows, fixed in ca64e6c and 19d5fc5. Lows on #267 and #318.
 
 ## 2026-12-28: M8 fourteenth task chat handover
 

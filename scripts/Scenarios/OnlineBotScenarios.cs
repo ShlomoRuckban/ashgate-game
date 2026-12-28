@@ -31,15 +31,7 @@ public abstract class OnlineBotScenario : OnlineScenario
     /// the server) or <c>started</c> (a routine that connects to nothing) yet is a setup ERROR; one that has, fails.
     /// </summary>
     protected static ScenarioScript WaitForReport(ScenarioScript s, int frame, Func<BotProcess> bot, string key, double seconds = BootSeconds) =>
-        s.WaitUntil(frame, $"the bot reported {key}", _ =>
-        {
-            var b = bot();
-            if (b.Report(key) is not null) return true;
-            var outcome = b.Outcome;
-            if (outcome == BotOutcome.SetupError) ScenarioContext.SetupError($"{b.Describe(outcome)}, before it reported {key}");
-            if (outcome != BotOutcome.Running) throw new ScenarioFailure($"{b.Describe(outcome)}, before it reported {key}");
-            return false;
-        }, seconds, setupWhile: () => bot().Report("connected") is null && bot().Report("started") is null);
+        s.WaitUntil(frame, $"the bot reported {key}", _ => bot().ReportedOrFail(key, $"before it reported {key}"), seconds, setupWhile: () => bot().Report("connected") is null && bot().Report("started") is null);
 
     /// <summary>Waits until the bot exits on its own and checks that it passed.</summary>
     protected static ScenarioScript WaitForPass(ScenarioScript s, int frame, Func<BotProcess> bot) =>

@@ -384,6 +384,20 @@ public sealed class BotProcess : ChildProcess
         return outcome == BotOutcome.Passed || (outcome != BotOutcome.Running ? throw new ScenarioFailure(Describe(outcome)) : false);
     }
 
+    /// <summary>
+    /// For a wait on a report: true once the bot reported <paramref name="key"/>, false while it runs; a setup error ends
+    /// the scenario as an ERROR and any other end fails it, the message ending in <paramref name="before"/>.
+    /// </summary>
+    public bool ReportedOrFail(string key, string before)
+    {
+        // Read first: once the bot has exited, this read takes in its last lines, a report printed just before its verdict included.
+        var outcome = Outcome;
+        if (Report(key) is not null) return true;
+        if (outcome == BotOutcome.SetupError) ScenarioContext.SetupError($"{Describe(outcome)}, {before}");
+        if (outcome != BotOutcome.Running) throw new ScenarioFailure($"{Describe(outcome)}, {before}");
+        return false;
+    }
+
     /// <summary>What happened to the bot, for a failure message.</summary>
     public string Describe() => Describe(Outcome);
 

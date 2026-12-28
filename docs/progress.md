@@ -38,8 +38,10 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 ## 2026-12-28: M8.14 Fix the bot outcome race in scenario waits
 
 - **Bug** (#334, a fix outside the plan file): `town_join_replaced` failed in CI with "the second game passed: bot ... passed". The wait's predicate read `BotProcess.Outcome` up to three times, so a bot exiting between reads turned Passed into a failure.
-- **Fix:** `BotProcess.PassedOrFail()` reads `Outcome` once and builds the failure message from that read (`Describe(outcome)`); used by the three "passed" waits (`EnterWorldScenarios` twice, `TownPresenceScenarios.WaitBotPassed`). The other predicates that read `Outcome` more than once (`WaitForBot`, `WaitForReport`, the town walk wait, `online_bot_killed`'s check, `ScenarioChildren.FirstEndedBot`) read it once too, so a SetupError can't be reported as a FAIL and no message names another outcome.
-- **Red first:** a temporary probe (removed) made `Outcome` return Running and then Passed. The old predicate failed with "bot 0 () passed", the CI message; the new one returned false, then true. Logs in `build/m8.14/` (`red-probe.log`, `green-probe.log`).
+- **Fix:** `BotProcess.PassedOrFail()` reads `Outcome` once and builds the failure message from that read (`Describe(outcome)`); used by the three "passed" waits (`EnterWorldScenarios` twice, `TownPresenceScenarios.WaitBotPassed`). `online_bot_killed`'s check and `ScenarioChildren.FirstEndedBot` read it once too.
+- **Report waits:** `WaitForBot`, `WaitForReport` and the town walk wait checked `Report(key)` before `Outcome`, and `Outcome` reads the bot's last lines only once it has exited, so a bot that reported and then passed between the reads failed "before it reported". `BotProcess.ReportedOrFail(key, before)` reads `Outcome` once, before the report, and serves all three; the walk wait now ends a setup error as an ERROR like the other two.
+- **Red first:** temporary probes (removed). Running then Passed: the old "passed" predicate failed with "bot 0 () passed", the CI message; the new one returned false, then true. A report read by the exit's pump: the old order failed with "passed, before it reported left"; the new order returned true. Logs in `build/m8.14/` (`red-probe.log`, `green-probe.log`, `red-report-probe.log`, `green-report-probe.log`).
+- **Not covered:** #318's other reading, a PASS line already read while the exit code isn't 0 yet (`Outcome` then says Gone). It would still fail the wait, now with a matching "is gone" message.
 
 ## 2026-12-28: M8 fifteenth task chat handover
 

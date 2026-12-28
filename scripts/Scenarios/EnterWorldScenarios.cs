@@ -83,15 +83,7 @@ public abstract class EnterWorldScenario : TownJoinScenario
 
     /// <summary>Waits until the bot reports <paramref name="key"/>; a bot that ends first fails the wait with what happened to it.</summary>
     protected static ScenarioScript WaitForBot(ScenarioScript s, int frame, Func<BotProcess> bot, string key, double seconds = BootSeconds) =>
-        s.WaitUntil(frame, $"the bot reported {key}", _ =>
-        {
-            var b = bot();
-            if (b.Report(key) is not null) return true;
-            var outcome = b.Outcome;
-            if (outcome == BotOutcome.SetupError) ScenarioContext.SetupError($"{b.Describe(outcome)}, before it reported {key}");
-            if (outcome != BotOutcome.Running) throw new ScenarioFailure($"{b.Describe(outcome)}, before it reported {key}");
-            return false;
-        }, seconds);
+        s.WaitUntil(frame, $"the bot reported {key}", _ => bot().ReportedOrFail(key, $"before it reported {key}"), seconds);
 
     /// <summary>The game is back on the select view with the replaced goodbye's text, and no join is out or waiting.</summary>
     protected static bool SentBackReplaced(ScenarioContext ctx) =>

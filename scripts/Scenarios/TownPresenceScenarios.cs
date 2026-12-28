@@ -96,10 +96,7 @@ public sealed class TownTwoPlayersScenario : TownPresenceScenario
             {
                 Record(ctx);
                 // "shown" is the last line of the walk's report.
-                if (_bot!.Report("shown") is not null) return true;
-                var outcome = _bot.Outcome;
-                if (outcome != BotOutcome.Running) throw new ScenarioFailure($"{_bot.Describe(outcome)}, before it finished its walk");
-                return false;
+                return _bot!.ReportedOrFail("shown", "before it finished its walk");
             }, NetSeconds)
             .WaitUntil(8, "the bot's node reached its end pose", ctx =>
             {

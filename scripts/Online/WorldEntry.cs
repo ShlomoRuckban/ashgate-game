@@ -107,6 +107,7 @@ public static class WorldEntry
         Reset();
         SystemMenu.CloseIn(tree);
         ChatWindow.ClearIn(tree);
+        TradeWindow.ClearIn(tree);
         Return = (message, logout, played, server);
         var err = SceneCache.ChangeTo(tree, MainScene);
         if (err != Error.Ok) GD.PushError($"{Tag} could not open {MainScene}: {err}");

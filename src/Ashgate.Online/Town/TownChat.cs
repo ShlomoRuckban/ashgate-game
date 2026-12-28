@@ -52,7 +52,7 @@ public sealed class TownChat
             }
             catch (Exception e)
             {
-                _log?.Invoke($"chat command /{name} from player {command.SenderId} failed: {e.GetType().Name}: {e.Message}");
+                _log?.Invoke($"chat command /{name} from player {command.SenderId} failed: {e.GetType().Name}: {Diagnostics.LogText.Clean(e.Message, 200)}");
                 return [ChatRules.SystemLine(command.SenderId, Parties.PartyText.CommandFailed)];
             }
         }, allowWhenMuted);

@@ -13,7 +13,8 @@ internal static class TradeSamples
     public static IMessage[] Ordinary =>
     [
         new TradeRequestMessage("Bram"),
-        new TradeAskedMessage("Anna"),
+        new TradeAskedMessage("Anna", 1800),
+        new TradeAskedMessage("Anna", 0),
         new TradeAnswerMessage("Anna", true),
         new TradeAnswerMessage("Anna", false),
         new TradeActionMessage(TradeAction.Offer, 42),
@@ -29,6 +30,7 @@ internal static class TradeSamples
         new TradeRefusedMessage(TradeRefusal.OwnBagFull, TradeAction.Confirm),
         new TradeEndedMessage(TradeEnd.Completed),
         new TradeEndedMessage(TradeEnd.SavesBlocked),
+        new TradeWithdrawnMessage("Anna"),
     ];
 
     public static IMessage[] Largest
@@ -41,12 +43,13 @@ internal static class TradeSamples
             return
             [
                 new TradeRequestMessage(name),
-                new TradeAskedMessage(name),
+                new TradeAskedMessage(name, TradeLimits.MaxRequestTimeoutTicks),
                 new TradeAnswerMessage(name, true),
                 new TradeActionMessage(TradeAction.Offer, long.MaxValue, int.MaxValue),
                 new TradeViewMessage(int.MaxValue, int.MaxValue, name, offer, offer, true, true, true, true),
                 new TradeRefusedMessage(TradeRefusal.SavesBlocked, TradeAction.Withdraw),
                 new TradeEndedMessage(TradeEnd.SavesBlocked),
+                new TradeWithdrawnMessage(name),
             ];
         }
     }

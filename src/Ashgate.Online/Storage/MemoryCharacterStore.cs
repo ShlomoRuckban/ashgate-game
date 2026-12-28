@@ -69,6 +69,8 @@ public sealed class MemoryCharacterStore : ICharacterStore
     private readonly Dictionary<Guid, Entry> _characters = [];
     private readonly Dictionary<Guid, Guid> _owners = [];
     private readonly Dictionary<(Guid, StoreCall), Queue<StoreInjection>> _injections = [];
+    // Writes still to fail once per new sent version, and the version failed last.
+    private readonly Dictionary<(Guid, StoreCall), (int Left, uint? Last)> _versionFailures = [];
     private readonly Queue<StoreLogEntry> _log = new();
     private readonly List<TaskCompletionSource> _held = [];
     private readonly Dictionary<Guid, int> _inFlight = [];
@@ -184,6 +186,17 @@ public sealed class MemoryCharacterStore : ICharacterStore
             if (!_injections.TryGetValue((id, call), out var queue)) _injections[(id, call)] = queue = new Queue<StoreInjection>();
             queue.Enqueue(injection);
         }
+    }
+
+    /// <summary>
+    /// The next <paramref name="versions"/> writes <paramref name="call"/> for <paramref name="id"/> that send a version not failed
+    /// before each fail once as unreachable (nothing stored); a resend of the same version goes through. So each of a run of
+    /// different writes (a trade's two save phases) fails once and lands on its resend.
+    /// </summary>
+    public void FailNewVersionsOnce(Guid id, StoreCall call, int versions)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(versions);
+        lock (_lock) _versionFailures[(id, call)] = (versions, null);
     }
 
     /// <summary>Holds every later write until <see cref="ReleaseHeld"/>; a held write is answered (and checked) when released.</summary>
@@ -314,6 +327,11 @@ public sealed class MemoryCharacterStore : ICharacterStore
             lock (_lock)
             {
                 injection = TakeInjection(id, call);
+                if (injection is null && _versionFailures.TryGetValue((id, call), out var failing) && failing.Left > 0 && failing.Last != sentVersion)
+                {
+                    _versionFailures[(id, call)] = (failing.Left - 1, sentVersion);
+                    injection = StoreInjection.Fail(BackendFailure.Unreachable);
+                }
                 if (injection is not null && !injection.Stores)
                 {
                     var outcome = injection.Kind == StoreInjectionKind.Fail ? injection.Failure : BackendFailure.Unreachable;

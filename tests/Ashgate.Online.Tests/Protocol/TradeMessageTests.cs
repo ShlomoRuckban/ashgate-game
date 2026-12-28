@@ -14,6 +14,8 @@ public class TradeMessageTests
         new TradeActionMessage(TradeAction.Confirm, 0, -1),
         new TradeActionMessage(TradeAction.None, 0),
         new TradeRefusedMessage(TradeRefusal.None),
+        new TradeAskedMessage("Anna", -1),
+        new TradeAskedMessage("Anna", TradeLimits.MaxRequestTimeoutTicks + 1),
         new TradeRequestMessage(""),
         new TradeRequestMessage(new string('n', TradeWire.MaxNameBytes + 1)),
         new TradeViewMessage(-1, 0, "Bram", ValueList<Ashgate.Combat.Items.ItemInstance>.Empty, ValueList<Ashgate.Combat.Items.ItemInstance>.Empty, false, false, false, false),
@@ -36,6 +38,7 @@ public class TradeMessageTests
         "49 04 00 00 00 00 00 00 00 00 FF FF FF FF",       // Confirm at a negative revision
         "49 00 00 00 00 00 00 00 00 00 00 00 00 00",       // an action of None
         "48 01 00 61 02",                                  // an answer that is neither 0 nor 1
+        "47 01 00 61 FF FF FF FF",                         // a prompt with a negative time left
         "4B 00 00",                                        // a refusal of None
         "4B 01 06",                                        // a refusal echoing an unknown action
         "4A 00 00 00 00 00 00 00 00 01 00 62 00 00 10",    // view flags above the four defined bits
@@ -55,7 +58,7 @@ public class TradeMessageTests
     public void Trade_kinds_have_ids_70_to_79_and_go_the_right_way()
     {
         var kinds = Enum.GetValues<MessageKind>().Where(k => k.ToString().StartsWith("Trade", StringComparison.Ordinal)).ToList();
-        Assert.Equal(7, kinds.Count);
+        Assert.Equal(8, kinds.Count);
         Assert.All(kinds, k => Assert.InRange((byte)k, 70, 79));
         var fromClient = new[] { MessageKind.TradeRequest, MessageKind.TradeAnswer, MessageKind.TradeAction };
         foreach (var kind in kinds)

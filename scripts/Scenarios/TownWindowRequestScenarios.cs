@@ -287,7 +287,7 @@ public sealed class TownWindowChestNoRoomScenario : EnterWorldScenario
 
 /// <summary>
 /// A chest refused for a freeze doesn't keep Open chest off: with the bag's stones frozen for a trade, Open chest on a chest of
-/// stones says they are held; the thaw sends no state, yet the button is on again and the next press opens the chest.
+/// stones says a stack it would add to is offered in a trade; the thaw sends no state, yet the button is on again and the next press opens the chest.
 /// </summary>
 public sealed class TownChestRefusalNotStickyScenario : EnterWorldScenario
 {
@@ -302,8 +302,8 @@ public sealed class TownChestRefusalNotStickyScenario : EnterWorldScenario
         s.At(6, ctx => InventoryBench.Window(ctx).Open(), "open the inventory window")
             .WaitUntil(6, "the window shows the 1 waiting chest", ctx => InventoryBench.Window(ctx).ChestsLabel.Text == "Pending chests: 1", NetSeconds, setup: true)
             .At(7, ctx => SkillWindowBench.Press(InventoryBench.Window(ctx).OpenChestButton), "press Open chest")
-            .WaitUntil(7, "the window says the stones are held", ctx => OwnRequests.Pending == 0
-                && InventoryBench.Window(ctx).Message.Text == $"The chest stays shut: it is held ({RequestText.Frozen(FreezeReason.Trade)}).", NetSeconds)
+            .WaitUntil(7, "the window says a stack the chest would add to is offered", ctx => OwnRequests.Pending == 0
+                && InventoryBench.Window(ctx).Message.Text == $"The chest stays shut: {RequestText.ChestStackOfferedText}.", NetSeconds)
             .At(8, _ => states = OwnRequests.StatesApplied, "note the states applied so far");
         WaitRoutine(s, 9, () => $"thaw_item {Hero} {TownWindowBench.Stone}", r => r == "ok 1", "the town thaws the stones");
         s.Check(11, "the thaw sent no state, and Open chest is on again", ctx =>

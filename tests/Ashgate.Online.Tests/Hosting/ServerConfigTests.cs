@@ -54,7 +54,9 @@ public class ServerConfigTests
                      "spare_connections", "stop_flush_ticks", "close_wait_ms", "save_first_resend_delay_ticks", "save_max_resend_delay_ticks",
                      "save_alert_after_tries", "save_shutdown_timeout_ticks", "id_start_retry_ticks", "save_change_interval_ticks",
                      "max_pending_joins", "joins_per_address", "join_window_ticks", "max_requests_per_second", "chat_max_chars", "chat_lines_per_window",
-                     "chat_window_ticks", "chat_nearby_range", "party_max_members", "party_invite_expiry_ticks" })
+                     "chat_window_ticks", "chat_nearby_range", "trade_range", "trade_keep_range", "trade_max_offer_items", "trade_request_timeout_ticks",
+                     "trade_decline_cooldown_ticks", "trade_prompt_cooldown_ticks", "trade_actions_per_second", "party_max_members",
+                     "party_invite_expiry_ticks" })
             Assert.Contains(result.Notes, n => n.Contains($"no {name}"));
         // The defaults' save timeout is longer than their close wait; that is only told when the file set one of them.
         Assert.DoesNotContain(result.Notes, n => n.Contains("is longer than close_wait_ms"));
@@ -83,7 +85,9 @@ public class ServerConfigTests
               "save_max_resend_delay_ticks": 600, "save_alert_after_tries": 3, "save_shutdown_timeout_ticks": 60, "id_start_retry_ticks": 120,
               "save_change_interval_ticks": 90, "max_pending_joins": 4, "joins_per_address": 6, "join_window_ticks": 300,
               "max_requests_per_second": 12, "chat_max_chars": 150, "chat_lines_per_window": 4, "chat_window_ticks": 300,
-              "chat_nearby_range": 25, "party_max_members": 6, "party_invite_expiry_ticks": 900 }
+              "chat_nearby_range": 25, "trade_range": 4, "trade_keep_range": 6, "trade_max_offer_items": 9, "trade_request_timeout_ticks": 900,
+              "trade_decline_cooldown_ticks": 300, "trade_prompt_cooldown_ticks": 120, "trade_actions_per_second": 8,
+              "party_max_members": 6, "party_invite_expiry_ticks": 900 }
             """);
         Assert.Null(result.Error);
         var c = result.Config!;
@@ -103,8 +107,34 @@ public class ServerConfigTests
         Assert.Equal(new Ashgate.Online.Requests.RequestLimits { MaxPerSecond = 12 }, c.Requests);
         Assert.Equal(new Ashgate.Online.Town.JoinLimits { MaxPendingJoins = 4, JoinsPerAddress = 6, JoinWindowTicks = 300 }, c.Joins);
         Assert.Equal(new Ashgate.Online.Chat.ChatLimits { MaxMessageChars = 150, MaxPerWindow = 4, RateWindowTicks = 300, NearbyRange = 25 }, c.Chat);
+        Assert.Equal(new Ashgate.Online.Trading.TradeLimits
+        {
+            Range = 4, KeepRange = 6, MaxOfferItems = 9, RequestTimeoutTicks = 900, DeclineCooldownTicks = 300, PromptCooldownTicks = 120,
+            MaxActionsPerSecond = 8,
+        }, c.Trade);
         Assert.Equal(new Ashgate.Online.Parties.PartyLimits { MaxMembers = 6, InviteExpiryTicks = 900 }, c.Parties);
         Assert.Empty(result.Notes);
+    }
+
+    [Fact]
+    public void Trade_limits_out_of_range_are_sanitized_with_a_note()
+    {
+        var result = Parse("""
+            { "trade_range": 0, "trade_keep_range": 2, "trade_max_offer_items": 999, "trade_request_timeout_ticks": -1,
+              "trade_decline_cooldown_ticks": 99999999, "trade_prompt_cooldown_ticks": 0, "trade_actions_per_second": 100000 }
+            """);
+        Assert.Null(result.Error);
+        var trade = result.Config!.Trade;
+        Assert.Equal(Ashgate.Online.Trading.TradeLimits.DefaultRange, trade.Range);
+        Assert.Equal(Ashgate.Online.Trading.TradeLimits.DefaultRange, trade.KeepRange);
+        Assert.Equal(Ashgate.Online.Trading.TradeLimits.MaxMaxOfferItems, trade.MaxOfferItems);
+        Assert.Equal(Ashgate.Online.Trading.TradeLimits.DefaultRequestTimeoutTicks, trade.RequestTimeoutTicks);
+        Assert.Equal(Ashgate.Online.Trading.TradeLimits.MaxDeclineCooldownTicks, trade.DeclineCooldownTicks);
+        Assert.Equal(Ashgate.Online.Trading.TradeLimits.DefaultPromptCooldownTicks, trade.PromptCooldownTicks);
+        Assert.Equal(Ashgate.Online.Trading.TradeLimits.MaxMaxActionsPerSecond, trade.MaxActionsPerSecond);
+        foreach (var name in new[] { "trade_range", "trade_keep_range", "trade_max_offer_items", "trade_request_timeout_ticks", "trade_decline_cooldown_ticks",
+                     "trade_prompt_cooldown_ticks", "trade_actions_per_second" })
+            Assert.Contains(result.Notes, n => n.Contains($"{name} ") && n.Contains("is out of range"));
     }
 
     [Fact]

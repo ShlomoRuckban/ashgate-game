@@ -13,6 +13,12 @@ public static class ChatWire
 
     /// <summary>Character names are 3 to 12 ASCII characters (backend rule), with room to spare.</summary>
     public const int MaxNameBytes = 32;
+
+    /// <summary>
+    /// The reliable channel every chat kind travels on: not channel 0, so a line never waits in order behind a big item or skill
+    /// state (up to 53 KB, many fragments) that channel 0 is still resending.
+    /// </summary>
+    public const int Channel = 3;
 }
 
 /// <summary>A line the player typed, on the channel the player chose (nearby or party); the server checks, routes or refuses it.</summary>
@@ -55,6 +61,32 @@ public sealed record ChatLineMessage(ChatChannel Channel, string SenderName, str
         r.Enum8<ChatChannel>(out var channel) && r.Text(0, ChatWire.MaxNameBytes, out var name) && r.Text(0, ChatWire.MaxTextBytes, out var text)
             ? new ChatLineMessage(channel, name, text)
             : null;
+}
+
+/// <summary>
+/// The server's chat limits the client needs, sent after a join: the input line takes at most <see cref="MaxMessageChars"/>
+/// characters, so a typed or pasted line can't be refused as too long after the input is gone.
+/// </summary>
+public sealed record ChatSetupMessage(int MaxMessageChars) : IMessage
+{
+    public const int MaxBytes = 1 + 2;
+
+    public MessageKind Kind => MessageKind.ChatSetup;
+
+    public void Write(PacketWriter w)
+    {
+        if (!InRange(MaxMessageChars)) w.Fail(RefusalReason.OutOfRange);
+        w.U16((ushort)Math.Clamp(MaxMessageChars, 0, ushort.MaxValue));
+    }
+
+    public static IMessage? Read(PacketReader r)
+    {
+        if (!r.U16(out var max)) return null;
+        if (!InRange(max)) { r.Fail(RefusalReason.OutOfRange); return null; }
+        return new ChatSetupMessage(max);
+    }
+
+    private static bool InRange(int max) => max is >= 1 and <= ChatLimits.MaxMaxMessageChars;
 }
 
 /// <summary>The server refused the sender's last line, saying why; the client shows it as a system line.</summary>

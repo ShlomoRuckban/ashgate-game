@@ -112,6 +112,17 @@ public sealed class TownPresence
     /// <summary>The player left the town: the others are told at the next snapshot tick.</summary>
     public void Leave(long playerId) => _players.Remove(playerId);
 
+    /// <summary>
+    /// Puts a player at <paramref name="pose"/> at once, as the town decides (no report judged; the scenarios' routine uses it);
+    /// later reports are judged from there. False when the player isn't in town.
+    /// </summary>
+    public bool Place(long playerId, PresencePose pose)
+    {
+        if (!_players.TryGetValue(playerId, out var p)) return false;
+        p.Pose = pose;
+        return true;
+    }
+
     /// <summary>Takes a report from <paramref name="playerId"/>'s client at server tick <paramref name="tick"/>.</summary>
     public ReportOutcome Report(long playerId, PoseReportMessage report, long tick)
     {

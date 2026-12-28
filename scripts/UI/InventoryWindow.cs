@@ -161,6 +161,8 @@ public partial class InventoryWindow : GatedPanel
             Close();
             return;
         }
+        // A press refused while the skill window's request was out: that answer redraws only the skill window.
+        if (OwnRequests.Pending == 0 && Message.Text == RequestText.WaitingText) Message.Text = "";
         Refresh();
     }
 
@@ -202,15 +204,23 @@ public partial class InventoryWindow : GatedPanel
             _chestRefusal = null;
             if (answer.Done) Message.Text = $"Chest opened: {RunResultsPanel.ContentsText(answer.Result.Opened, catalog)}.";
             else if (answer.Refusal == RequestRefusal.NoSuchChest) Message.Text = "No chest is waiting.";
-            else
+            else if (answer.Refusal == RequestRefusal.InventoryFull && Items is { } now)
             {
-                // The server says InventoryFull whenever no chest fits; the free slots tell a full bag from too few of them.
-                var reason = answer.Refusal == RequestRefusal.InventoryFull && Items is { } now ? RoomReason(now) : ItemReason(answer);
-                Message.Text = $"The chest stays shut: {reason}.";
-                if (answer.Refusal == RequestRefusal.InventoryFull && Items is { } shown) _chestRefusal = (shown, shown.Inventory.Revision, reason);
+                // The server says InventoryFull whenever no chest fits; the free slots tell a full bag from too few of them. The
+                // notice goes to the chat; the chest line keeps the reason until the bag changes.
+                Message.Text = "";
+                ChatWindow.SystemLine(GetTree(), now.Inventory.FreeSlots == 0 ? FullBagNoticeText : NoRoomNoticeText);
+                _chestRefusal = (now, now.Inventory.Revision, RoomReason(now));
             }
+            else Message.Text = $"The chest stays shut: {ItemReason(answer)}.";
         });
     }
+
+    /// <summary>The chat notice for a chest that doesn't fit a full bag (placeholder text; SR 2026-12-23: "the inventory has no space, clean it").</summary>
+    public const string FullBagNoticeText = "The inventory has no space for the chest. Clean it up to open the chest.";
+
+    /// <summary>The chat notice when the bag has a free slot or two but no waiting chest fits (placeholder text).</summary>
+    public const string NoRoomNoticeText = "Not enough free inventory slots for any waiting chest. Clean the inventory up to open one.";
 
     // Online the chests' contents never reach the client: a refusal for room stands for them until the bag changes. Other
     // refusals (a freeze, the rate limit) lift without a new state, so they show only in the message.

@@ -223,6 +223,19 @@ public static class ServerRoutines
                 if (presence.PoseOf(id) is not { } p) return "none";
                 return FormattableString.Invariant($"{p.X:F3} {p.Y:F3} {p.Z:F3} {p.State} {(byte)p.Flags} {presence.ClampsOf(id)}");
             },
+            // "place <player id> <x> <y> <z>": puts the player there at once, standing, as the town decides (a connection that sends no
+            // reports stays there); answers "placed".
+            ["place"] = (server, args) =>
+            {
+                var presence = server.Presence ?? throw new InvalidOperationException("the server has no town presence");
+                var at = args.Skip(1).Select(a => float.TryParse(a, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var v)
+                    ? v : float.NaN).ToArray();
+                if (args.Length != 4 || !long.TryParse(args[0], out var id) || at.Any(v => !float.IsFinite(v)))
+                    throw new ArgumentException("expected <player id> <x> <y> <z>");
+                if (!presence.Place(id, new PresencePose(at[0], at[1], at[2], 0, PoseState.Idle, PoseFlags.None)))
+                    throw new InvalidOperationException("that player isn't in town");
+                return "placed";
+            },
         };
 
     // Ids above the other seeded characters' items, as the item ids a store hands out start above every stored one.

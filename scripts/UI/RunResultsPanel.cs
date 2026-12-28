@@ -104,6 +104,8 @@ public partial class RunResultsPanel : RunEndPanel
     private readonly List<(HBoxContainer Row, Button Open, Label Text)> _chestRows = [];
     private readonly List<RewardChest> _shownChests = [];
     private (long, int, int, int, bool) _chestState = (-1, -1, -1, -1, false);
+    // The run whose chest cap notice went to the chat, so it goes once per run.
+    private DungeonRun? _capNoticeRun;
     // The pending chests' and inventory's revisions the press message was written for; any other change clears it.
     private int _messageRevision = -1;
     private int _messageInventoryRevision = -1;
@@ -179,6 +181,16 @@ public partial class RunResultsPanel : RunEndPanel
                 CappedAtStart(Run?.LevelAtStart(player), atCapNow), atCapNow, withChests: false);
         LevelLabel.Text = player?.SkillProgress is { } progress ? LevelText(progress.Level.Level, Run?.LevelAtStart(player!)) : "";
         RefreshChests(player?.Items);
+        PostCapNotice(player?.Items);
+    }
+
+    // Only once open: the chat then shows it in its strip under the panel, not in its log behind it.
+    private void PostCapNotice(PlayerItems? items)
+    {
+        if (!IsOpen || ReferenceEquals(_capNoticeRun, Run) || items is null || Run?.Chests is not { } chests) return;
+        if (chests.ClaimedRefusedForCap(items.PlayerId) is not { } refused || refused <= 0) return;
+        _capNoticeRun = Run;
+        ChatWindow.SystemLine(GetTree(), ChestCapNoticeText(refused));
     }
 
     /// <summary>
@@ -239,6 +251,14 @@ public partial class RunResultsPanel : RunEndPanel
 
     /// <summary>The list's line for <paramref name="count"/> chests (placeholder text).</summary>
     public static string ChestsHeaderText(int count) => $"Reward chests ({count.ToString(CultureInfo.InvariantCulture)})";
+
+    /// <summary>
+    /// The chat notice when the pending chest cap kept this run's chests from being given (placeholder text; SR 2026-12-23:
+    /// "the inventory has no space, clean it").
+    /// </summary>
+    public static string ChestCapNoticeText(int refused) =>
+        $"You hold the most unopened chests already, so {(refused == 1 ? "1 chest from this run wasn't" : $"{refused} chests from this run weren't")} given. "
+        + "Open some from the inventory (I) to make room.";
 
     /// <summary>The list's line for <paramref name="count"/> chests when one doesn't fit, kept to one line (placeholder text).</summary>
     public static string WaitsNoteText(int count) => $"{ChestsHeaderText(count)}: no room for some; open them later from the inventory (I)";

@@ -7,6 +7,7 @@ using Ashgate.Items;
 using Ashgate.Online.Characters;
 using Ashgate.Online.Diagnostics;
 using Ashgate.Online.Hosting;
+using Ashgate.Online.Parties;
 using Ashgate.Online.Presence;
 using Ashgate.Online.Protocol;
 using Ashgate.Online.Sessions;
@@ -20,7 +21,8 @@ namespace Ashgate.Online;
 /// <summary>
 /// The town server (<c>-- --server town</c>, ADR 0005): reads its configuration, listens with ENet, runs the
 /// handshake through <see cref="PeerRegistry"/>, takes joins through <see cref="TownJoins"/> (the store and the join check
-/// from the configuration) and the joined players' item and skill requests through <see cref="TownRequests"/>, prints <c>Ashgate server OK &lt;port&gt;</c> when ready, and stops cleanly on a <c>quit</c> line,
+/// from the configuration), the joined players' item and skill requests through <see cref="TownRequests"/> and their chat lines
+/// through <see cref="TownChat"/>, prints <c>Ashgate server OK &lt;port&gt;</c> when ready, and stops cleanly on a <c>quit</c> line,
 /// a signal or its parent exiting (<see cref="ServerConsole"/>): the stop waits for every held character's save, and a
 /// second stop request forces it. It polls the <see cref="ENetMultiplayerPeer"/> itself, with no <c>SceneMultiplayer</c>
 /// on top, so every packet reaches the registry with its channel and transfer mode.
@@ -54,6 +56,9 @@ public partial class TownServer : Node
     private TownJoins? _joins;
     private TownPresence? _presence;
     private TownRequests? _requests;
+    private TownChat? _chat;
+    // Empty until the party commands come; chat routes party lines through it.
+    private readonly PartyRegistry _parties = new();
     private GameServerBackendClient? _backend;
     private readonly System.Diagnostics.Stopwatch _presenceWatch = new();
 
@@ -121,6 +126,9 @@ public partial class TownServer : Node
     public (long Ticks, double Micros) PresenceCost { get; private set; }
     /// <summary>The players' item and skill requests and the saves they cause; null until the server started.</summary>
     public TownRequests? Requests => _requests;
+
+    /// <summary>The town's chat; null until the server started.</summary>
+    public TownChat? Chat => _chat;
 
 #if DEBUG
     /// <summary>Test only: the in-memory store and its join check (null with the backend store), for the scenarios' routines.</summary>
@@ -217,6 +225,9 @@ public partial class TownServer : Node
         GD.Print($"{Tag} presence: snapshots every {presence.SnapshotIntervalTicks} ticks, view range {presence.ViewRange:0.#} m, spawn at "
             + $"({spawn.X:0.##}, {spawn.Y:0.##}, {spawn.Z:0.##})");
         _requests = new TownRequests(_joins, config.Requests);
+        _chat = new TownChat(_joins, _presence, _parties, config.Chat);
+        GD.Print($"{Tag} chat: nearby range {_chat.Rules.Limits.NearbyRange:0.#} m, at most {_chat.Rules.Limits.MaxMessageChars} characters, "
+            + $"{_chat.Rules.Limits.MaxPerWindow} lines per {_chat.Rules.Limits.RateWindowTicks} ticks");
 
         _log = new RefusedPacketLog(line => GD.Print($"{Tag} {line}"));
         _registry = new PeerRegistry(config.Limits, DataVersion.Current, _log);
@@ -390,6 +401,7 @@ public partial class TownServer : Node
 #endif
                     Send(joined.PeerId, joined.Items);
                     Send(joined.PeerId, joined.Skills);
+                    Send(joined.PeerId, _chat!.Setup);
                     AddPlayerNode(joined.Lease);
                     _presence!.Join(joined.Lease.PlayerId, joined.PeerId, joined.Result.CharacterName, _tick);
                     break;
@@ -411,6 +423,7 @@ public partial class TownServer : Node
                 case PlayerDeparted departed:
                     GD.Print($"{Tag} player {departed.Lease.PlayerId} left the town; saving character {departed.Lease.CharacterId}");
                     _presence!.Leave(departed.Lease.PlayerId);
+                    _chat!.Leave(departed.Lease.PlayerId);
                     if (Players.GetNodeOrNull(TownPlayer.NodeName(departed.Lease.PlayerId)) is { } node)
                     {
                         Players.RemoveChild(node);
@@ -472,6 +485,9 @@ public partial class TownServer : Node
         if (outcome.Message is JoinTownMessage join) _joins!.Join(id, join, _tick, AddressOf(id));
         else if (outcome.Message is PoseReportMessage report) OnPoseReport(id, report);
         else if (outcome.Message is PlayerRequestMessage request) Answer(id, request);
+        // The server's own tick, never one from the client: the rules reset a sender's rate window on an earlier tick.
+        else if (outcome.Message is ChatSendMessage line)
+            foreach (var send in _chat!.Handle(id, line, _tick)) Send(send.PeerId, send.Message);
         // A goodbye is the player leaving; its connection closes after it.
         else if (outcome.Message is Disconnect) _joins!.Leave(id, _tick);
     }

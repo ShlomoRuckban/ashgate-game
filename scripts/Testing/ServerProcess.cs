@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
-using System.Text;
+using Ashgate.Online.Testing;
 using Godot;
 
 namespace Ashgate.Testing;
@@ -31,8 +31,10 @@ public abstract class ChildProcess
 
     private readonly FileAccess _stdio;
     private readonly FileAccess _stderr;
-    private readonly StringBuilder _partialOut = new();
-    private readonly StringBuilder _partialErr = new();
+    // One decoder per pipe: a character whose bytes a chunk edge splits is kept until the rest arrives.
+    private readonly Utf8LineReader _out = new();
+    private readonly Utf8LineReader _err = new();
+    private readonly List<string> _read = [];
     private readonly List<string> _lines = [];
     private readonly string? _tempFile;
     private bool _closed;
@@ -113,8 +115,8 @@ public abstract class ChildProcess
     public void Pump()
     {
         if (_closed) return;
-        Drain(_stdio, _partialOut);
-        Drain(_stderr, _partialErr);
+        Drain(_stdio, _out);
+        Drain(_stderr, _err);
     }
 
     /// <summary>Writes one line to the child's standard input (a command such as <c>quit</c> or a test routine).</summary>
@@ -213,24 +215,20 @@ public abstract class ChildProcess
         (line.StartsWith("ERROR:", StringComparison.Ordinal) || line.StartsWith("SCRIPT ERROR:", StringComparison.Ordinal))
         && !(_expectedEngineError is { } expected && line.Contains(expected, StringComparison.Ordinal));
 
-    private void Drain(FileAccess pipe, StringBuilder partial)
+    private void Drain(FileAccess pipe, Utf8LineReader reader)
     {
         for (var chunks = 0; chunks < MaxChunksPerPump; chunks++)
         {
             var chunk = pipe.GetBuffer(ReadChunk);
             if (chunk.Length == 0) return;
-            partial.Append(Encoding.UTF8.GetString(chunk));
-            var text = partial.ToString();
-            var lastBreak = text.LastIndexOf('\n');
-            if (lastBreak < 0) continue;
-            foreach (var raw in text[..lastBreak].Split('\n'))
+            _read.Clear();
+            reader.Feed(chunk, _read);
+            foreach (var line in _read)
             {
-                var line = raw.TrimEnd('\r');
                 _lines.Add(line);
                 _logFile?.WriteLine(line);
                 OnLine(line);
             }
-            partial.Clear().Append(text[(lastBreak + 1)..]);
             if (chunk.Length < ReadChunk) return;
         }
     }

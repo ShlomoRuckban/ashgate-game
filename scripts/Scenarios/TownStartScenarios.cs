@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Ashgate.Controls;
+using Ashgate.Login;
 using Ashgate.Online;
 using Ashgate.Online.Parties;
 using Ashgate.Online.Protocol;
@@ -237,6 +238,54 @@ public sealed class TownReadyCountdownDisconnectScenario : TownPartyScenario
         WaitRoutine(s, 19, () => $"freeze {AnaId}", r => r == "ok None", "Ana's freeze ended");
         CloseBots(s, 20);
         s.End(21);
+    }
+}
+
+/// <summary>
+/// Ana, alone, walks into the archway and the town freezes her for the start. A second connection of her account joins as Ana
+/// while the check is open: the town takes the lease over for it, and since the old connection ended the start is cancelled as a
+/// disconnect would cancel it. Within 2 s Ana's freeze is over and the new connection was told the start was cancelled.
+/// </summary>
+public sealed class TownStartSoloReplacedJoinScenario : EnterWorldScenario
+{
+    private const double WithinSeconds = 2;
+    private readonly List<PartyNoticeMessage> _notices = [];
+    private ClientConnection? _twin;
+    private long _ana;
+
+    public override string Name => "town_start_solo_replaced_join";
+
+    public override void Build(ScenarioScript s)
+    {
+        SetUpAndLogIn(s, "ana", "Ana", 3, 0);
+        EnterTown(s, 4);
+        s.Press(6, InputActions.MoveForward)
+            .WaitUntil(7, "walking into the archway opened Ana's ready check", ctx => StartBench.Hud(ctx).View.Start == StartView.ReadyCheck, NetSeconds)
+            .Release(8, InputActions.MoveForward)
+            .At(8, _ => _ana = WorldEntry.PlayerId, "note Ana's player id");
+        WaitRoutine(s, 9, () => $"freeze {_ana}", r => r == "ok DungeonStart", "the town froze Ana for the start");
+        // Under the root, as the party bots: the game's scene changes when the town sends the first connection back.
+        s.At(10, ctx =>
+            {
+                _twin = new ClientConnection { Name = "AnaTwin" };
+                ctx.Tree.Root.AddChild(_twin);
+                _twin.MessageReceived += m =>
+                {
+                    if (m is PartyNoticeMessage n) _notices.Add(n);
+                };
+                _twin.ConnectTo("127.0.0.1", Server!.Port);
+            }, "connect a second connection of Ana's account")
+            .WaitUntil(10, "the second connection is welcomed", _ => _twin!.Status == ConnectionStatus.Connected, NetSeconds, setup: true);
+        Join(s, 11, () => _twin!, FakeAccountService.TokenOf("ana"), () => Hero);
+        s.Check(11, "the second connection joined as Ana on her lease", _ => _twin!.JoinResult is { Joined: true } r && r.PlayerId == _ana)
+            .WaitUntil(12, $"within {WithinSeconds} s the new connection was told the start was cancelled", _ =>
+                _notices.Any(n => n.Event == PartyEventKind.StartCancelled), WithinSeconds);
+        WaitRoutine(s, 12, () => $"freeze {_ana}", r => r == "ok None", "Ana's freeze ended", WithinSeconds);
+        s.At(13, ctx => ctx.Log($"notices: {string.Join(", ", _notices.Select(n => $"{n.Event}/{n.Reason}/{n.PlayerName}"))}"), "log the new connection's notices")
+            .Check(13, "the cancel names Ana's disconnect", _ =>
+                _notices.Single(n => n.Event == PartyEventKind.StartCancelled) is { Reason: PartyReason.Disconnected } n && n.Player == _ana)
+            .At(14, _ => _twin?.QueueFree(), "close the second connection")
+            .End(15);
     }
 }
 #endif

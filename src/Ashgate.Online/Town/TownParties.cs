@@ -87,16 +87,19 @@ public sealed class TownParties
     }
 
     /// <summary>
-    /// A player joined (or a newer connection took over the lease): its name and vitals are kept, and a resumed player is sent its
-    /// party's state and its waiting invites again.
+    /// A player joined (or a newer connection took over the lease, <paramref name="resumed"/>): its name and vitals are kept, and a
+    /// resumed player is sent its party's state and its waiting invites again. The replaced connection ended, so a start it was in
+    /// is cancelled as its disconnect would (<see cref="PartyRegistry.Replaced"/>): everyone thaws and the new connection gets the notice.
     /// </summary>
-    public void Joined(TownLease lease)
+    public void Joined(TownLease lease, bool resumed, long tick)
     {
         ArgumentNullException.ThrowIfNull(lease);
         _names[lease.PlayerId] = lease.Record.Name;
         _vitals[lease.PlayerId] = VitalsOf(lease.Player);
         if (lease.PeerId is not { } peer) return;
-        if (Registry.PartyIdOf(lease.PlayerId) != 0) _sends.Add(new TownChatSend(peer, StateOf(lease.PlayerId)));
+        // The cancel's drain sends the notice and the party's states, this player's among them.
+        if (resumed && Registry.Replaced(lease.PlayerId, tick)) Drain(tick);
+        else if (Registry.PartyIdOf(lease.PlayerId) != 0) _sends.Add(new TownChatSend(peer, StateOf(lease.PlayerId)));
         foreach (var invite in _invitesTo.GetValueOrDefault(lease.PlayerId) ?? []) _sends.Add(new TownChatSend(peer, invite));
     }
 

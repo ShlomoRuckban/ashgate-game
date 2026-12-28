@@ -442,7 +442,7 @@ public partial class TownServer : Node
                     Send(joined.PeerId, _chat!.Setup);
                     AddPlayerNode(joined.Lease);
                     _presence!.Join(joined.Lease.PlayerId, joined.PeerId, joined.Result.CharacterName, _tick);
-                    _parties!.Joined(joined.Lease);
+                    _parties!.Joined(joined.Lease, joined.Resumed, _tick);
                     SendParties();
                     break;
                 case JoinRefused refused:

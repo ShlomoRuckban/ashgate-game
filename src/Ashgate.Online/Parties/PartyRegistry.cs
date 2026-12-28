@@ -398,6 +398,18 @@ public sealed class PartyRegistry : IPartyLookup
     }
 
     /// <summary>
+    /// A newer connection took over <paramref name="player"/>'s town lease: the old connection ended, so a start they are in town for
+    /// is cancelled as their disconnect would cancel it, for everyone. Unlike <see cref="Disconnected"/> they stay in their party and
+    /// keep their invites. True when a start was cancelled.
+    /// </summary>
+    public bool Replaced(long player, long tick)
+    {
+        if (_inDungeon.Contains(player) || !_partyOf.TryGetValue(player, out var party) || party.Phase == PartyPhase.Open) return false;
+        CancelStart(party, player, PartyReason.Disconnected, tick);
+        return true;
+    }
+
+    /// <summary>
     /// A dropped member is back in the dungeon within its window; if the party's leader is dropped, the lead passes to them.
     /// False unless the player is a dropped member.
     /// </summary>

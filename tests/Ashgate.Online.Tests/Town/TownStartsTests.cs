@@ -24,6 +24,7 @@ public class TownStartsTests
             {
                 Heroes.Add(Town.Character(Names[i], level: 3 + i));
                 var (token, _) = Town.Account($"acc{i}", Heroes[i]);
+                Tokens.Add(token);
                 Town.Join(Peer(i), token, Heroes[i]);
             }
             Town.Run();
@@ -31,7 +32,7 @@ public class TownStartsTests
             Parties = new TownParties(Town.Joins, Registry, log: Log.Add);
             Parties.Starts.Log = Log.Add;
             Requests = new TownRequests(Town.Joins);
-            foreach (var joined in Town.Events.OfType<PlayerJoined>()) Parties.Joined(joined.Lease);
+            foreach (var joined in Town.Events.OfType<PlayerJoined>()) Parties.Joined(joined.Lease, joined.Resumed, Town.Tick);
             Town.Run(5);
             Assert.Empty(Parties.TakeSends());
         }
@@ -39,6 +40,23 @@ public class TownStartsTests
         public TownWorld Town { get; } = new();
 
         public List<Guid> Heroes { get; } = [];
+
+        public List<string> Tokens { get; } = [];
+
+        /// <summary>
+        /// The player's account joins again on <paramref name="peer"/> with the same character: the lease goes on with the new
+        /// connection, and the parties hear the join as <c>TownServer</c> passes it on. Returns what was sent.
+        /// </summary>
+        public List<TownChatSend> Rejoin(int index, int peer)
+        {
+            Town.Join(peer, Tokens[index], Heroes[index]);
+            Town.Run();
+            var joined = Town.Events.OfType<PlayerJoined>().Last();
+            Assert.True(joined.Resumed);
+            Assert.Equal(peer, joined.PeerId);
+            Parties.Joined(joined.Lease, joined.Resumed, Town.Tick);
+            return Take();
+        }
 
         public PartyRegistry Registry { get; }
 
@@ -363,5 +381,51 @@ public class TownStartsTests
         w.Archway(0, inside: false);
         Assert.Empty(w.Archway(0, inside: true));
         Assert.Equal(1, w.Parties.Starts.Running);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void A_replacing_join_of_a_frozen_player_cancels_the_start_for_everyone_and_the_new_connection_is_told(bool party, bool countdown)
+    {
+        const int NewPeer = 9;
+        using var w = new World(players: party ? 2 : 1);
+        if (party) w.Form(1);
+        int[] members = party ? [0, 1] : [0];
+        var replaced = party ? 1 : 0;
+        var ids = members.Select(w.Id).ToArray();
+        var players = members.Select(w.Player).ToArray();
+        w.Archway(0, inside: true);
+        var start = w.StartOf(0);
+        if (countdown) w.AllReady(members);
+        w.Step();
+        Assert.All(players, p => Assert.Equal(FreezeReason.DungeonStart, p.PlayerFreeze));
+
+        var sends = w.Rejoin(replaced, NewPeer);
+
+        Assert.All(players, p => Assert.Equal(FreezeReason.None, p.PlayerFreeze));
+        Assert.Equal(0, w.Parties.Starts.Running);
+        Assert.All(ids, id => Assert.False(w.Registry.IsFrozen(id)));
+        var toNew = sends.Where(s => s.PeerId == NewPeer).Select(s => s.Message).ToList();
+        var notice = Assert.Single(toNew.OfType<PartyNoticeMessage>());
+        Assert.Equal((PartyEventKind.StartCancelled, PartyReason.Disconnected, ids[replaced], start),
+            (notice.Event, notice.Reason, notice.Player, notice.StartId));
+        var state = Assert.Single(toNew.OfType<PartyStateMessage>());
+        Assert.Equal(PartyPhase.Open, state.Phase);
+        if (party)
+        {
+            // The replaced member stays in the party, and the leader is told too.
+            Assert.Equal(ids, state.Members.Select(m => m.Player));
+            Assert.Contains(PartyEventKind.StartCancelled, Notices(sends, 0));
+        }
+        // Nothing is left of the start: walking out and back in opens a new check, which reaches the new connection.
+        w.Step();
+        w.Parties.Archway(ids[0], inside: false, w.Town.Tick);
+        w.Parties.Archway(ids[0], inside: true, w.Town.Tick);
+        var reopened = w.Take();
+        Assert.NotEqual(start, w.Registry.StartIdOf(ids[0]));
+        Assert.Contains(reopened, s => s.PeerId == NewPeer && s.Message is PartyNoticeMessage { Event: PartyEventKind.ReadyCheckOpened });
     }
 }

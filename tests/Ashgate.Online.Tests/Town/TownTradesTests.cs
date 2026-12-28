@@ -381,7 +381,7 @@ public class TownTradesTests
     {
         using var w = new World();
         var parties = new TownParties(w.Town.Joins, new Ashgate.Online.Parties.PartyRegistry(), log: w.Lines.Add);
-        foreach (var lease in w.Town.Joins.Leases) parties.Joined(lease);
+        foreach (var lease in w.Town.Joins.Leases) parties.Joined(lease, resumed: false, w.Town.Tick);
         w.Open();
         w.Act(0, TradeAction.Offer, 102);
         w.Act(1, TradeAction.Offer, 201);

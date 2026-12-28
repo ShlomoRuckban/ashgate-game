@@ -95,9 +95,17 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
       - No taken-back names: `town_trade_offer_changed` fails at frame 20.
       - Prompts on layer 84: `town_trade_refused_accept` fails at frame 12.
       - The client's default countdown: `town_trade_refused_accept` fails at frame 12.
+- **Review round 3** (on 2bdfe90), two should-fix items:
+  - **Prompts over windows took their clicks:** while another panel holds the keys (the inventory, the skill window, the system menu, the chat input), the prompts show no Accept or Decline and take no clicks (every control's mouse filter is Ignore), and the hint says "Close the open window to answer." Once that panel closes, the buttons come back. `town_trade_refused_accept` checks it with a rect check, not a real click: no shown prompt control that would take a click overlaps the open inventory, and there is no Accept until the inventory closes. `town_trade_opens_over_windows` now asks again from Ana's side under the system menu (prompt cooldown 1 tick in its config).
+  - **Took-back note without a cap:** the note names the first 3 items taken back and adds "and N more", and it shows at most 2 lines. New scenario `town_trade_taken_back_cap`: both lock, Bo offers 12 single stones and takes all 12 back; the note says "and 9 more", the bag scroll is at least one bag button tall and Lock is on screen at 1152x648.
+  - **Paperwork:** the trade-blocked item-leaving ledger row now names M8.6g (ground drops and pickups), with M8.6h's party loot following the same rule.
+  - **Red-first** (on 49e4a81, log `build/m8.7b/r3-red-prompts-cap.log`, one run with both reverts):
+    - Prompts always answerable: `town_trade_refused_accept` fails at frame 12; the panel, its row and Accept/Decline (at x 660-794, y 78) take clicks over the inventory at (86, 24) 980x600.
+    - No name cap and no line limit: `town_trade_taken_back_cap` fails at frame 17; the note names all 12 stones (153 px) and the bag scroll is 0 px tall.
 - **Agent record:**
   - Round 1 (58da3d8): test-runner PASS (logs + CI run 52236052750); plan-reviewer READY, 2 should-fix (ledger rows for the online dungeon refusal and the party-frame entry) + 3 lows; designer 3 should-fix (swap bait not visible: no rarity, no offer-changed mark; offer columns overflow at 12 items; the window opens under another panel and takes its keys) + 5 lows, fixed in 42116f3. Lows on #267.
   - Round 2 (9b5b448): test-runner PASS on logs; plan-reviewer READY, 1 should-fix (trade limits not from data) + 2 lows; designer 4 should-fix (withdrawn item unnamed; swap before any lock unmarked; refused accept drops the prompt; prompts under the inventory/skill windows) + 5 lows, fixed in ca64e6c and 19d5fc5. Lows on #267 and #318.
+  - Round 3 (2bdfe90): test-runner PASS on logs; plan-reviewer READY, 4 lows; designer 2 should-fix (prompts over the inventory/skill windows take their clicks; the took-back note has no length cap) + 5 lows, fixed in 49e4a81. Lows on #267 and #318.
 
 ## 2026-12-28: M8 fourteenth task chat handover
 

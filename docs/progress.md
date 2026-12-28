@@ -61,6 +61,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
     - With the dungeon check skipped, `trade_in_dungeon_refused` fails at frame 4.
     - With the `FailNewVersionsOnce` no-op, `town_trade_store_failure` fails at frame 20.
     - With the town's trade watch not ticked, `town_trade_out_of_range` fails at frame 16.
+  - The first full run on 7258e7d (`first-*-7258e7d.log`) caught two old checks: the trade kinds count, now 8, and `town_chest_refusal_not_sticky`, which still expected the old chest wording and now expects the offered-stack text.
   - A first out-of-range variant passed, so it wasn't a red: it only skipped the send right after the watch, and the next packet's send delivered the end. The kept log is `red-scenarios-B-no-tick-send.log`.
 - **Agent record:** (filled by the orchestrator)
 

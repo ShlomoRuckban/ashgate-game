@@ -55,7 +55,7 @@ public class TradeMessageTests
     public void Trade_kinds_have_ids_70_to_79_and_go_the_right_way()
     {
         var kinds = Enum.GetValues<MessageKind>().Where(k => k.ToString().StartsWith("Trade", StringComparison.Ordinal)).ToList();
-        Assert.Equal(7, kinds.Count);
+        Assert.Equal(8, kinds.Count);
         Assert.All(kinds, k => Assert.InRange((byte)k, 70, 79));
         var fromClient = new[] { MessageKind.TradeRequest, MessageKind.TradeAnswer, MessageKind.TradeAction };
         foreach (var kind in kinds)

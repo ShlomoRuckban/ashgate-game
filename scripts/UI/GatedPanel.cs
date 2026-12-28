@@ -55,6 +55,9 @@ public partial class GatedPanel : CanvasLayer
     /// </summary>
     protected virtual bool TakesKeys => true;
 
+    /// <summary>Whether this panel takes the keys while open (<see cref="TakesKeys"/>).</summary>
+    public bool HandlesKeys => TakesKeys;
+
     /// <summary>False refuses an <see cref="Open"/> (for example, the console doesn't open over the menu).</summary>
     protected virtual bool CanOpen() => true;
 

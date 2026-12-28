@@ -63,6 +63,9 @@ public sealed record ServerConfig
     /// <summary>The item and skill request limits, sanitized.</summary>
     public Requests.RequestLimits Requests { get; init; } = new();
 
+    /// <summary>The chat limits (length, rate, nearby range), sanitized.</summary>
+    public Chat.ChatLimits Chat { get; init; } = new();
+
     /// <summary>
     /// The boot warning for a build that can't add sessions to the in-memory store (only debug builds can), so every
     /// join would be refused; null when there is nothing to warn about.
@@ -107,13 +110,17 @@ public static class ServerConfigReader
     public const string JoinsPerAddress = "joins_per_address";
     public const string JoinWindowTicks = "join_window_ticks";
     public const string MaxRequestsPerSecond = "max_requests_per_second";
+    public const string ChatMaxChars = "chat_max_chars";
+    public const string ChatLinesPerWindow = "chat_lines_per_window";
+    public const string ChatWindowTicks = "chat_window_ticks";
+    public const string ChatNearbyRange = "chat_nearby_range";
 
     private static readonly string[] Known =
     [
         Port, BindAddress, BackendUrl, KeyFile, Store, MaxPeers, HandshakeTimeoutTicks, LeavingTimeoutTicks,
         SpareConnections, StopFlushTicks, CloseWaitMs, SaveFirstResendDelayTicks, SaveMaxResendDelayTicks, SaveAlertAfterTries,
         SaveShutdownTimeoutTicks, IdStartRetryTicks, SaveChangeIntervalTicks, MaxPendingJoins, JoinsPerAddress, JoinWindowTicks,
-        MaxRequestsPerSecond,
+        MaxRequestsPerSecond, ChatMaxChars, ChatLinesPerWindow, ChatWindowTicks, ChatNearbyRange,
     ];
 
     /// <summary>
@@ -241,10 +248,23 @@ public static class ServerConfigReader
             var requests = rawRequests.Sanitized();
             Note(MaxRequestsPerSecond, rawRequests.MaxPerSecond, requests.MaxPerSecond);
 
+            var rawChat = new Chat.ChatLimits();
+            if (!ReadInt(root, ChatMaxChars, source, notes, out var chatChars, rawChat.MaxMessageChars, out error)) return Fail(error);
+            if (!ReadInt(root, ChatLinesPerWindow, source, notes, out var chatLines, rawChat.MaxPerWindow, out error)) return Fail(error);
+            if (!ReadInt(root, ChatWindowTicks, source, notes, out var chatWindow, rawChat.RateWindowTicks, out error)) return Fail(error);
+            if (!ReadInt(root, ChatNearbyRange, source, notes, out var chatRange, (int)rawChat.NearbyRange, out error)) return Fail(error);
+            rawChat = rawChat with { MaxMessageChars = chatChars, MaxPerWindow = chatLines, RateWindowTicks = chatWindow, NearbyRange = chatRange };
+            var chat = rawChat.Sanitized();
+            Note(ChatMaxChars, rawChat.MaxMessageChars, chat.MaxMessageChars);
+            Note(ChatLinesPerWindow, rawChat.MaxPerWindow, chat.MaxPerWindow);
+            Note(ChatWindowTicks, rawChat.RateWindowTicks, chat.RateWindowTicks);
+            Note(ChatNearbyRange, chatRange, (int)chat.NearbyRange);
+
             return new ServerConfigResult(new ServerConfig
             {
                 Joins = joins,
                 Requests = requests,
+                Chat = chat,
                 Port = port,
                 BindAddress = bind!,
                 BackendUrl = url,

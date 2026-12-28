@@ -383,6 +383,15 @@ public partial class ClientConnection : Node
         return sequence;
     }
 
+    /// <summary>Sends a chat line to the town this connection joined (its own reliable channel); false unless connected and joined.</summary>
+    public bool SendChat(Chat.ChatChannel channel, string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        if (Status != ConnectionStatus.Connected || JoinResult is not { Joined: true }) return false;
+        Send(new ChatSendMessage(channel, text));
+        return true;
+    }
+
     /// <summary>Says goodbye and closes.</summary>
     public void Quit()
     {

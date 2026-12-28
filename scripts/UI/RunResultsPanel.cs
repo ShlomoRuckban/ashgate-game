@@ -104,6 +104,8 @@ public partial class RunResultsPanel : RunEndPanel
     private readonly List<(HBoxContainer Row, Button Open, Label Text)> _chestRows = [];
     private readonly List<RewardChest> _shownChests = [];
     private (long, int, int, int, bool) _chestState = (-1, -1, -1, -1, false);
+    // The run whose chest cap notice went to the chat, so it goes once per run.
+    private DungeonRun? _capNoticeRun;
     // The pending chests' and inventory's revisions the press message was written for; any other change clears it.
     private int _messageRevision = -1;
     private int _messageInventoryRevision = -1;
@@ -240,6 +242,14 @@ public partial class RunResultsPanel : RunEndPanel
     /// <summary>The list's line for <paramref name="count"/> chests (placeholder text).</summary>
     public static string ChestsHeaderText(int count) => $"Reward chests ({count.ToString(CultureInfo.InvariantCulture)})";
 
+    /// <summary>
+    /// The chat notice when the pending chest cap kept this run's chests from being given (placeholder text; SR 2026-12-23:
+    /// "the inventory has no space, clean it").
+    /// </summary>
+    public static string ChestCapNoticeText(int refused) =>
+        $"You hold the most unopened chests already, so {(refused == 1 ? "1 chest from this run wasn't" : $"{refused} chests from this run weren't")} given. "
+        + "Open some from the inventory (I) to make room.";
+
     /// <summary>The list's line for <paramref name="count"/> chests when one doesn't fit, kept to one line (placeholder text).</summary>
     public static string WaitsNoteText(int count) => $"{ChestsHeaderText(count)}: no room for some; open them later from the inventory (I)";
 
@@ -263,6 +273,11 @@ public partial class RunResultsPanel : RunEndPanel
 
         _shownChests.Clear();
         if (claimed is not null) _shownChests.AddRange(claimed);
+        if (claimed is not null && chests!.ClaimedRefusedForCap(items!.PlayerId) is > 0 and var refused && !ReferenceEquals(_capNoticeRun, Run))
+        {
+            _capNoticeRun = Run;
+            ChatWindow.SystemLine(GetTree(), ChestCapNoticeText(refused));
+        }
         ChestsLabel.Text = chests is null ? "Reward chests: none in this dungeon"
             : claimed is null ? "Reward chests: rolled when the grade is final"
             : claimed.Count == 0 && chests.ClaimedRefusedForCap(items!.PlayerId) > 0 ? "Reward chests: none, too many unopened chests"

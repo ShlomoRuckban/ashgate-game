@@ -13,6 +13,12 @@ public static class ChatWire
 
     /// <summary>Character names are 3 to 12 ASCII characters (backend rule), with room to spare.</summary>
     public const int MaxNameBytes = 32;
+
+    /// <summary>
+    /// The reliable channel every chat kind travels on: not channel 0, so a line never waits in order behind a big item or skill
+    /// state (up to 53 KB, many fragments) that channel 0 is still resending.
+    /// </summary>
+    public const int Channel = 3;
 }
 
 /// <summary>A line the player typed, on the channel the player chose (nearby or party); the server checks, routes or refuses it.</summary>

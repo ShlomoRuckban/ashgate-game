@@ -34,6 +34,7 @@ HitPipeline="*res://scripts/Hits/HitPipeline.cs"
 HitFeedback="*res://scripts/Feedback/HitFeedback.cs"
 OnlineConnection="*res://scripts/Online/ClientConnection.cs"
 ServerBoot="*res://scripts/Online/ServerBoot.cs"
+ChatWindow="*res://scripts/UI/ChatWindow.cs"
 
 [dotnet]
 

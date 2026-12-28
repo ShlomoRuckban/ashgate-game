@@ -65,13 +65,14 @@ public class PeerRegistryLeaveTests
     }
 
     [Fact]
-    public void Every_kind_of_this_protocol_travels_reliable_on_channel_0_but_the_poses_on_their_own_channels()
+    public void Every_kind_of_this_protocol_travels_reliable_on_channel_0_but_the_poses_and_chat_on_their_own_channels()
     {
         var poses = new Dictionary<MessageKind, int>
         {
             [MessageKind.PoseReport] = PresenceChannels.Reports,
             [MessageKind.TownSnapshot] = PresenceChannels.Snapshots,
         };
+        MessageKind[] chat = [MessageKind.ChatSend, MessageKind.ChatLine, MessageKind.ChatRefused];
         foreach (var type in MessageCatalog.Protocol.Types)
         {
             if (poses.TryGetValue(type.Kind, out var channel))
@@ -81,9 +82,20 @@ public class PeerRegistryLeaveTests
                 continue;
             }
             Assert.Equal(PacketDelivery.Reliable, type.Delivery);
-            Assert.Equal(0, type.Channel);
+            Assert.Equal(chat.Contains(type.Kind) ? ChatWire.Channel : 0, type.Channel);
         }
-        Assert.NotEqual(PresenceChannels.Reports, PresenceChannels.Snapshots);
+        Assert.Equal(3, new[] { PresenceChannels.Reports, PresenceChannels.Snapshots, ChatWire.Channel }.Distinct().Count());
+        Assert.NotEqual(0, ChatWire.Channel);
+    }
+
+    [Fact]
+    public void A_chat_line_sent_on_channel_0_is_refused_as_the_wrong_channel()
+    {
+        var reg = Registry();
+        Join(reg, 2);
+        Assert.True(MessageCodec.TryEncode(new ChatSendMessage(Ashgate.Online.Chat.ChatChannel.Nearby, "hi"), out var line, out _));
+        Assert.Equal(RefusalReason.WrongChannel, reg.Receive(2, line, 0, PacketDelivery.Reliable, 3).Refusal);
+        Assert.IsType<ChatSendMessage>(reg.Receive(2, line, ChatWire.Channel, PacketDelivery.Reliable, 3).Message);
     }
 
     [Fact]

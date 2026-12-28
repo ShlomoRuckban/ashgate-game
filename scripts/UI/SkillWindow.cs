@@ -164,6 +164,8 @@ public partial class SkillWindow : GatedPanel
             Close();
             return;
         }
+        // A press refused while the inventory window's request was out: that answer redraws only the inventory window.
+        if (OwnRequests.Pending == 0 && Message.Text == RequestText.WaitingText) Message.Text = "";
         Refresh();
     }
 
@@ -296,6 +298,12 @@ public partial class SkillWindow : GatedPanel
     private void ConfirmBranch()
     {
         if (Progress is not { } p || PendingBranch is not { } branch) return;
+        // Checked before the pending branch is cleared: a confirm pressed while a request is out keeps the choice for a later press.
+        if (OwnRequests.Pending > 0)
+        {
+            Message.Text = RequestText.WaitingText;
+            return;
+        }
         PendingBranch = null;
         var name = BranchName(p, branch);
         Request(new ChooseBranchRequest(branch), answer => Message.Text = (answer.Done

@@ -53,7 +53,8 @@ public class ServerConfigTests
         foreach (var name in new[] { "port", "bind_address", "backend_url", "key_file", "store", "max_peers", "handshake_timeout_ticks", "leaving_timeout_ticks",
                      "spare_connections", "stop_flush_ticks", "close_wait_ms", "save_first_resend_delay_ticks", "save_max_resend_delay_ticks",
                      "save_alert_after_tries", "save_shutdown_timeout_ticks", "id_start_retry_ticks", "save_change_interval_ticks",
-                     "max_pending_joins", "joins_per_address", "join_window_ticks", "max_requests_per_second" })
+                     "max_pending_joins", "joins_per_address", "join_window_ticks", "max_requests_per_second", "chat_max_chars", "chat_lines_per_window",
+                     "chat_window_ticks", "chat_nearby_range" })
             Assert.Contains(result.Notes, n => n.Contains($"no {name}"));
         // The defaults' save timeout is longer than their close wait; that is only told when the file set one of them.
         Assert.DoesNotContain(result.Notes, n => n.Contains("is longer than close_wait_ms"));
@@ -81,7 +82,8 @@ public class ServerConfigTests
               "spare_connections": 2, "stop_flush_ticks": 30, "close_wait_ms": 1000, "save_first_resend_delay_ticks": 30,
               "save_max_resend_delay_ticks": 600, "save_alert_after_tries": 3, "save_shutdown_timeout_ticks": 60, "id_start_retry_ticks": 120,
               "save_change_interval_ticks": 90, "max_pending_joins": 4, "joins_per_address": 6, "join_window_ticks": 300,
-              "max_requests_per_second": 12 }
+              "max_requests_per_second": 12, "chat_max_chars": 150, "chat_lines_per_window": 4, "chat_window_ticks": 300,
+              "chat_nearby_range": 25 }
             """);
         Assert.Null(result.Error);
         var c = result.Config!;
@@ -100,6 +102,7 @@ public class ServerConfigTests
         }, c.Save);
         Assert.Equal(new Ashgate.Online.Requests.RequestLimits { MaxPerSecond = 12 }, c.Requests);
         Assert.Equal(new Ashgate.Online.Town.JoinLimits { MaxPendingJoins = 4, JoinsPerAddress = 6, JoinWindowTicks = 300 }, c.Joins);
+        Assert.Equal(new Ashgate.Online.Chat.ChatLimits { MaxMessageChars = 150, MaxPerWindow = 4, RateWindowTicks = 300, NearbyRange = 25 }, c.Chat);
         Assert.Empty(result.Notes);
     }
 
@@ -167,6 +170,20 @@ public class ServerConfigTests
         Assert.Contains(result.Notes, n => n.Contains($"spare_connections 500 is out of range; using {OnlineLimits.MaxSpareConnections}"));
         Assert.Contains(result.Notes, n => n.Contains($"stop_flush_ticks 0 is out of range; using {ServerConfig.DefaultStopFlushTicks}"));
         Assert.Contains(result.Notes, n => n.Contains($"close_wait_ms 9000 is out of range; using {ServerConfig.MaxCloseWaitMs}"));
+    }
+
+    [Fact]
+    public void Chat_limits_out_of_range_are_sanitized_with_a_note()
+    {
+        var result = Parse("""{ "chat_max_chars": 9999, "chat_lines_per_window": 0, "chat_window_ticks": -3, "chat_nearby_range": 5000 }""");
+        Assert.Null(result.Error);
+        var chat = result.Config!.Chat;
+        Assert.Equal(Ashgate.Online.Chat.ChatLimits.MaxMaxMessageChars, chat.MaxMessageChars);
+        Assert.Equal(Ashgate.Online.Chat.ChatLimits.DefaultMaxPerWindow, chat.MaxPerWindow);
+        Assert.Equal(Ashgate.Online.Chat.ChatLimits.DefaultRateWindowTicks, chat.RateWindowTicks);
+        Assert.Equal(Ashgate.Online.Chat.ChatLimits.MaxNearbyRange, chat.NearbyRange);
+        foreach (var name in new[] { "chat_max_chars", "chat_lines_per_window", "chat_window_ticks", "chat_nearby_range" })
+            Assert.Contains(result.Notes, n => n.Contains($"{name} ") && n.Contains("is out of range"));
     }
 
     [Fact]

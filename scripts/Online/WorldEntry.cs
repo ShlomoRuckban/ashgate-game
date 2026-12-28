@@ -86,6 +86,7 @@ public static class WorldEntry
         if (Connection(tree) is { } connection) OwnRequests.Begin(connection, items, skills);
         else GD.PushWarning($"{Tag} no connection at {ConnectionPath}: the windows' requests can't reach the town");
         SystemMenu.CloseIn(tree);
+        ChatWindow.ClearIn(tree);
         var old = tree.CurrentScene;
         tree.Root.AddChild(town);
         tree.CurrentScene = town;
@@ -106,6 +107,7 @@ public static class WorldEntry
         var server = Server;
         Reset();
         SystemMenu.CloseIn(tree);
+        ChatWindow.ClearIn(tree);
         Return = (message, logout, played, server);
         var err = SceneCache.ChangeTo(tree, MainScene);
         if (err != Error.Ok) GD.PushError($"{Tag} could not open {MainScene}: {err}");

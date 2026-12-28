@@ -1,0 +1,77 @@
+using System.Numerics;
+using Ashgate.Online.Chat;
+using Ashgate.Online.Presence;
+using Ashgate.Online.Protocol;
+
+namespace Ashgate.Online.Town;
+
+/// <summary>One chat message for one connection.</summary>
+public readonly record struct TownChatSend(int PeerId, IMessage Message);
+
+/// <summary>
+/// The town's chat: each online player's line goes through <see cref="ChatRules"/> (place town) with the server's own tick and
+/// the server's position of every player in town (<see cref="TownPresence"/>), never a value from the client. A refused line
+/// answers the sender with the reason; a routed one goes to every recipient that plays an online lease here (party members
+/// elsewhere are left for the party glue to forward). Each player's rate windows live in a <see cref="ChatSender"/> kept by
+/// player id until <see cref="Leave"/>, so a newer join for the same character keeps them. Driven from the server's main
+/// thread. Cost per line: one pass over the leases and the presence (estimate: a few microseconds at 40 players, unmeasured),
+/// at most the rate limit's lines per player.
+/// </summary>
+public sealed class TownChat
+{
+    private readonly TownJoins _joins;
+    private readonly TownPresence _presence;
+    private readonly Dictionary<long, ChatSender> _senders = [];
+
+    public TownChat(TownJoins joins, TownPresence presence, IPartyLookup parties, ChatLimits? limits = null)
+    {
+        _joins = joins ?? throw new ArgumentNullException(nameof(joins));
+        _presence = presence ?? throw new ArgumentNullException(nameof(presence));
+        Rules = new ChatRules(ChatPlace.Town, parties, limits);
+    }
+
+    /// <summary>The rules lines go through; party, trade and the GM tools register their commands on <see cref="ChatRules.Commands"/>.</summary>
+    public ChatRules Rules { get; }
+
+    /// <summary>Players with chat state kept (those who sent a line since they joined and haven't left).</summary>
+    public int Senders => _senders.Count;
+
+    /// <summary>
+    /// <paramref name="peerId"/>'s line at server tick <paramref name="tick"/>: the messages to send, the sender's own line
+    /// included; empty when the connection plays no online character here (one still joining, or leaving).
+    /// </summary>
+    public IReadOnlyList<TownChatSend> Handle(int peerId, ChatSendMessage message, long tick)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        if (_joins.LeaseOf(peerId) is not { State: LeaseState.Online } lease || lease.PeerId != peerId) return [];
+        if (!_senders.TryGetValue(lease.PlayerId, out var sender))
+            _senders[lease.PlayerId] = sender = new ChatSender(lease.PlayerId, lease.Record.Name);
+        var peers = OnlinePeers();
+        var positions = new Dictionary<long, Vector3>(peers.Count);
+        foreach (var id in peers.Keys)
+            if (_presence.PoseOf(id) is { } pose) positions[id] = new Vector3(pose.X, pose.Y, pose.Z);
+        var result = Rules.Send(sender, message.Channel, message.Text, new ChatContext(tick) { Positions = positions });
+        if (!result.Ok) return [new TownChatSend(peerId, new ChatRefusedMessage(result.Refusal))];
+        return Route(result.Deliveries, peers);
+    }
+
+    /// <summary>The player left the town: its chat state goes with it.</summary>
+    public void Leave(long playerId) => _senders.Remove(playerId);
+
+    private Dictionary<long, int> OnlinePeers()
+    {
+        var peers = new Dictionary<long, int>();
+        foreach (var lease in _joins.Leases)
+            if (lease is { State: LeaseState.Online, PeerId: { } peer }) peers[lease.PlayerId] = peer;
+        return peers;
+    }
+
+    private static List<TownChatSend> Route(IReadOnlyList<ChatDelivery> deliveries, Dictionary<long, int> peers)
+    {
+        var sends = new List<TownChatSend>();
+        foreach (var delivery in deliveries)
+            foreach (var id in delivery.Recipients)
+                if (peers.TryGetValue(id, out var peer)) sends.Add(new TownChatSend(peer, delivery.Line));
+        return sends;
+    }
+}

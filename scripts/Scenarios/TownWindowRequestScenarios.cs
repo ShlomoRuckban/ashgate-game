@@ -251,8 +251,8 @@ public sealed class TownWindowRequestRefusedScenario : EnterWorldScenario
 
 /// <summary>
 /// The town refuses every chest with "inventory full" when none fits, so the window tells the cases apart from the bag: with
-/// 39 single stones in a 40-slot bag and one waiting chest of a helm and a shield, Open chest says not enough free slots for
-/// any waiting chest, as offline does, and the button stays disabled with that reason until the bag changes.
+/// 39 single stones in a 40-slot bag and one waiting chest of a helm and a shield, Open chest puts the notice that no waiting
+/// chest has enough free slots in the chat, and the button stays disabled with that reason until the bag changes.
 /// </summary>
 public sealed class TownWindowChestNoRoomScenario : EnterWorldScenario
 {
@@ -271,10 +271,11 @@ public sealed class TownWindowChestNoRoomScenario : EnterWorldScenario
                 InventoryBench.Window(ctx).Shown is { } shown && TownWindowBench.Items.Inventory.FreeSlots == 1
                 && shown.Slots.Count(r => r.Item is not null) == Stacks && InventoryBench.Window(ctx).ChestsLabel.Text == "Pending chests: 1", NetSeconds, setup: true)
             .At(6, ctx => SkillWindowBench.Press(InventoryBench.Window(ctx).OpenChestButton), "press Open chest")
-            .WaitUntil(6, "the window says no waiting chest has room, not that the bag is full", ctx =>
-                OwnRequests.Pending == 0 && InventoryBench.Window(ctx).Message.Text != RequestText.WaitingText, NetSeconds)
-            .Check(7, "the message names the missing free slots", ctx =>
-                InventoryBench.Window(ctx).Message.Text == $"The chest stays shut: {reason}.")
+            .WaitUntil(6, "the answer came", _ => OwnRequests.Pending == 0, NetSeconds)
+            .Check(7, "the chat's notice names the missing free slots, not a full bag, and the window's message doesn't repeat it", ctx =>
+                ChatBench.Shows(ctx, Online.Chat.ChatChannel.System, "", InventoryWindow.NoRoomNoticeText)
+                && !ChatBench.Shows(ctx, Online.Chat.ChatChannel.System, "", InventoryWindow.FullBagNoticeText)
+                && InventoryBench.Window(ctx).Message.Text == "")
             .Check(7, "the chest line and the disabled button give the same reason", ctx =>
                 InventoryBench.Window(ctx).ChestsLabel.Text == $"Pending chests: 1 · none can be opened: {reason}"
                 && InventoryBench.Window(ctx).OpenChestButton is { Disabled: true } b && b.TooltipText == reason)

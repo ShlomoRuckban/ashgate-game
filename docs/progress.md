@@ -63,7 +63,14 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
     - With the town's trade watch not ticked, `town_trade_out_of_range` fails at frame 16.
   - The first full run on 7258e7d (`first-*-7258e7d.log`) caught two old checks: the trade kinds count, now 8, and `town_chest_refusal_not_sticky`, which still expected the old chest wording and now expects the offered-stack text.
   - A first out-of-range variant passed, so it wasn't a red: it only skipped the send right after the watch, and the next packet's send delivered the end. The kept log is `red-scenarios-B-no-tick-send.log`.
-- **Agent record:** (filled by the orchestrator)
+- **Review round 1** (on 58da3d8), three should-fix items:
+  - **Swap bait:** a swap after a lock looked the same. Each line now names the item's rarity in its text (`name (Rarity) xN +N`), its tooltip and its colour (`InventoryWindow.RarityColor`). When the partner changes the offer after a side locked, the window shows a note (`OfferNote`) and marks the items that came in since as "new" until this player locks again. Scenario `town_trade_offer_changed`.
+  - **Overflow:** a full offer pushed the bag and the buttons off the panel. The offer columns now scroll inside a fixed 150 px. Scenario `town_trade_full_offer`: at 1152x648 with 12 items offered, the panel and Lock are on screen.
+  - **Window under another panel:** the trade window opened under another panel and took its keys. On the first view, the inventory and skill windows close (the trade shows the bag). Under any other panel that holds the keys (the system menu, the chat input), the window waits with a chat line and opens once that panel lets go, so Esc reaches the panel the player sees. Scenario `town_trade_opens_over_windows`.
+  - Plan ledger rows were added for M8.5b (the online dungeon refusal) and for whichever of M8.4b and M8.7b merges second (the party-frame entry point, protocol 15, the two command-handler catches).
+  - Red-first: RED_R1_PLACEHOLDER
+- **Agent record:**
+  - Round 1 (58da3d8): test-runner PASS (logs + CI run 52236052750); plan-reviewer READY, 2 should-fix (ledger rows for the online dungeon refusal and the party-frame entry) + 3 lows; designer 3 should-fix (swap bait not visible: no rarity, no offer-changed mark; offer columns overflow at 12 items; the window opens under another panel and takes its keys) + 5 lows, fixed in NEW_HEAD_PLACEHOLDER. Lows on #267.
 
 ## 2026-12-28: M8 fourteenth task chat handover
 

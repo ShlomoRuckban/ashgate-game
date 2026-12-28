@@ -31,7 +31,7 @@ public partial class TradeWindow : GatedPanel
 
     private const float PanelWidth = 760f;
     private static readonly Color Dim = new(0.6f, 0.6f, 0.65f);
-    private static readonly Color Gold = new(0.85f, 0.8f, 0.6f);
+    private const float OffersHeight = 150f;
 
     private readonly Control _root = new() { Name = "Root" };
     private readonly VBoxContainer _promptBox = new() { Name = "Prompts" };
@@ -40,8 +40,10 @@ public partial class TradeWindow : GatedPanel
     private readonly GridContainer _bagGrid = new() { Name = "Bag", Columns = 3 };
     private readonly List<Prompt> _prompts = [];
     private readonly Dictionary<int, Button> _bagButtons = [];
+    private readonly HashSet<long> _changed = [];
     private ClientConnection? _connection;
     private bool _cancelling;
+    private bool _waitNoted;
     private (TradeViewMessage?, PlayerItems?, int) _shown;
     private int _promptsShown = -1;
 
@@ -62,6 +64,9 @@ public partial class TradeWindow : GatedPanel
     public Label MineStatus { get; } = new() { Name = "MineStatus" };
 
     public Label TheirsStatus { get; } = new() { Name = "TheirsStatus" };
+
+    /// <summary>Says the partner changed its offer after a side had locked; empty otherwise, and again once this player locks.</summary>
+    public Label OfferNote { get; } = new() { Name = "OfferNote", AutowrapMode = TextServer.AutowrapMode.WordSmart };
 
     /// <summary>The window's answer to the last action: a refusal, or empty.</summary>
     public Label Message { get; } = new() { Name = "Message", AutowrapMode = TextServer.AutowrapMode.WordSmart };
@@ -91,6 +96,9 @@ public partial class TradeWindow : GatedPanel
 
     /// <summary>The button of bag slot <paramref name="slot"/> (0-based), or null when the slot is empty or its item offered.</summary>
     public Button? BagButton(int slot) => _bagButtons.GetValueOrDefault(slot);
+
+    /// <summary>The label of the partner's offered item <paramref name="itemId"/>, or null.</summary>
+    public Label? TheirsLabel(long itemId) => _theirsBox.GetNodeOrNull<Label>($"Theirs_{itemId}");
 
     private static PlayerItems? Items => PlayerController.Local?.Items;
 
@@ -132,7 +140,46 @@ public partial class TradeWindow : GatedPanel
             if (_prompts[i].SecondsLeft <= 0) _prompts.RemoveAt(i);
         }
         ShowPrompts();
+        if (!IsOpen && View is not null) OpenWhenFree();
         if (IsOpen) Refresh();
+    }
+
+    // The window draws under the menus, so it never opens under one that holds the keys: the item and skill windows close
+    // (the trade shows the bag), and any other such panel is waited out.
+    private void OpenWhenFree()
+    {
+        if (IsOpen || View is not { } view || _cancelling) return;
+        foreach (var group in new[] { InventoryWindow.Group, SkillWindow.Group })
+            if (GetTree().GetFirstNodeInGroup(group) is GatedPanel { IsOpen: true } panel) panel.Close();
+        if (UiInputGate.Top is GatedPanel { HandlesKeys: true } other && other != this)
+        {
+            if (!_waitNoted) ChatWindow.SystemLine(GetTree(), TradeText.Waiting(view.PartnerName));
+            _waitNoted = true;
+            return;
+        }
+        _waitNoted = false;
+        Open();
+    }
+
+    // Marks the partner's items that came in after a side had locked (a withdraw and a new offer both count) until this
+    // player locks again.
+    private void NoteChanges(TradeViewMessage? before, TradeViewMessage view)
+    {
+        if (before is null || (view.MineLocked && !before.MineLocked))
+        {
+            _changed.Clear();
+            OfferNote.Text = "";
+            if (before is null) return;
+        }
+        var old = before.Theirs.Select(i => i.Id).ToHashSet();
+        var differs = view.Theirs.Count != before.Theirs.Count || view.Theirs.Any(i => !old.Contains(i.Id));
+        if (differs && (before.MineLocked || before.TheirsLocked || OfferNote.Text.Length > 0))
+        {
+            foreach (var item in view.Theirs)
+                if (!old.Contains(item.Id)) _changed.Add(item.Id);
+            OfferNote.Text = TradeText.OfferChanged(view.PartnerName);
+        }
+        _changed.IntersectWith(view.Theirs.Select(i => i.Id));
     }
 
     /// <summary>Accepts the request from <paramref name="name"/>; the window opens when the town sends the trade.</summary>
@@ -200,6 +247,9 @@ public partial class TradeWindow : GatedPanel
     {
         View = null;
         _cancelling = false;
+        _waitNoted = false;
+        _changed.Clear();
+        OfferNote.Text = "";
         _prompts.Clear();
         Message.Text = "";
         ActionsSent = 0;
@@ -225,9 +275,11 @@ public partial class TradeWindow : GatedPanel
             case TradeViewMessage view:
                 // A view sent before this player's cancel reached the town; its end follows.
                 if (_cancelling) break;
+                var before = View;
                 View = view;
+                NoteChanges(before, view);
                 _prompts.RemoveAll(p => p.Name == view.PartnerName);
-                if (!IsOpen) Open();
+                if (!IsOpen) OpenWhenFree();
                 else Refresh();
                 ShowPrompts();
                 break;
@@ -239,6 +291,9 @@ public partial class TradeWindow : GatedPanel
             case TradeEndedMessage ended:
                 View = null;
                 _cancelling = false;
+                _waitNoted = false;
+                _changed.Clear();
+                OfferNote.Text = "";
                 Message.Text = "";
                 Close();
                 ChatWindow.SystemLine(GetTree(), TradeText.Ended(ended.Reason));
@@ -314,14 +369,28 @@ public partial class TradeWindow : GatedPanel
         foreach (var item in view.Mine)
         {
             var id = item.Id;
-            var button = new Button { Name = $"Offered_{id}", Text = Line(catalog, item), FocusMode = Control.FocusModeEnum.None, TooltipText = "Take it back" };
+            var button = new Button
+            {
+                Name = $"Offered_{id}", Text = Line(catalog, item), FocusMode = Control.FocusModeEnum.None, TooltipText = $"{Line(catalog, item)} · click to take it back",
+            };
+            Colour(button, item);
             button.Pressed += () => Withdraw(id);
             _mineBox.AddChild(button);
         }
         if (view.Mine.Count == 0) _mineBox.AddChild(new Label { Text = "Nothing yet. Click a bag item to offer it.", Modulate = Dim });
 
         Empty(_theirsBox);
-        foreach (var item in view.Theirs) _theirsBox.AddChild(new Label { Name = $"Theirs_{item.Id}", Text = Line(catalog, item), Modulate = Gold });
+        foreach (var item in view.Theirs)
+        {
+            var isNew = _changed.Contains(item.Id);
+            var label = new Label
+            {
+                Name = $"Theirs_{item.Id}", Text = isNew ? $"{Line(catalog, item)} · new" : Line(catalog, item),
+                TooltipText = Line(catalog, item), MouseFilter = Control.MouseFilterEnum.Pass,
+            };
+            label.AddThemeColorOverride("font_color", InventoryWindow.RarityColor(item.Rarity));
+            _theirsBox.AddChild(label);
+        }
         if (view.Theirs.Count == 0) _theirsBox.AddChild(new Label { Text = "Nothing yet.", Modulate = Dim });
 
         Empty(_bagGrid);
@@ -334,12 +403,35 @@ public partial class TradeWindow : GatedPanel
             var button = new Button
             {
                 Name = $"Bag_{slot}", Text = Line(catalog, item), FocusMode = Control.FocusModeEnum.None,
-                Disabled = items.Inventory.IsUnusable(slot), ClipText = true, CustomMinimumSize = new Vector2(150, 0),
+                Disabled = items.Inventory.IsUnusable(slot), ClipText = true, CustomMinimumSize = new Vector2(150, 0), TooltipText = Line(catalog, item),
             };
+            Colour(button, item);
             button.Pressed += () => OfferBag(s);
             _bagGrid.AddChild(button);
             _bagButtons[slot] = button;
         }
+    }
+
+    private static VBoxContainer Column(string name, Label status, VBoxContainer items)
+    {
+        var column = new VBoxContainer { Name = name, SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
+        column.AddChild(status);
+        var scroll = new ScrollContainer
+        {
+            Name = $"{name}Scroll", SizeFlagsVertical = Control.SizeFlags.ExpandFill, HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
+        };
+        items.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+        scroll.AddChild(items);
+        column.AddChild(scroll);
+        return column;
+    }
+
+    private static void Colour(Button button, ItemInstance item)
+    {
+        var colour = InventoryWindow.RarityColor(item.Rarity);
+        button.AddThemeColorOverride("font_color", colour);
+        button.AddThemeColorOverride("font_hover_color", colour);
+        button.AddThemeColorOverride("font_pressed_color", colour);
     }
 
     private static string Status(bool locked, bool confirmed) => confirmed ? " · confirmed" : locked ? " · locked" : "";
@@ -354,11 +446,11 @@ public partial class TradeWindow : GatedPanel
         }
     }
 
-    /// <summary>An item as the window lists it: name, count and level (placeholder text).</summary>
+    /// <summary>An item as the window lists it: name, rarity, count and level (placeholder text).</summary>
     public static string Line(ItemCatalog catalog, ItemInstance item)
     {
         var name = catalog.TryGet(item.DefinitionId, out var definition) && definition.Name.Length > 0 ? definition.Name : item.DefinitionId;
-        return $"{name}{(item.Count > 1 ? $" x{item.Count}" : "")}{(item.Level > 0 ? $" +{item.Level}" : "")}";
+        return $"{name} ({item.Rarity}){(item.Count > 1 ? $" x{item.Count}" : "")}{(item.Level > 0 ? $" +{item.Level}" : "")}";
     }
 
     private void BuildUi()
@@ -389,17 +481,14 @@ public partial class TradeWindow : GatedPanel
         panel.AddChild(box);
         box.AddChild(Title);
 
-        var offers = new HBoxContainer { Name = "Offers" };
+        // The offers scroll inside a fixed height, so a full offer never pushes the bag and the buttons off the panel.
+        var offers = new HBoxContainer { Name = "Offers", CustomMinimumSize = new Vector2(0, OffersHeight) };
         offers.AddThemeConstantOverride("separation", 16);
-        var mine = new VBoxContainer { Name = "MineColumn", SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
-        mine.AddChild(MineStatus);
-        mine.AddChild(_mineBox);
-        offers.AddChild(mine);
-        var theirs = new VBoxContainer { Name = "TheirsColumn", SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
-        theirs.AddChild(TheirsStatus);
-        theirs.AddChild(_theirsBox);
-        offers.AddChild(theirs);
+        offers.AddChild(Column("MineColumn", MineStatus, _mineBox));
+        offers.AddChild(Column("TheirsColumn", TheirsStatus, _theirsBox));
         box.AddChild(offers);
+        OfferNote.Modulate = new Color(1f, 0.6f, 0.35f);
+        box.AddChild(OfferNote);
 
         box.AddChild(new Label { Name = "BagHeader", Text = "Your bag (click to offer)", Modulate = Dim });
         var scroll = new ScrollContainer

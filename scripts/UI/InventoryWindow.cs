@@ -533,7 +533,7 @@ public partial class InventoryWindow : GatedPanel
 
     private static bool WrathUnlocked(PlayerController player) => player.SkillProgress?.Wrath.Gauge.IsUnlocked == true;
 
-    private static Color RarityColor(Rarity rarity)
+    public static Color RarityColor(Rarity rarity)
     {
         var c = (GroundDrops.Current?.Look ?? new DropLook()).BeamColor(rarity);
         return new Color(c.R, c.G, c.B);

@@ -14,6 +14,11 @@ public static class TradeText
 
     public static string Asked(string name) => $"{name} wants to trade.";
 
+    /// <summary>The trade opened while a menu holds the keys; the window shows once it closes.</summary>
+    public static string Waiting(string name) => $"The trade with {name} is open. Close the menu to see it.";
+
+    public static string OfferChanged(string name) => $"{name} changed the offer after a lock. Check the items marked new before locking again.";
+
     /// <summary>
     /// Why the server refused a trade request, answer or action. <paramref name="freeSlotWouldDo"/>: this player's bag would take
     /// what it receives once its own offer is gone, so an own-bag refusal is the save's need for a free slot, not a full bag.

@@ -117,7 +117,7 @@ public sealed class TownParties
     /// <summary>Sends what registry calls made elsewhere (the dungeon handoff, a cancel) decided.</summary>
     public void Flush(long tick) => Drain(tick);
 
-        /// <summary>Sweeps invites that ran out (each sends its notices).</summary>
+    /// <summary>Sweeps invites that ran out (each sends its notices).</summary>
     public void Update(long tick)
     {
         Registry.Update(tick);

@@ -188,6 +188,18 @@ public class DungeonPlayersTests
         Assert.Equal(new DungeonKick(5, DisconnectReason.ReturnedToTown), Assert.Single(w.Events.OfType<DungeonKick>()));
         Assert.Equal(joined.Player.Player.Level.Exp, w.Store.Stored(hero)!.Value.Character.Xp);
         Assert.False(w.Players.Saves.IsHeld(hero));
+        AssertOffTheRoster(w, hero, tokens[hero]);
+    }
+
+    // Once reported saved, the character is off the roster: its token can never bring it back into this dungeon.
+    private static void AssertOffTheRoster(World w, Guid hero, string token)
+    {
+        w.Events.Clear();
+        w.Players.Join(9, new JoinDungeonMessage(hero, token), w.Tick);
+        w.Take();
+        var refused = Assert.Single(w.Events.OfType<DungeonJoinRefused>());
+        Assert.Equal((9, JoinRefusal.BadToken), (refused.PeerId, refused.Refusal));
+        Assert.Contains(nameof(JoinCheck.NotOnRoster), refused.Detail, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -221,6 +233,7 @@ public class DungeonPlayersTests
         Assert.Equal([new PlayerSaved(w.Heroes[1])], w.Link);
         Assert.DoesNotContain(w.Store.Log, e => e.Id == w.Heroes[1] && e.Call == StoreCall.GetCharacter);
         Assert.False(w.Players.Done);
+        AssertOffTheRoster(w, w.Heroes[1], tokens[w.Heroes[1]]);
     }
 
     [Fact]

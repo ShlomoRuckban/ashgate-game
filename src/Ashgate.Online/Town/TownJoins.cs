@@ -353,8 +353,8 @@ public sealed class TownJoins : IDisposable
     /// <summary>
     /// The character leaves for a dungeon (the start's saves settled and its instance is ready): its player is frozen
     /// (<see cref="FreezeReason.Leaving"/>), its last town save goes out and it is let go once that settled (#258's order);
-    /// <see cref="LeaseMoved"/> follows, or a not-saved <see cref="LeaseEnded"/> (the lease then stays <see cref="LeaseState.Held"/>
-    /// with its connection, frozen). The connection stays attached until it leaves. False unless the lease is online with a connection.
+    /// <see cref="LeaseMoved"/> follows, or a not-saved <see cref="LeaseEnded"/> (the lease then stays <see cref="LeaseState.Held"/>,
+    /// frozen, and its connection is told and closed). The connection stays attached until it leaves. False unless the lease is online with a connection.
     /// </summary>
     public bool MoveOut(Guid characterId)
     {

@@ -21,8 +21,8 @@ namespace Ashgate.Online;
 /// <summary>
 /// The town server (<c>-- --server town</c>, ADR 0005): reads its configuration, listens with ENet, runs the
 /// handshake through <see cref="PeerRegistry"/>, takes joins through <see cref="TownJoins"/> (the store and the join check
-/// from the configuration), the joined players' item and skill requests through <see cref="TownRequests"/> and their chat lines
-/// through <see cref="TownChat"/>, prints <c>Ashgate server OK &lt;port&gt;</c> when ready, and stops cleanly on a <c>quit</c> line,
+/// from the configuration), the joined players' item and skill requests through <see cref="TownRequests"/>, their chat lines
+/// through <see cref="TownChat"/> and their party commands through <see cref="TownParties"/>, prints <c>Ashgate server OK &lt;port&gt;</c> when ready, and stops cleanly on a <c>quit</c> line,
 /// a signal or its parent exiting (<see cref="ServerConsole"/>): the stop waits for every held character's save, and a
 /// second stop request forces it. It polls the <see cref="ENetMultiplayerPeer"/> itself, with no <c>SceneMultiplayer</c>
 /// on top, so every packet reaches the registry with its channel and transfer mode.
@@ -57,8 +57,7 @@ public partial class TownServer : Node
     private TownPresence? _presence;
     private TownRequests? _requests;
     private TownChat? _chat;
-    // Empty until the party commands come; chat routes party lines through it.
-    private readonly PartyRegistry _parties = new();
+    private TownParties? _parties;
     private GameServerBackendClient? _backend;
     private readonly System.Diagnostics.Stopwatch _presenceWatch = new();
 
@@ -129,6 +128,12 @@ public partial class TownServer : Node
 
     /// <summary>The town's chat; null until the server started.</summary>
     public TownChat? Chat => _chat;
+
+    /// <summary>The town's parties; null until the server started.</summary>
+    public TownParties? Parties => _parties;
+
+    // Expired invites are swept this often (a quarter second), not every tick: an accept after the expiry is refused anyway.
+    private const int PartySweepTicks = 15;
 
 #if DEBUG
     /// <summary>Test only: the in-memory store and its join check (null with the backend store), for the scenarios' routines.</summary>
@@ -225,9 +230,13 @@ public partial class TownServer : Node
         GD.Print($"{Tag} presence: snapshots every {presence.SnapshotIntervalTicks} ticks, view range {presence.ViewRange:0.#} m, spawn at "
             + $"({spawn.X:0.##}, {spawn.Y:0.##}, {spawn.Z:0.##})");
         _requests = new TownRequests(_joins, config.Requests);
-        _chat = new TownChat(_joins, _presence, _parties, config.Chat);
+        var registry = new PartyRegistry(config.Parties);
+        _chat = new TownChat(_joins, _presence, registry, config.Chat, log: line => GD.PushError($"{Tag} {line}"));
         GD.Print($"{Tag} chat: nearby range {_chat.Rules.Limits.NearbyRange:0.#} m, at most {_chat.Rules.Limits.MaxMessageChars} characters, "
             + $"{_chat.Rules.Limits.MaxPerWindow} lines per {_chat.Rules.Limits.RateWindowTicks} ticks");
+        _parties = new TownParties(_joins, registry, global::Ashgate.Characters.PlayerLifeData.Load(Tag), line => GD.PushError($"{Tag} {line}"));
+        _parties.RegisterCommands(_chat);
+        GD.Print($"{Tag} parties: up to {registry.Limits.MaxMembers} members, invites run out after {registry.Limits.InviteExpiryTicks} ticks");
 
         _log = new RefusedPacketLog(line => GD.Print($"{Tag} {line}"));
         _registry = new PeerRegistry(config.Limits, DataVersion.Current, _log);
@@ -267,6 +276,11 @@ public partial class TownServer : Node
         ApplyJoinEvents();
         if (_stopTick is null) SendPresence();
         _requests!.Update(_tick);
+        if (_tick % PartySweepTicks == 0)
+        {
+            _parties!.Update(_tick);
+            SendParties();
+        }
 
         foreach (var expiry in _registry.Expire(_tick))
         {
@@ -404,6 +418,8 @@ public partial class TownServer : Node
                     Send(joined.PeerId, _chat!.Setup);
                     AddPlayerNode(joined.Lease);
                     _presence!.Join(joined.Lease.PlayerId, joined.PeerId, joined.Result.CharacterName, _tick);
+                    _parties!.Joined(joined.Lease);
+                    SendParties();
                     break;
                 case JoinRefused refused:
                     Send(refused.PeerId, refused.Result);
@@ -424,6 +440,8 @@ public partial class TownServer : Node
                     GD.Print($"{Tag} player {departed.Lease.PlayerId} left the town; saving character {departed.Lease.CharacterId}");
                     _presence!.Leave(departed.Lease.PlayerId);
                     _chat!.Leave(departed.Lease.PlayerId);
+                    _parties!.Departed(departed.Lease.PlayerId, _tick);
+                    SendParties();
                     if (Players.GetNodeOrNull(TownPlayer.NodeName(departed.Lease.PlayerId)) is { } node)
                     {
                         Players.RemoveChild(node);
@@ -487,7 +505,15 @@ public partial class TownServer : Node
         else if (outcome.Message is PlayerRequestMessage request) Answer(id, request);
         // The server's own tick, never one from the client: the rules reset a sender's rate window on an earlier tick.
         else if (outcome.Message is ChatSendMessage line)
+        {
             foreach (var send in _chat!.Handle(id, line, _tick)) Send(send.PeerId, send.Message);
+            SendParties();
+        }
+        else if (outcome.Message is PartyCommandMessage command)
+        {
+            _parties!.Handle(id, command, _tick);
+            SendParties();
+        }
         // A goodbye is the player leaving; its connection closes after it.
         else if (outcome.Message is Disconnect) _joins!.Leave(id, _tick);
     }
@@ -563,7 +589,18 @@ public partial class TownServer : Node
         if (_requests!.Handle(id, request, _tick) is not { } answer) return;
         Send(id, answer.Result);
         if (answer.Items is { } items) Send(id, items);
-        if (answer.Skills is { } skills) Send(id, skills);
+        if (answer.Skills is { } skills)
+        {
+            Send(id, skills);
+            // A learned or reset passive can change max HP, which the party frame shows.
+            if (_joins!.LeaseOf(id) is { } lease) _parties!.Refresh(lease.PlayerId);
+            SendParties();
+        }
+    }
+
+    private void SendParties()
+    {
+        foreach (var send in _parties!.TakeSends()) Send(send.PeerId, send.Message);
     }
 
     /// <summary>The connection's remote IP address, or null when ENet doesn't hold it.</summary>

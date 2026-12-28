@@ -1,3 +1,4 @@
+using Ashgate.Combat.Progress;
 using Ashgate.Online.Parties;
 using Ashgate.Online.Protocol;
 
@@ -71,7 +72,34 @@ public class PartyMessageTests
     {
         var packet = Encode(new PartyStateMessage(2, 3, PartyPhase.Open, 0,
             [new PartyMemberEntry(3, "a", MemberPlace.Town, false, false), new PartyMemberEntry(4, "b", MemberPlace.Town, false, false)]));
-        packet[^1] = 2;
+        // The last member's ready flag, before its level (1 byte), HP and max HP (4 bytes each).
+        packet[^10] = 2;
+        Assert.Equal(RefusalReason.OutOfRange, MessageCodec.Decode(packet).Refusal);
+    }
+
+    [Fact]
+    public void Member_vitals_out_of_range_are_refused_both_ways()
+    {
+        static PartyStateMessage With(int level, int hp, int maxHp) => new(2, 3, PartyPhase.Open, 0,
+            [new PartyMemberEntry(3, "a", MemberPlace.Town, false, false, level, hp, maxHp), new PartyMemberEntry(4, "b", MemberPlace.Town, false, false)]);
+
+        Assert.Null(EncodeRefusal(With(LevelTuning.LevelCap, PartyWire.MaxHp, PartyWire.MaxHp)));
+        Assert.Null(EncodeRefusal(With(1, 0, 1)));
+        Assert.Equal(RefusalReason.OutOfRange, EncodeRefusal(With(0, 1, 1)));
+        Assert.Equal(RefusalReason.OutOfRange, EncodeRefusal(With(LevelTuning.LevelCap + 1, 1, 1)));
+        Assert.Equal(RefusalReason.OutOfRange, EncodeRefusal(With(1, 2, 1)));
+        Assert.Equal(RefusalReason.OutOfRange, EncodeRefusal(With(1, -1, 1)));
+        Assert.Equal(RefusalReason.OutOfRange, EncodeRefusal(With(1, 0, 0)));
+        Assert.Equal(RefusalReason.OutOfRange, EncodeRefusal(With(1, 1, PartyWire.MaxHp + 1)));
+
+        var decoded = MessageCodec.Decode(Encode(With(5, 120, 240)));
+        Assert.Equal(With(5, 120, 240), decoded.Message);
+
+        // The first member's HP (after its level byte) set above its max on the wire.
+        var packet = Encode(With(5, 120, 240));
+        var first = 1 + 8 + 8 + 1 + 8 + 1 + 8 + 2 + 1 + 1 + 1 + 1 + 1;
+        Assert.Equal(5, packet[first - 1]);
+        packet[first] = 0xF1;
         Assert.Equal(RefusalReason.OutOfRange, MessageCodec.Decode(packet).Refusal);
     }
 

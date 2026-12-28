@@ -1,0 +1,314 @@
+using Ashgate.Combat.Players;
+using Ashgate.Online.Chat;
+using Ashgate.Online.Parties;
+using Ashgate.Online.Protocol;
+using Ashgate.Online.Requests;
+
+namespace Ashgate.Online.Town;
+
+/// <summary>
+/// The town's parties: the players' party commands (<see cref="PartyCommandMessage"/> from the invite prompt, and <c>/invite</c>,
+/// <c>/leave</c>, <c>/remove</c>, <c>/accept</c>, <c>/decline</c> in chat) go to the <see cref="PartyRegistry"/> with the server's
+/// own tick, and what it decided goes out: the invite prompt to the invited player, a notice to everyone an event concerns, and
+/// the party's state (members, leader, levels and HP) to each member whose party changed. Only players with an online lease here
+/// are sent anything; a member on another process (a dungeon, from M8.5b) is skipped. Every method queues its messages for
+/// <see cref="TakeSends"/>. Driven from the server's main thread.
+/// Cost: an action scans its party (at most 8) and the pending invites; one state per changed member per action (estimate, unmeasured).
+/// </summary>
+public sealed class TownParties
+{
+    private readonly TownJoins _joins;
+    private readonly PlayerLifeTuning _life;
+    private readonly Action<string>? _log;
+    private readonly List<TownChatSend> _sends = [];
+    private readonly Dictionary<long, string> _names = [];
+    private readonly Dictionary<long, (int Level, int Hp, int MaxHp)> _vitals = [];
+    // Delivered invites by invited player, so a bare /accept knows which one and a newer connection gets its prompts again.
+    private readonly Dictionary<long, List<PartyInviteMessage>> _invitesTo = [];
+
+    /// <param name="life">The life tuning the members' max HP is figured from (its base HP; the level and passives add to it).</param>
+    /// <param name="mutes">The mutes the town's chat uses: a muted player's invite from the prompt is refused as on the chat.</param>
+    public TownParties(TownJoins joins, PartyRegistry registry, PlayerLifeTuning? life = null, Action<string>? log = null, IMuteLookup? mutes = null)
+    {
+        _joins = joins ?? throw new ArgumentNullException(nameof(joins));
+        Registry = registry ?? throw new ArgumentNullException(nameof(registry));
+        _life = (life ?? new PlayerLifeTuning()).Sanitized(out _);
+        _log = log;
+        _mutes = mutes;
+    }
+
+    private readonly IMuteLookup? _mutes;
+
+    public PartyRegistry Registry { get; }
+
+    /// <summary>Players with a name or vitals kept (those in town now): bounded by the town's leases.</summary>
+    public int KeptPlayers => _names.Count;
+
+    /// <summary>Registers the party commands on the town's chat. <c>/invite</c> is refused for a muted player; the rest never are, so a mute can't trap anyone in a party or an invite.</summary>
+    public void RegisterCommands(TownChat chat)
+    {
+        ArgumentNullException.ThrowIfNull(chat);
+        chat.Register("invite", InviteCommand);
+        chat.Register("leave", c => Run(c, PartyCommand.Leave, 0), allowWhenMuted: true);
+        chat.Register("remove", RemoveCommand, allowWhenMuted: true);
+        chat.Register("accept", c => AnswerCommand(c, accept: true), allowWhenMuted: true);
+        chat.Register("decline", c => AnswerCommand(c, accept: false), allowWhenMuted: true);
+    }
+
+    /// <summary>The messages queued since the last call, in order.</summary>
+    public IReadOnlyList<TownChatSend> TakeSends()
+    {
+        var taken = _sends.ToArray();
+        _sends.Clear();
+        return taken;
+    }
+
+    /// <summary>
+    /// A player joined (or a newer connection took over the lease): its name and vitals are kept, and a resumed player is sent its
+    /// party's state and its waiting invites again.
+    /// </summary>
+    public void Joined(TownLease lease)
+    {
+        ArgumentNullException.ThrowIfNull(lease);
+        _names[lease.PlayerId] = lease.Record.Name;
+        _vitals[lease.PlayerId] = VitalsOf(lease.Player);
+        if (lease.PeerId is not { } peer) return;
+        if (Registry.PartyIdOf(lease.PlayerId) != 0) _sends.Add(new TownChatSend(peer, StateOf(lease.PlayerId)));
+        foreach (var invite in _invitesTo.GetValueOrDefault(lease.PlayerId) ?? []) _sends.Add(new TownChatSend(peer, invite));
+    }
+
+    /// <summary>The player left the town: they leave their party and their invites go; then what was kept for them goes.</summary>
+    public void Departed(long playerId, long tick)
+    {
+        Registry.Disconnected(playerId, tick);
+        Drain();
+        _names.Remove(playerId);
+        _vitals.Remove(playerId);
+        _invitesTo.Remove(playerId);
+    }
+
+    /// <summary>Sweeps invites that ran out (each sends its notices).</summary>
+    public void Update(long tick)
+    {
+        Registry.Update(tick);
+        Drain();
+    }
+
+    /// <summary>
+    /// The player's level or max HP may have changed (a request learned or reset a passive): when it did and they are in a
+    /// party, every member is sent the new state.
+    /// </summary>
+    public void Refresh(long playerId)
+    {
+        if (OnlineLease(playerId) is not { } lease) return;
+        var now = VitalsOf(lease.Player);
+        if (_vitals.TryGetValue(playerId, out var before) && before == now) return;
+        _vitals[playerId] = now;
+        var party = Registry.PartyIdOf(playerId);
+        if (party != 0) SendStates(Registry.Roster(party));
+    }
+
+    /// <summary>
+    /// A party command from <paramref name="peerId"/>: the result goes back with the same sequence, then what it changed. A muted
+    /// player's invite is refused, as on the chat; a command that throws is logged and answered as failed, so the tick goes on.
+    /// </summary>
+    public void Handle(int peerId, PartyCommandMessage message, long tick)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        if (_joins.LeaseOf(peerId) is not { State: LeaseState.Online } lease || lease.PeerId != peerId) return;
+        var at = _sends.Count;
+        PartyRefusal refusal;
+        try
+        {
+            refusal = message.Command == PartyCommand.Invite && _mutes?.IsMuted(lease.PlayerId, tick) == true
+                ? PartyRefusal.Muted
+                : Apply(lease.PlayerId, message.Command, message.Target, tick);
+            Drain();
+        }
+        catch (Exception e)
+        {
+            _log?.Invoke($"party command {message.Command} from player {lease.PlayerId} failed: {e.GetType().Name}: {e.Message}");
+            refusal = PartyRefusal.Failed;
+        }
+        // The answer goes ahead of what the command changed.
+        _sends.Insert(at, new TownChatSend(peerId, new PartyCommandResultMessage(message.Sequence, message.Command, refusal)));
+    }
+
+    private PartyRefusal Apply(long player, PartyCommand command, long target, long tick) => command switch
+    {
+        // An invite to a player who isn't in town here (or doesn't exist) is refused like one in a dungeon.
+        PartyCommand.Invite => OnlineLease(target) is null ? PartyRefusal.TargetAway : Registry.Invite(player, target, tick),
+        PartyCommand.Accept => Registry.Accept(player, target, tick),
+        PartyCommand.Decline => Registry.Decline(player, target, tick),
+        PartyCommand.Leave => Registry.Leave(player, tick),
+        PartyCommand.Remove => Registry.Remove(player, target, tick),
+        PartyCommand.Ready => Registry.Answer(player, target, true, tick),
+        PartyCommand.NotNow => Registry.Answer(player, target, false, tick),
+        _ => PartyRefusal.NoInvite,
+    };
+
+    private IReadOnlyList<ChatDelivery> InviteCommand(ChatCommand c)
+    {
+        if (c.Arguments.Count == 0) return Line(c, PartyText.InviteUsage);
+        return OnlineLeaseNamed(c.Arguments[0]) is { } target
+            ? Run(c, PartyCommand.Invite, target.PlayerId)
+            : Line(c, PartyText.NotInTown(Shown(c.Arguments[0])));
+    }
+
+    private IReadOnlyList<ChatDelivery> RemoveCommand(ChatCommand c)
+    {
+        if (c.Arguments.Count == 0) return Line(c, PartyText.RemoveUsage);
+        // A member may be on another process, so the name is looked up among the party first.
+        var name = c.Arguments[0];
+        var party = Registry.PartyIdOf(c.SenderId);
+        var member = party == 0 ? 0 : Registry.Roster(party).FirstOrDefault(id => NameMatches(id, name));
+        if (member != 0) return Run(c, PartyCommand.Remove, member);
+        return OnlineLeaseNamed(name) is { } other ? Run(c, PartyCommand.Remove, other.PlayerId) : Line(c, PartyText.NotInTown(Shown(name)));
+    }
+
+    private IReadOnlyList<ChatDelivery> AnswerCommand(ChatCommand c, bool accept)
+    {
+        var command = accept ? PartyCommand.Accept : PartyCommand.Decline;
+        var waiting = _invitesTo.GetValueOrDefault(c.SenderId) ?? [];
+        if (c.Arguments.Count > 0)
+        {
+            var named = waiting.FirstOrDefault(i => string.Equals(i.InviterName, c.Arguments[0], StringComparison.OrdinalIgnoreCase));
+            return named is null ? Line(c, PartyText.Refusal(PartyRefusal.NoInvite)) : Run(c, command, named.Inviter);
+        }
+        return waiting.Count switch
+        {
+            0 => Line(c, PartyText.NoInviteToAnswer),
+            1 => Run(c, command, waiting[0].Inviter),
+            _ => Line(c, PartyText.NameWhich(c.Name)),
+        };
+    }
+
+    /// <summary>Runs a command typed in chat: a refusal is answered as a system line, what it changed goes out as for the prompt.</summary>
+    private IReadOnlyList<ChatDelivery> Run(ChatCommand c, PartyCommand command, long target)
+    {
+        var refusal = Apply(c.SenderId, command, target, c.Tick);
+        Drain();
+        return refusal == PartyRefusal.None ? [] : Line(c, PartyText.Refusal(refusal));
+    }
+
+    private static IReadOnlyList<ChatDelivery> Line(ChatCommand c, string text) => [ChatRules.SystemLine(c.SenderId, text)];
+
+    // Names come from the typed line: shown cut to a name's length, never longer.
+    private static string Shown(string name) => name.Length <= PartyWire.MaxNameBytes ? name : name[..PartyWire.MaxNameBytes];
+
+    private bool NameMatches(long player, string name) =>
+        _names.TryGetValue(player, out var known) && string.Equals(known, name, StringComparison.OrdinalIgnoreCase);
+
+    private TownLease? OnlineLeaseNamed(string name) =>
+        _joins.Leases.FirstOrDefault(l => l is { State: LeaseState.Online, PeerId: not null } && string.Equals(l.Record.Name, name, StringComparison.OrdinalIgnoreCase));
+
+    private TownLease? OnlineLease(long playerId) =>
+        _joins.Leases.FirstOrDefault(l => l is { State: LeaseState.Online, PeerId: not null } && l.PlayerId == playerId);
+
+    /// <summary>Turns the registry's events into the messages they cause.</summary>
+    private void Drain()
+    {
+        var changed = new List<long>();
+        foreach (var e in Registry.TakeEvents())
+        {
+            switch (e.Kind)
+            {
+                case PartyEventKind.InviteDelivered:
+                    var invite = new PartyInviteMessage(e.Other, NameOf(e.Other), e.ExpiresTick);
+                    if (!_invitesTo.TryGetValue(e.Player, out var list)) _invitesTo[e.Player] = list = [];
+                    list.RemoveAll(i => i.Inviter == e.Other);
+                    list.Add(invite);
+                    SendTo(e.Player, invite);
+                    Notify(e, e.Other);
+                    break;
+                case PartyEventKind.InviteHeld:
+                    Notify(e, e.Other);
+                    break;
+                case PartyEventKind.InviteDeclined or PartyEventKind.InviteExpired or PartyEventKind.InviteCancelled:
+                    ForgetInvite(e.Player, e.Other);
+                    Notify(e, e.Player, e.Other);
+                    break;
+                case PartyEventKind.Formed:
+                    changed.Add(e.Player);
+                    changed.AddRange(Registry.Roster(e.PartyId));
+                    break;
+                case PartyEventKind.Joined:
+                    ForgetInvite(e.Player, e.Other);
+                    changed.AddRange(Registry.Roster(e.PartyId));
+                    Notify(e, [.. Registry.Roster(e.PartyId)]);
+                    break;
+                case PartyEventKind.Left:
+                    changed.Add(e.Player);
+                    changed.AddRange(Registry.Roster(e.PartyId));
+                    Notify(e, [e.Player, .. Registry.Roster(e.PartyId)]);
+                    break;
+                case PartyEventKind.Dissolved:
+                    changed.Add(e.Player);
+                    Notify(e, e.Player);
+                    break;
+                default:
+                    // The lead, the ready check and the start, drops and returns: the members are told, a solo start's player alone.
+                    var roster = e.PartyId != 0 ? Registry.Roster(e.PartyId) : (IReadOnlyList<long>)[e.Player];
+                    changed.AddRange(roster);
+                    Notify(e, [.. roster]);
+                    break;
+            }
+        }
+        // Invite events change no party: only membership, the lead and the start send states.
+        SendStates(changed);
+    }
+
+    private void ForgetInvite(long invitee, long inviter)
+    {
+        if (!_invitesTo.TryGetValue(invitee, out var list)) return;
+        list.RemoveAll(i => i.Inviter == inviter);
+        if (list.Count == 0) _invitesTo.Remove(invitee);
+    }
+
+    private void Notify(PartyEvent e, params long[] recipients)
+    {
+        var notice = new PartyNoticeMessage(e.Kind, e.Reason, e.Player, e.Player == 0 ? "" : NameOf(e.Player),
+            e.Other, e.Other == 0 ? "" : NameOf(e.Other), e.StartId);
+        foreach (var id in recipients.Distinct()) SendTo(id, notice);
+    }
+
+    private void SendStates(IEnumerable<long> players)
+    {
+        foreach (var id in players.Distinct()) SendTo(id, StateOf(id));
+    }
+
+    private PartyStateMessage StateOf(long player)
+    {
+        var party = Registry.PartyIdOf(player);
+        if (party == 0) return new PartyStateMessage(0, 0, PartyPhase.Open, 0, []);
+        var phase = Registry.PhaseOf(party);
+        var members = Registry.Members(party).Select(m =>
+        {
+            var (level, hp, maxHp) = _vitals.GetValueOrDefault(m.Player, (1, 1, 1));
+            return new PartyMemberEntry(m.Player, NameOf(m.Player), m.Place, m.Dropped, m.Ready, level, hp, maxHp);
+        }).ToList();
+        return new PartyStateMessage(party, Registry.LeaderOf(party), phase, phase == PartyPhase.Open ? 0 : Registry.StartIdOf(player), members);
+    }
+
+    private void SendTo(long player, IMessage message)
+    {
+        if (OnlineLease(player) is { PeerId: { } peer }) _sends.Add(new TownChatSend(peer, message));
+    }
+
+    // Every player in a party or an invite joined here, so a missing name is a bug: logged, and shown as the id.
+    private string NameOf(long player)
+    {
+        if (_names.TryGetValue(player, out var name)) return name;
+        _log?.Invoke($"party: no name kept for player {player}");
+        return $"#{player}";
+    }
+
+    /// <summary>In town nobody takes damage, so HP is the max: the life tuning's base plus the level's and the learned passives' bonus.</summary>
+    private (int Level, int Hp, int MaxHp) VitalsOf(ServerPlayer player)
+    {
+        var life = new PlayerLife(0, _life);
+        life.SetMaxHpBonus(player.Level.MaxHpBonus);
+        life.SetPassiveMaxHp(player.Tree.Passives.MaxHp);
+        return (player.Level.Level, life.MaxHp, life.MaxHp);
+    }
+}

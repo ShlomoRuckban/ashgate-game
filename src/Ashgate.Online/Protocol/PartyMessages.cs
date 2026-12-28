@@ -167,7 +167,7 @@ public sealed record PartyStateMessage(long PartyId, long Leader, PartyPhase Pha
 /// <summary>
 /// A party event a client is told about (a member joined or left, the lead passed, an invite was declined, a start was cancelled
 /// and by whom). <paramref name="Other"/> is 0 with an empty name when the event has no second player; <paramref name="Player"/> is
-/// 0 with an empty name only for a start the server cancelled (<see cref="PartyReason.StartFailed"/>). <paramref name="StartId"/>
+/// 0 with an empty name only for a start the server cancelled (<see cref="PartyRegistry.IsServerReason"/>). <paramref name="StartId"/>
 /// names the ready check or start for its events (the client answers a ready check with it), otherwise 0.
 /// </summary>
 public sealed record PartyNoticeMessage(PartyEventKind Event, PartyReason Reason, long Player, string PlayerName, long Other, string OtherName, long StartId = 0) : IMessage
@@ -176,7 +176,7 @@ public sealed record PartyNoticeMessage(PartyEventKind Event, PartyReason Reason
 
     public MessageKind Kind => MessageKind.PartyNotice;
 
-    private static bool ByServer(PartyEventKind kind, PartyReason reason) => kind == PartyEventKind.StartCancelled && reason == PartyReason.StartFailed;
+    private static bool ByServer(PartyEventKind kind, PartyReason reason) => kind == PartyEventKind.StartCancelled && PartyRegistry.IsServerReason(reason);
 
     private static bool Valid(PartyEventKind kind, PartyReason reason, long player, string playerName, long other, string otherName) =>
         (player >= 1 ? playerName.Length > 0 : player == 0 && playerName.Length == 0 && ByServer(kind, reason))
@@ -201,5 +201,32 @@ public sealed record PartyNoticeMessage(PartyEventKind Event, PartyReason Reason
             || !r.Text(0, PartyWire.MaxNameBytes, out var otherName) || !r.I64(out var startId)) return null;
         if (!Valid(kind, reason, player, name, other, otherName) || startId < 0) { r.Fail(RefusalReason.OutOfRange); return null; }
         return new PartyNoticeMessage(kind, reason, player, name, other, otherName, startId);
+    }
+}
+
+/// <summary>
+/// Everyone in start <paramref name="StartId"/> is ready: the launch comes <paramref name="Ticks"/> server ticks after this was sent
+/// (1 to <see cref="PartyLimits.MaxStartCountdownTicks"/>), unless the start is cancelled first.
+/// </summary>
+public sealed record PartyCountdownMessage(long StartId, int Ticks) : IMessage
+{
+    public const int MaxBytes = 1 + 8 + 4;
+
+    public MessageKind Kind => MessageKind.PartyCountdown;
+
+    private static bool Valid(long startId, int ticks) => startId >= 1 && ticks >= 1 && ticks <= PartyLimits.MaxStartCountdownTicks;
+
+    public void Write(PacketWriter w)
+    {
+        if (!Valid(StartId, Ticks)) w.Fail(RefusalReason.OutOfRange);
+        w.I64(StartId);
+        w.I32(Ticks);
+    }
+
+    public static IMessage? Read(PacketReader r)
+    {
+        if (!r.I64(out var startId) || !r.I32(out var ticks)) return null;
+        if (!Valid(startId, ticks)) { r.Fail(RefusalReason.OutOfRange); return null; }
+        return new PartyCountdownMessage(startId, ticks);
     }
 }

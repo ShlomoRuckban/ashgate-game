@@ -24,6 +24,12 @@ public sealed record PartyLimits
     public const int MaxCommandBudget = 600;
     public const int DefaultCommandBudgetTicks = MpTuning.TicksPerSecond;
     public const int MaxCommandBudgetTicks = 60 * MpTuning.TicksPerSecond;
+    /// <summary>5 s (estimate, plan assumption 6).</summary>
+    public const int DefaultStartCountdownTicks = 5 * MpTuning.TicksPerSecond;
+    public const int MaxStartCountdownTicks = 60 * MpTuning.TicksPerSecond;
+    /// <summary>15 s (<c>SaveSettleSeconds</c>, estimate, plan assumption 6).</summary>
+    public const int DefaultStartSettleTicks = 15 * MpTuning.TicksPerSecond;
+    public const int MaxStartSettleTicks = 5 * 60 * MpTuning.TicksPerSecond;
 
     /// <summary>Members a party holds at most, the leader included; at least 2.</summary>
     public int MaxMembers { get; init; } = DefaultMaxMembers;
@@ -50,6 +56,12 @@ public sealed record PartyLimits
     /// <summary>The length of one command budget window.</summary>
     public int CommandBudgetTicks { get; init; } = DefaultCommandBudgetTicks;
 
+    /// <summary>Ticks from everyone ready to the launch (the countdown the members see).</summary>
+    public int StartCountdownTicks { get; init; } = DefaultStartCountdownTicks;
+
+    /// <summary>Ticks the launch waits for every member's save to settle before it cancels the start.</summary>
+    public int StartSettleTicks { get; init; } = DefaultStartSettleTicks;
+
     public PartyLimits Sanitized() => new()
     {
         MaxMembers = MaxMembers < 2 ? DefaultMaxMembers : Math.Min(MaxMembers, MaxMaxMembers),
@@ -59,6 +71,8 @@ public sealed record PartyLimits
         MaxPendingInvites = Clamp(MaxPendingInvites, DefaultMaxPendingInvites, MaxMaxPendingInvites),
         CommandBudget = Clamp(CommandBudget, DefaultCommandBudget, MaxCommandBudget),
         CommandBudgetTicks = Clamp(CommandBudgetTicks, DefaultCommandBudgetTicks, MaxCommandBudgetTicks),
+        StartCountdownTicks = Clamp(StartCountdownTicks, DefaultStartCountdownTicks, MaxStartCountdownTicks),
+        StartSettleTicks = Clamp(StartSettleTicks, DefaultStartSettleTicks, MaxStartSettleTicks),
     };
 
     private static int Clamp(int value, int fallback, int max) => value < 1 ? fallback : Math.Min(value, max);

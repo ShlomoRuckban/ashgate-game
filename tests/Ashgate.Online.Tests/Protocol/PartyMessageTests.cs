@@ -19,7 +19,8 @@ public class PartyMessageTests
     {
         var party = MessageCatalog.Protocol.Types.Where(t => (byte)t.Kind is >= 30 and <= 39).ToList();
         Assert.Equal(
-            [MessageKind.PartyCommand, MessageKind.PartyCommandResult, MessageKind.PartyInvite, MessageKind.PartyState, MessageKind.PartyNotice],
+            [MessageKind.PartyCommand, MessageKind.PartyCommandResult, MessageKind.PartyInvite, MessageKind.PartyState, MessageKind.PartyNotice,
+             MessageKind.PartyCountdown],
             party.Select(t => t.Kind).Order());
         Assert.Equal([MessageKind.PartyCommand], party.Where(t => t.ClientMaySend).Select(t => t.Kind));
     }
@@ -128,6 +129,32 @@ public class PartyMessageTests
         var packet = Encode(new PartyStateMessage(2, 3, PartyPhase.Open, 0, two));
         packet[18] = 7;
         Assert.Equal(RefusalReason.OutOfRange, MessageCodec.Decode(packet).Refusal);
+    }
+
+    [Theory]
+    [InlineData(0, 300)]
+    [InlineData(-1, 300)]
+    [InlineData(4, 0)]
+    [InlineData(4, -5)]
+    [InlineData(4, PartyLimits.MaxStartCountdownTicks + 1)]
+    public void A_countdown_without_a_start_or_with_a_length_out_of_range_is_refused_both_ways(long startId, int ticks)
+    {
+        Assert.Equal(RefusalReason.OutOfRange, EncodeRefusal(new PartyCountdownMessage(startId, ticks)));
+
+        // Kind byte, then the start id (8 bytes), then the ticks (4 bytes).
+        var packet = Encode(new PartyCountdownMessage(4, 300));
+        BitConverter.GetBytes(startId).CopyTo(packet, 1);
+        BitConverter.GetBytes(ticks).CopyTo(packet, 9);
+        Assert.Equal(RefusalReason.OutOfRange, MessageCodec.Decode(packet).Refusal);
+    }
+
+    [Theory]
+    [InlineData(PartyReason.SavesNotSettled)]
+    [InlineData(PartyReason.DungeonUnavailable)]
+    public void A_start_the_server_cancelled_for_its_own_reasons_names_no_player(PartyReason reason)
+    {
+        Assert.Null(EncodeRefusal(new PartyNoticeMessage(PartyEventKind.StartCancelled, reason, 0, "", 0, "", 3)));
+        Assert.Equal(RefusalReason.OutOfRange, EncodeRefusal(new PartyNoticeMessage(PartyEventKind.Left, reason, 0, "", 0, "")));
     }
 
     [Fact]

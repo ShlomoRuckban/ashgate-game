@@ -69,9 +69,10 @@ public abstract class TownJoinScenario : OnlineScenario
 
     /// <summary>
     /// Asks the routine <paramref name="command"/> (built when the step runs) until its answer passes <paramref name="accept"/>,
-    /// asking again after each other answer.
+    /// asking again after each other answer, for up to <paramref name="seconds"/> of real time.
     /// </summary>
-    protected ScenarioScript WaitRoutine(ScenarioScript s, int frame, Func<string> command, Func<string, bool> accept, string description)
+    protected ScenarioScript WaitRoutine(ScenarioScript s, int frame, Func<string> command, Func<string, bool> accept, string description,
+        double seconds = NetSeconds)
     {
         var mark = -1;
         return s.WaitUntil(frame, description, _ =>
@@ -85,7 +86,7 @@ public abstract class TownJoinScenario : OnlineScenario
             if (accept(reply)) return true;
             mark = AskRoutine(server, text);
             return false;
-        }, NetSeconds);
+        }, seconds);
     }
 
     protected ScenarioScript WaitLeases(ScenarioScript s, int frame, string expected, string description) =>

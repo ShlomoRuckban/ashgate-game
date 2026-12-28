@@ -32,6 +32,10 @@ internal static class PartySamples
         new PartyNoticeMessage(PartyEventKind.InviteDeclined, PartyReason.None, 9, "Ash", 3, "Rook"),
         new PartyNoticeMessage(PartyEventKind.StartCancelled, PartyReason.StartFailed, 0, "", 0, "", 4),
         new PartyNoticeMessage(PartyEventKind.ReadyCheckOpened, PartyReason.None, 3, "Rook", 0, "", 5),
+        new PartyNoticeMessage(PartyEventKind.StartCancelled, PartyReason.SavesNotSettled, 0, "", 0, "", 6),
+        new PartyNoticeMessage(PartyEventKind.StartCancelled, PartyReason.DungeonUnavailable, 0, "", 0, "", 7),
+        new PartyCountdownMessage(1, 1),
+        new PartyCountdownMessage(9, 300),
     ];
 
     public static IMessage[] Largest =>
@@ -43,5 +47,6 @@ internal static class PartySamples
             [.. Enumerable.Range(1, PartyLimits.MaxMaxMembers).Select(i => new PartyMemberEntry(i, LongName, MemberPlace.Dungeon, true, true,
                 Combat.Progress.LevelTuning.LevelCap, PartyWire.MaxHp, PartyWire.MaxHp))]),
         new PartyNoticeMessage(PartyEventKind.ReturnedToTown, PartyReason.JoinedParty, long.MaxValue, LongName, long.MaxValue, LongName, long.MaxValue),
+        new PartyCountdownMessage(long.MaxValue, PartyLimits.MaxStartCountdownTicks),
     ];
 }

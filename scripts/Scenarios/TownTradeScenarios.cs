@@ -102,6 +102,10 @@ public abstract class TownTradeScenario : EnterWorldScenario
         SkillWindowBench.Press(Trade(ctx).BagButton(slot) ?? throw new ScenarioFailure($"the trade window has no bag button for item {id} (slot {slot})"));
     }
 
+    /// <summary>Waits out the moment Lock and Confirm stay off after the partner's offer changed.</summary>
+    protected static ScenarioScript LockFree(ScenarioScript s, int frame) =>
+        s.WaitUntil(frame, "Lock is no longer held off after the partner's last change", ctx => !Trade(ctx).LockHeld, NetSeconds);
+
     protected long BotItem(int slot) => Bot?.OwnItems?.Bag.FirstOrDefault(b => b.Slot == slot)?.Item.Id ?? throw new ScenarioFailure($"the bot holds nothing in slot {slot}");
 
     protected static string Ids(string reply) => reply.StartsWith("ok ", StringComparison.Ordinal) ? reply[3..] : "";
@@ -144,6 +148,7 @@ public abstract class TownTradeSwapBase : TownTradeScenario
             .WaitUntil(14, "the game's window shows both offers", ctx =>
                 Trade(ctx).View is { Mine: [{ } m], Theirs: [{ } t] } && m.Id == _stones && t.Id == _gear, NetSeconds);
         Shot(s, 15, "both_offers");
+        LockFree(s, 15);
         s.At(15, ctx => SkillWindowBench.Press(Trade(ctx).LockButton), "the game presses Lock")
             .Check(15, "the bot locks", _ => Bot!.SendTradeAction(TradeAction.Lock, 0, BotView!.OfferRevision))
             .WaitUntil(15, "both sides are locked on the game's window and Confirm is enabled", ctx =>
@@ -304,67 +309,89 @@ public sealed class TownTradeOfferedEnhanceScenario : TownTradeScenario
 }
 
 /// <summary>
-/// A swap after a lock shows: Bo (two identical boots) offers the first pair against Ana's stones and both lock; Bo takes it
-/// back and offers the second pair. Ana's window shows the change note, and the new pair's line is marked new, so it differs
-/// from the first pair's; each line names the item's rarity in text, tooltip and colour. Ana's own lock clears the note and mark.
+/// Offer changes show. Bo holds two identical boots and gloves; Ana offers her stones. Right after Bo offers the first boots
+/// (nobody locked), Lock is held off and a press sends nothing. Bo adds the gloves and both lock; each line names the item's
+/// rarity in text, tooltip and colour. Bo takes the gloves back: the note names them. Bo then offers the second boots: their
+/// line is marked new, so it differs from the first pair's, and the note still names the gloves. Ana's own lock clears the
+/// note and the mark.
 /// </summary>
 public sealed class TownTradeOfferChangedScenario : TownTradeScenario
 {
     private const string Token = "token_trade_changed_bo";
-    private long _first, _second;
-    private string _firstLine = "";
+    private long _first, _second, _gloves;
+    private int _actions;
+    private string _firstLine = "", _glovesLine = "";
 
     public override string Name => "town_trade_offer_changed";
 
     public override void Build(ScenarioScript s)
     {
         SetUpAndLogIn(s, "ana", "Ana", 5, 0, extra: $"{TownWindowBench.Stone}:5");
-        SeedBot(s, Token, 0, $"{TownWindowBench.Boots}:1,{TownWindowBench.Boots}:1");
+        SeedBot(s, Token, 0, $"{TownWindowBench.Boots}:1,{TownWindowBench.Boots}:1,{TownWindowBench.Gloves}:1");
         EnterTown(s, 4);
         AddBot(s, Token, 2);
         s.At(9, _ =>
         {
             _first = BotItem(0);
             _second = BotItem(1);
-        }, "note the two boots' ids");
+            _gloves = BotItem(2);
+        }, "note the boots' and the gloves' ids");
         Open(s, 10);
         s.At(13, ctx => OfferFromBag(ctx, TownWindowBench.IdOf(TownWindowBench.Stone)), "Ana offers her stones")
             .WaitUntil(13, "the bot sees the stones", _ => BotView is { Theirs.Count: 1 }, NetSeconds)
             .Check(14, "the bot offers the first boots", _ => Bot!.SendTradeAction(TradeAction.Offer, _first, BotView!.OfferRevision))
             .WaitUntil(14, "Ana sees the first boots", ctx => Trade(ctx).TheirsLabel(_first) is not null, NetSeconds)
-            .At(15, ctx => SkillWindowBench.Press(Trade(ctx).LockButton), "Ana locks")
-            .Check(15, "the bot locks", _ => Bot!.SendTradeAction(TradeAction.Lock, 0, BotView!.OfferRevision))
-            .WaitUntil(15, "both are locked", ctx => Trade(ctx).View is { MineLocked: true, TheirsLocked: true }, NetSeconds)
-            .At(16, ctx =>
+            .Check(15, "with nobody locked, Lock is held off right after Bo's offer", ctx => Trade(ctx).LockHeld && Trade(ctx).LockButton.Disabled)
+            .At(15, ctx =>
+            {
+                _actions = Trade(ctx).ActionsSent;
+                SkillWindowBench.Press(Trade(ctx).LockButton);
+            }, "Ana presses Lock at once")
+            .Check(16, "the press sent nothing", ctx => Trade(ctx).ActionsSent == _actions && Trade(ctx).View is { MineLocked: false })
+            .Check(16, "the bot offers its gloves", _ => Bot!.SendTradeAction(TradeAction.Offer, _gloves, BotView!.OfferRevision))
+            .WaitUntil(16, "Ana sees the gloves", ctx => Trade(ctx).TheirsLabel(_gloves) is not null, NetSeconds);
+        LockFree(s, 17);
+        s.At(17, ctx => SkillWindowBench.Press(Trade(ctx).LockButton), "Ana locks")
+            .Check(17, "the bot locks", _ => Bot!.SendTradeAction(TradeAction.Lock, 0, BotView!.OfferRevision))
+            .WaitUntil(17, "both are locked", ctx => Trade(ctx).View is { MineLocked: true, TheirsLocked: true }, NetSeconds)
+            .At(18, ctx =>
             {
                 var label = Trade(ctx).TheirsLabel(_first)!;
                 _firstLine = label.Text;
+                _glovesLine = Trade(ctx).TheirsLabel(_gloves)!.Text;
                 var data = TownWindowBench.Data(TownWindowBench.Boots);
                 var rarity = Bot!.OwnItems!.Bag[0].Item.Rarity;
-                ctx.Log($"first line '{_firstLine}', tooltip '{label.TooltipText}'");
+                ctx.Log($"first line '{_firstLine}', tooltip '{label.TooltipText}', gloves '{_glovesLine}'");
                 if (!_firstLine.Contains($"{data.Name} ({rarity})", StringComparison.Ordinal) || !label.TooltipText.Contains($"({rarity})", StringComparison.Ordinal)
                     || label.GetThemeColor("font_color") != InventoryWindow.RarityColor(rarity))
                     ScenarioContext.Fail("the partner's line doesn't show the rarity in its text, tooltip and colour");
                 if (Trade(ctx).OfferNote.Text != "") ScenarioContext.Fail($"a note shows before any change: '{Trade(ctx).OfferNote.Text}'");
             }, "the first boots' line names its rarity, and no note shows")
-            .Check(17, "the bot takes the first boots back", _ => Bot!.SendTradeAction(TradeAction.Withdraw, _first, BotView!.OfferRevision))
-            .WaitUntil(17, "Ana's window is unlocked with nothing from Bo", ctx => Trade(ctx).View is { Theirs.Count: 0, MineLocked: false, TheirsLocked: false }, NetSeconds)
-            .Check(18, "the bot offers the second boots", _ => Bot!.SendTradeAction(TradeAction.Offer, _second, BotView!.OfferRevision))
-            .WaitUntil(18, "Ana sees the second boots", ctx => Trade(ctx).TheirsLabel(_second) is not null, NetSeconds)
-            .Check(19, "the second boots' line is marked new and differs from the first's, and the change note shows", ctx =>
+            .Check(19, "the bot takes the gloves back", _ => Bot!.SendTradeAction(TradeAction.Withdraw, _gloves, BotView!.OfferRevision))
+            .WaitUntil(19, "Ana's window is unlocked with only the first boots from Bo", ctx =>
+                Trade(ctx).View is { Theirs: [{ } t], MineLocked: false, TheirsLocked: false } && t.Id == _first, NetSeconds)
+            .Check(20, "the note names the gloves taken back", ctx =>
+            {
+                ctx.Log($"note '{Trade(ctx).OfferNote.Text}'");
+                return Trade(ctx).OfferNote.Text == TradeText.OfferChanged(BotName, [_glovesLine]) && Trade(ctx).OfferNote.IsVisibleInTree();
+            })
+            .Check(20, "the bot offers the second boots", _ => Bot!.SendTradeAction(TradeAction.Offer, _second, BotView!.OfferRevision))
+            .WaitUntil(20, "Ana sees the second boots", ctx => Trade(ctx).TheirsLabel(_second) is not null, NetSeconds)
+            .Check(21, "the second boots' line is marked new and differs from the first's, and the note still names the gloves", ctx =>
             {
                 ctx.Log($"second line '{Trade(ctx).TheirsLabel(_second)!.Text}', note '{Trade(ctx).OfferNote.Text}'");
                 return Trade(ctx).TheirsLabel(_second)!.Text is var line && line != _firstLine && line.EndsWith(" · new", StringComparison.Ordinal)
-                    && Trade(ctx).OfferNote.Text == TradeText.OfferChanged(BotName) && Trade(ctx).OfferNote.IsVisibleInTree();
+                    && Trade(ctx).OfferNote.Text == TradeText.OfferChanged(BotName, [_glovesLine]);
             })
-            .Screenshot(20, "offer_changed")
-            .At(20, ctx => SkillWindowBench.Press(Trade(ctx).LockButton), "Ana locks again")
-            .WaitUntil(20, "Ana's lock cleared the note and the mark", ctx =>
+            .Screenshot(22, "offer_changed");
+        LockFree(s, 22);
+        s.At(22, ctx => SkillWindowBench.Press(Trade(ctx).LockButton), "Ana locks again")
+            .WaitUntil(22, "Ana's lock cleared the note and the mark", ctx =>
                 Trade(ctx).View is { MineLocked: true } && Trade(ctx).OfferNote.Text == "" && Trade(ctx).TheirsLabel(_second)?.Text == _firstLine, NetSeconds)
-            .At(21, ctx => SkillWindowBench.Press(Trade(ctx).CancelButton), "cancel the trade")
-            .WaitUntil(21, "the trade ended for the bot", _ => BotEnded is { Reason: TradeEnd.Cancelled }, NetSeconds)
-            .At(22, _ => Bot?.QueueFree(), "close the bot")
-            .End(23);
+            .At(23, ctx => SkillWindowBench.Press(Trade(ctx).CancelButton), "cancel the trade")
+            .WaitUntil(23, "the trade ended for the bot", _ => BotEnded is { Reason: TradeEnd.Cancelled }, NetSeconds)
+            .At(24, _ => Bot?.QueueFree(), "close the bot")
+            .End(25);
     }
 }
 
@@ -470,6 +497,60 @@ public sealed class TownTradeOpensOverWindowsScenario : TownTradeScenario
             .WaitUntil(21, "the trade ended for the bot", _ => BotEnded is { Reason: TradeEnd.Cancelled }, NetSeconds)
             .At(22, _ => Bot?.QueueFree(), "close the bot")
             .End(23);
+    }
+}
+
+/// <summary>
+/// Prompts draw over the item windows and survive a refused accept. With Ana's inventory open, Bo asks: the prompt shows
+/// above the inventory (its own layer over the window's, the two overlapping), counting down from the town's request
+/// timeout (set to 10 s here). Bo is moved 6 m away (the start range is 5 m) and Ana accepts: the out-of-range line shows and the prompt is back.
+/// Bo is moved back to 2 m and Ana accepts again: the trade opens.
+/// </summary>
+public sealed class TownTradeRefusedAcceptScenario : TownTradeScenario
+{
+    private const string Token = "token_trade_refused_bo";
+    // A town request timeout other than the default, so the prompt's countdown shows it follows the town's.
+    private const int TimeoutTicks = 600;
+    private const double TimeoutSeconds = TimeoutTicks / (double)Ashgate.Combat.Players.MpTuning.TicksPerSecond;
+
+    public override string Name => "town_trade_refused_accept";
+
+    public override void Build(ScenarioScript s)
+    {
+        SetUpAndLogIn(s, "ana", "Ana", 5, 0, extra: $"{TownWindowBench.Stone}:5",
+            config: $$"""{ "port": {port}, "store": "memory", "trade_request_timeout_ticks": {{TimeoutTicks}} }""");
+        SeedBot(s, Token, 1);
+        EnterTown(s, 4);
+        AddBot(s, Token, 2);
+        s.At(10, ctx => InventoryBench.Window(ctx).Open(), "Ana opens the inventory")
+            .Check(11, "the inventory is open", ctx => InventoryWindow.IsOpenIn(ctx.Tree))
+            .Check(11, "the bot sends /trade Ana", _ => Bot!.SendChat(ChatChannel.Nearby, $"/{TownTrades.CommandName} Ana"))
+            .WaitUntil(11, "Ana's prompt shows", ctx => Trade(ctx).PromptButton(BotName, true) is not null && Trade(ctx).PromptPanel.IsVisibleInTree(), NetSeconds)
+            .Check(12, "the prompt draws above the inventory it overlaps, counting down from the town's timeout", ctx =>
+            {
+                var inventory = InventoryBench.Window(ctx);
+                Rect2 prompt = Trade(ctx).PromptPanel.GetGlobalRect(), window = inventory.Panel.GetGlobalRect();
+                var layer = Trade(ctx).PromptPanel.GetCanvasLayerNode()?.Layer ?? Trade(ctx).Layer;
+                var left = Trade(ctx).Prompts.Single(p => p.Name == BotName).SecondsLeft;
+                ctx.Log($"prompt {prompt} on layer {layer}; inventory {window} on layer {inventory.Layer}; {left:0.00} s left");
+                return InventoryWindow.IsOpenIn(ctx.Tree) && prompt.Intersects(window) && layer > inventory.Layer
+                    && left <= TimeoutSeconds && left > TimeoutSeconds - 2;
+            })
+            .Screenshot(13, "prompt_over_inventory");
+        Place(s, 13, 6, "6 m");
+        s.At(14, ctx => SkillWindowBench.Press(Trade(ctx).PromptButton(BotName, true)!), "Ana accepts")
+            .WaitUntil(14, "the out-of-range line shows and the prompt is back", ctx =>
+                ChatBench.Shows(ctx, ChatChannel.System, "", Trade(ctx).RefusalText(TradeRefusal.OutOfRange))
+                && Trade(ctx).PromptButton(BotName, true) is not null && Trade(ctx).View is null, NetSeconds)
+            .Check(15, "no trade opened for the bot", _ => BotView is null)
+            .Screenshot(16, "accept_refused");
+        Place(s, 16, 2, "2 m");
+        s.At(17, ctx => SkillWindowBench.Press(Trade(ctx).PromptButton(BotName, true)!), "Ana accepts again")
+            .WaitUntil(17, "the trade opened on both sides", ctx => Trade(ctx) is { IsOpen: true, View.PartnerName: BotName } && BotView is not null, NetSeconds)
+            .At(18, ctx => SkillWindowBench.Press(Trade(ctx).CancelButton), "cancel the trade")
+            .WaitUntil(18, "the trade ended for the bot", _ => BotEnded is { Reason: TradeEnd.Cancelled }, NetSeconds)
+            .At(19, _ => Bot?.QueueFree(), "close the bot")
+            .End(20);
     }
 }
 

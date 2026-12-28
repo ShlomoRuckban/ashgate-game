@@ -66,6 +66,9 @@ public sealed record ServerConfig
     /// <summary>The chat limits (length, rate, nearby range), sanitized.</summary>
     public Chat.ChatLimits Chat { get; init; } = new();
 
+    /// <summary>The trade limits (ranges, request timeout, cooldowns, offer size, action rate), sanitized.</summary>
+    public Trading.TradeLimits Trade { get; init; } = new();
+
     /// <summary>
     /// The boot warning for a build that can't add sessions to the in-memory store (only debug builds can), so every
     /// join would be refused; null when there is nothing to warn about.
@@ -114,13 +117,21 @@ public static class ServerConfigReader
     public const string ChatLinesPerWindow = "chat_lines_per_window";
     public const string ChatWindowTicks = "chat_window_ticks";
     public const string ChatNearbyRange = "chat_nearby_range";
+    public const string TradeRange = "trade_range";
+    public const string TradeKeepRange = "trade_keep_range";
+    public const string TradeMaxOfferItems = "trade_max_offer_items";
+    public const string TradeRequestTimeoutTicks = "trade_request_timeout_ticks";
+    public const string TradeDeclineCooldownTicks = "trade_decline_cooldown_ticks";
+    public const string TradePromptCooldownTicks = "trade_prompt_cooldown_ticks";
+    public const string TradeActionsPerSecond = "trade_actions_per_second";
 
     private static readonly string[] Known =
     [
         Port, BindAddress, BackendUrl, KeyFile, Store, MaxPeers, HandshakeTimeoutTicks, LeavingTimeoutTicks,
         SpareConnections, StopFlushTicks, CloseWaitMs, SaveFirstResendDelayTicks, SaveMaxResendDelayTicks, SaveAlertAfterTries,
         SaveShutdownTimeoutTicks, IdStartRetryTicks, SaveChangeIntervalTicks, MaxPendingJoins, JoinsPerAddress, JoinWindowTicks,
-        MaxRequestsPerSecond, ChatMaxChars, ChatLinesPerWindow, ChatWindowTicks, ChatNearbyRange,
+        MaxRequestsPerSecond, ChatMaxChars, ChatLinesPerWindow, ChatWindowTicks, ChatNearbyRange, TradeRange, TradeKeepRange,
+        TradeMaxOfferItems, TradeRequestTimeoutTicks, TradeDeclineCooldownTicks, TradePromptCooldownTicks, TradeActionsPerSecond,
     ];
 
     /// <summary>
@@ -260,11 +271,35 @@ public static class ServerConfigReader
             Note(ChatWindowTicks, rawChat.RateWindowTicks, chat.RateWindowTicks);
             Note(ChatNearbyRange, chatRange, (int)chat.NearbyRange);
 
+            // The ranges are whole metres, as the chat's.
+            var rawTrade = new Trading.TradeLimits();
+            if (!ReadInt(root, TradeRange, source, notes, out var tradeRange, (int)rawTrade.Range, out error)) return Fail(error);
+            if (!ReadInt(root, TradeKeepRange, source, notes, out var keepRange, (int)rawTrade.KeepRange, out error)) return Fail(error);
+            if (!ReadInt(root, TradeMaxOfferItems, source, notes, out var offerItems, rawTrade.MaxOfferItems, out error)) return Fail(error);
+            if (!ReadInt(root, TradeRequestTimeoutTicks, source, notes, out var requestTimeout, rawTrade.RequestTimeoutTicks, out error)) return Fail(error);
+            if (!ReadInt(root, TradeDeclineCooldownTicks, source, notes, out var declineCooldown, rawTrade.DeclineCooldownTicks, out error)) return Fail(error);
+            if (!ReadInt(root, TradePromptCooldownTicks, source, notes, out var promptCooldown, rawTrade.PromptCooldownTicks, out error)) return Fail(error);
+            if (!ReadInt(root, TradeActionsPerSecond, source, notes, out var tradeActions, rawTrade.MaxActionsPerSecond, out error)) return Fail(error);
+            rawTrade = new Trading.TradeLimits
+            {
+                Range = tradeRange, KeepRange = keepRange, MaxOfferItems = offerItems, RequestTimeoutTicks = requestTimeout,
+                DeclineCooldownTicks = declineCooldown, PromptCooldownTicks = promptCooldown, MaxActionsPerSecond = tradeActions,
+            };
+            var trade = rawTrade.Sanitized();
+            Note(TradeRange, tradeRange, (int)trade.Range);
+            Note(TradeKeepRange, keepRange, (int)trade.KeepRange);
+            Note(TradeMaxOfferItems, rawTrade.MaxOfferItems, trade.MaxOfferItems);
+            Note(TradeRequestTimeoutTicks, rawTrade.RequestTimeoutTicks, trade.RequestTimeoutTicks);
+            Note(TradeDeclineCooldownTicks, rawTrade.DeclineCooldownTicks, trade.DeclineCooldownTicks);
+            Note(TradePromptCooldownTicks, rawTrade.PromptCooldownTicks, trade.PromptCooldownTicks);
+            Note(TradeActionsPerSecond, rawTrade.MaxActionsPerSecond, trade.MaxActionsPerSecond);
+
             return new ServerConfigResult(new ServerConfig
             {
                 Joins = joins,
                 Requests = requests,
                 Chat = chat,
+                Trade = trade,
                 Port = port,
                 BindAddress = bind!,
                 BackendUrl = url,

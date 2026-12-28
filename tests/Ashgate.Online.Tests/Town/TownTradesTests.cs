@@ -169,7 +169,7 @@ public class TownTradesTests
         var chat = w.Say(0, "/trade hero1");
 
         Assert.Contains(chat, s => s.PeerId == World.Peer(0) && IsSystemLine(s, TownTrades.SentText("Hero1")));
-        Assert.Equal([new TradeAskedMessage("Hero0")], w.To<IMessage>(1));
+        Assert.Equal([new TradeAskedMessage("Hero0", TradeLimits.DefaultRequestTimeoutTicks)], w.To<IMessage>(1));
         Assert.Empty(w.To<IMessage>(0));
     }
 
@@ -190,8 +190,8 @@ public class TownTradesTests
         w.Run();
         w.Say(0, "/trade Hero2");
 
-        Assert.Equal([new TradeAskedMessage("Hero0"), new TradeWithdrawnMessage("Hero0")], w.To<IMessage>(1));
-        Assert.Equal([new TradeAskedMessage("Hero0")], w.To<IMessage>(2));
+        Assert.Equal([new TradeAskedMessage("Hero0", TradeLimits.DefaultRequestTimeoutTicks), new TradeWithdrawnMessage("Hero0")], w.To<IMessage>(1));
+        Assert.Equal([new TradeAskedMessage("Hero0", TradeLimits.DefaultRequestTimeoutTicks)], w.To<IMessage>(2));
         Assert.True(w.Sent.FindIndex(s => s.Message is TradeWithdrawnMessage) < w.Sent.FindLastIndex(s => s.Message is TradeAskedMessage));
     }
 
@@ -203,8 +203,26 @@ public class TownTradesTests
         w.Trades.Leave(w.PlayerOf(0));
         w.Take();
 
-        Assert.Equal([new TradeAskedMessage("Hero0"), new TradeWithdrawnMessage("Hero0")], w.To<IMessage>(1));
+        Assert.Equal([new TradeAskedMessage("Hero0", TradeLimits.DefaultRequestTimeoutTicks), new TradeWithdrawnMessage("Hero0")], w.To<IMessage>(1));
         Assert.Equal(0, w.Trades.Prompts);
+    }
+
+    [Fact]
+    public void A_refused_accept_of_a_request_that_still_waits_prompts_again_with_the_time_left()
+    {
+        using var w = new World();
+        var asked = w.Town.Tick;
+        w.Say(0, "/trade Hero1");
+        w.Run(60);
+        w.Place(1, 7);
+        w.Answer(1, "Hero0", true);
+
+        Assert.Equal(TradeRefusal.OutOfRange, w.To<TradeRefusedMessage>(1).Single().Reason);
+        var left = TradeLimits.DefaultRequestTimeoutTicks - (int)(w.Town.Tick - asked);
+        Assert.True(left < TradeLimits.DefaultRequestTimeoutTicks);
+        Assert.Equal(new TradeAskedMessage("Hero0", left), w.To<TradeAskedMessage>(1).Last());
+        Assert.Equal(2, w.To<TradeAskedMessage>(1).Count());
+        Assert.Empty(w.To<TradeWithdrawnMessage>(1));
     }
 
     [Fact]
@@ -212,6 +230,7 @@ public class TownTradesTests
     {
         using var w = new World(limits: new TradeLimits { RequestTimeoutTicks = 120 });
         w.Say(0, "/trade Hero1");
+        Assert.Equal([new TradeAskedMessage("Hero0", 120)], w.To<TradeAskedMessage>(1));
         w.Run(120);
         Assert.Empty(w.To<TradeWithdrawnMessage>(1));
         w.Run(2);
@@ -403,7 +422,7 @@ public class TownTradesTests
         w.Run();
         var chat = w.SayFrom(9, "/trade Hero1");
         Assert.Contains(chat, s => s.PeerId == 9 && IsSystemLine(s, TownTrades.SentText("Hero1")));
-        Assert.Equal(new TradeAskedMessage("Hero0"), w.To<TradeAskedMessage>(1).Last());
+        Assert.Equal(new TradeAskedMessage("Hero0", TradeLimits.DefaultRequestTimeoutTicks), w.To<TradeAskedMessage>(1).Last());
     }
 
     [Fact]

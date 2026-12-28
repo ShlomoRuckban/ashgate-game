@@ -39,16 +39,29 @@ public sealed record TradeRequestMessage(string Name) : IMessage
     public static IMessage? Read(PacketReader r) => r.Text(1, TradeWire.MaxNameBytes, out var name) ? new TradeRequestMessage(name) : null;
 }
 
-/// <summary>The player with this character name asks this client's player to trade.</summary>
-public sealed record TradeAskedMessage(string FromName) : IMessage
+/// <summary>
+/// The player with this character name asks this client's player to trade; the request waits <see cref="TicksLeft"/> more
+/// server ticks for an answer (the server's request timeout, less the time it already waited).
+/// </summary>
+public sealed record TradeAskedMessage(string FromName, int TicksLeft) : IMessage
 {
-    public const int MaxBytes = 1 + 2 + TradeWire.MaxNameBytes;
+    public const int MaxBytes = 1 + 2 + TradeWire.MaxNameBytes + 4;
 
     public MessageKind Kind => MessageKind.TradeAsked;
 
-    public void Write(PacketWriter w) => w.Text(FromName, 1, TradeWire.MaxNameBytes);
+    public void Write(PacketWriter w)
+    {
+        if (TicksLeft is < 0 or > TradeLimits.MaxRequestTimeoutTicks) w.Fail(RefusalReason.OutOfRange);
+        w.Text(FromName, 1, TradeWire.MaxNameBytes);
+        w.I32(TicksLeft);
+    }
 
-    public static IMessage? Read(PacketReader r) => r.Text(1, TradeWire.MaxNameBytes, out var name) ? new TradeAskedMessage(name) : null;
+    public static IMessage? Read(PacketReader r)
+    {
+        if (!r.Text(1, TradeWire.MaxNameBytes, out var name) || !r.I32(out var ticks)) return null;
+        if (ticks is < 0 or > TradeLimits.MaxRequestTimeoutTicks) { r.Fail(RefusalReason.OutOfRange); return null; }
+        return new TradeAskedMessage(name, ticks);
+    }
 }
 
 /// <summary>The player accepts or turns down the request from the player with this character name.</summary>

@@ -230,8 +230,11 @@ public partial class TownServer : Node
             + $"({spawn.X:0.##}, {spawn.Y:0.##}, {spawn.Z:0.##})");
         _requests = new TownRequests(_joins, config.Requests);
         _chat = new TownChat(_joins, _presence, _parties, config.Chat, line => GD.Print($"{Tag} {line}"));
-        _trades = new TownTrades(_joins, _presence, LootSession.Current, log: line => GD.Print($"{Tag} {line}"));
+        _trades = new TownTrades(_joins, _presence, LootSession.Current, config.Trade, line => GD.Print($"{Tag} {line}"));
         _trades.Register(_chat.Rules.Commands);
+        var trade = _trades.Rules.Limits;
+        GD.Print($"{Tag} trade: range {trade.Range:0.#} m (kept to {trade.KeepRange:0.#} m), at most {trade.MaxOfferItems} items offered, requests wait "
+            + $"{trade.RequestTimeoutTicks} ticks, {trade.MaxActionsPerSecond} actions per second");
         GD.Print($"{Tag} chat: nearby range {_chat.Rules.Limits.NearbyRange:0.#} m, at most {_chat.Rules.Limits.MaxMessageChars} characters, "
             + $"{_chat.Rules.Limits.MaxPerWindow} lines per {_chat.Rules.Limits.RateWindowTicks} ticks");
 

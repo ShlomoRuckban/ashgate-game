@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Ashgate.Characters;
 using Ashgate.Combat.Items;
+using Ashgate.Combat.Players;
 using Ashgate.Controls;
 using Ashgate.Online;
 using Ashgate.Online.Protocol;
@@ -23,11 +24,14 @@ public partial class TradeWindow : GatedPanel
 {
     public const string Group = "trade_window";
 
-    /// <summary>How long a prompt shows without an answer: the trade rules' request timeout.</summary>
-    public const double PromptSeconds = TradeLimits.DefaultRequestTimeoutTicks / 60.0;
-
     /// <summary>Prompts shown at once; an older one goes for a newer.</summary>
     public const int MaxPrompts = 4;
+
+    /// <summary>Lock and Confirm stay off this long after the partner's offer changed, so a click aimed at the old offer can't land.</summary>
+    public const double LockDelaySeconds = 1.0;
+
+    /// <summary>The prompts' own layer: over the item and skill windows (86) and the chat (87), under the system menu (90).</summary>
+    public const int PromptLayer = 88;
 
     private const float PanelWidth = 760f;
     private static readonly Color Dim = new(0.6f, 0.6f, 0.65f);
@@ -41,19 +45,25 @@ public partial class TradeWindow : GatedPanel
     private readonly List<Prompt> _prompts = [];
     private readonly Dictionary<int, Button> _bagButtons = [];
     private readonly HashSet<long> _changed = [];
+    private readonly List<ItemInstance> _takenBack = [];
+    private readonly CanvasLayer _promptLayer = new() { Name = "PromptLayer", Layer = PromptLayer };
     private ClientConnection? _connection;
     private bool _cancelling;
     private bool _waitNoted;
+    private double _sinceTheirChange = double.MaxValue;
     private (TradeViewMessage?, PlayerItems?, int) _shown;
     private int _promptsShown = -1;
 
-    /// <summary>A request waiting for this player's answer: who asked, and how long the prompt still shows.</summary>
-    public sealed class Prompt(string name)
+    /// <summary>A request waiting for this player's answer: who asked, and how long the prompt still shows (the server's time left).</summary>
+    public sealed class Prompt(string name, double seconds)
     {
         public string Name { get; } = name;
 
-        public double SecondsLeft { get; set; } = PromptSeconds;
+        public double SecondsLeft { get; set; } = seconds;
     }
+
+    /// <summary>Whether Lock and Confirm are held off because the partner's offer just changed.</summary>
+    public bool LockHeld => _sinceTheirChange < LockDelaySeconds;
 
     public PanelContainer Panel { get; } = new() { Name = "Panel", MouseFilter = Control.MouseFilterEnum.Stop };
 
@@ -139,9 +149,13 @@ public partial class TradeWindow : GatedPanel
             _prompts[i].SecondsLeft -= delta;
             if (_prompts[i].SecondsLeft <= 0) _prompts.RemoveAt(i);
         }
+        if (_sinceTheirChange < LockDelaySeconds) _sinceTheirChange += delta;
         ShowPrompts();
         if (!IsOpen && View is not null) OpenWhenFree();
-        if (IsOpen) Refresh();
+        if (!IsOpen || View is not { } view) return;
+        Refresh();
+        LockButton.Disabled = view.MineLocked || LockHeld;
+        ConfirmButton.Disabled = !(view.MineLocked && view.TheirsLocked) || view.MineConfirmed || LockHeld;
     }
 
     // The window draws under the menus, so it never opens under one that holds the keys: the item and skill windows close
@@ -161,25 +175,36 @@ public partial class TradeWindow : GatedPanel
         Open();
     }
 
-    // Marks the partner's items that came in after a side had locked (a withdraw and a new offer both count) until this
-    // player locks again.
+    // Any change to the partner's offer holds Lock and Confirm off for a moment. After a side had locked, the window also
+    // marks what came in and names what was taken back, until this player locks again.
     private void NoteChanges(TradeViewMessage? before, TradeViewMessage view)
     {
         if (before is null || (view.MineLocked && !before.MineLocked))
         {
             _changed.Clear();
+            _takenBack.Clear();
             OfferNote.Text = "";
-            if (before is null) return;
+            if (before is null)
+            {
+                _sinceTheirChange = double.MaxValue;
+                return;
+            }
         }
         var old = before.Theirs.Select(i => i.Id).ToHashSet();
-        var differs = view.Theirs.Count != before.Theirs.Count || view.Theirs.Any(i => !old.Contains(i.Id));
-        if (differs && (before.MineLocked || before.TheirsLocked || OfferNote.Text.Length > 0))
+        var now = view.Theirs.Select(i => i.Id).ToHashSet();
+        if (!old.SetEquals(now)) _sinceTheirChange = 0;
+        if (!old.SetEquals(now) && (before.MineLocked || before.TheirsLocked || OfferNote.Text.Length > 0))
         {
             foreach (var item in view.Theirs)
                 if (!old.Contains(item.Id)) _changed.Add(item.Id);
-            OfferNote.Text = TradeText.OfferChanged(view.PartnerName);
+            foreach (var item in before.Theirs)
+                if (!now.Contains(item.Id) && _takenBack.All(t => t.Id != item.Id)) _takenBack.Add(item);
+            _takenBack.RemoveAll(t => now.Contains(t.Id));
+            var catalog = Items?.Inventory.Catalog;
+            OfferNote.Text = TradeText.OfferChanged(view.PartnerName,
+                [.. _takenBack.Select(t => catalog is null ? t.DefinitionId : Line(catalog, t))]);
         }
-        _changed.IntersectWith(view.Theirs.Select(i => i.Id));
+        _changed.IntersectWith(now);
     }
 
     /// <summary>Accepts the request from <paramref name="name"/>; the window opens when the town sends the trade.</summary>
@@ -204,9 +229,15 @@ public partial class TradeWindow : GatedPanel
     /// <summary>Takes item <paramref name="itemId"/> back out of the offer.</summary>
     public void Withdraw(long itemId) => Act(TradeAction.Withdraw, itemId);
 
-    public void LockOffer() => Act(TradeAction.Lock, 0);
+    public void LockOffer()
+    {
+        if (!LockHeld) Act(TradeAction.Lock, 0);
+    }
 
-    public void ConfirmOffer() => Act(TradeAction.Confirm, 0);
+    public void ConfirmOffer()
+    {
+        if (!LockHeld) Act(TradeAction.Confirm, 0);
+    }
 
     /// <summary>Cancels the trade and closes the window at once; the town's end follows.</summary>
     public void CancelTrade()
@@ -249,6 +280,8 @@ public partial class TradeWindow : GatedPanel
         _cancelling = false;
         _waitNoted = false;
         _changed.Clear();
+        _takenBack.Clear();
+        _sinceTheirChange = double.MaxValue;
         OfferNote.Text = "";
         _prompts.Clear();
         Message.Text = "";
@@ -263,7 +296,7 @@ public partial class TradeWindow : GatedPanel
         {
             case TradeAskedMessage asked:
                 _prompts.RemoveAll(p => p.Name == asked.FromName);
-                _prompts.Add(new Prompt(asked.FromName));
+                _prompts.Add(new Prompt(asked.FromName, asked.TicksLeft / (double)MpTuning.TicksPerSecond));
                 if (_prompts.Count > MaxPrompts) _prompts.RemoveAt(0);
                 ChatWindow.SystemLine(GetTree(), TradeText.Asked(asked.FromName));
                 ShowPrompts();
@@ -293,6 +326,8 @@ public partial class TradeWindow : GatedPanel
                 _cancelling = false;
                 _waitNoted = false;
                 _changed.Clear();
+                _takenBack.Clear();
+                _sinceTheirChange = double.MaxValue;
                 OfferNote.Text = "";
                 Message.Text = "";
                 Close();
@@ -526,6 +561,7 @@ public partial class TradeWindow : GatedPanel
         });
         _promptBox.AddThemeConstantOverride("separation", 6);
         PromptPanel.AddChild(_promptBox);
-        AddChild(PromptPanel);
+        _promptLayer.AddChild(PromptPanel);
+        AddChild(_promptLayer);
     }
 }

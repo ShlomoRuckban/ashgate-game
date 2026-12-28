@@ -100,7 +100,7 @@ public sealed class TownTrades
         }
         if (result.Repeat) return [ChatRules.SystemLine(from.PlayerId, RepeatText(to.Record.Name))];
         _prompts[from.PlayerId] = (to.PlayerId, from.Record.Name);
-        Send(to, new TradeAskedMessage(from.Record.Name));
+        Send(to, new TradeAskedMessage(from.Record.Name, Rules.Limits.RequestTimeoutTicks));
         return [ChatRules.SystemLine(from.PlayerId, SentText(to.Record.Name))];
     }
 
@@ -117,7 +117,14 @@ public sealed class TownTrades
         if (message.Accept)
         {
             var result = Rules.Accept(Trader(lease), asker.PlayerId, Context(tick));
-            if (!result.Done) Send(lease, new TradeRefusedMessage(result.Refusal));
+            if (!result.Done)
+            {
+                Send(lease, new TradeRefusedMessage(result.Refusal));
+                // The client dropped its prompt on answering; a request that still waits gets it back, with the time it has left.
+                if (Rules.RequestFrom(asker.PlayerId) is { } waiting && waiting.To.PlayerId == lease.PlayerId)
+                    Send(lease, new TradeAskedMessage(asker.Record.Name,
+                        (int)Math.Clamp(Rules.Limits.RequestTimeoutTicks - (tick - waiting.Tick), 0, Rules.Limits.RequestTimeoutTicks)));
+            }
             Reconcile();
             if (result is { Done: true, Trade: { } trade }) Views(trade);
             return;

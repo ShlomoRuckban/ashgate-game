@@ -384,7 +384,7 @@ public sealed class OnlineRawCommandFloodScenario : OnlineScenario
             .Check(5, "the server logged the handshake timeout or the leaving timeout", _ =>
                 _server!.LineWith("HandshakeTimeout") is not null || _server.LineWith("LeavingTimeout") is not null
                     ? true
-                    : throw new ScenarioFailure($"refusal lines: {string.Join(" | ", _server.Lines.Where(l => l.Contains("[online]")))}"))
+                    : throw new ScenarioFailure($"refusal lines: {string.Join(" | ", _server.Lines.Where(l => l.Contains("[online]") && !l.Contains("[online] data trace:")))}"))
             .At(5, ctx =>
             {
                 _client = AddClient(ctx, "Client");

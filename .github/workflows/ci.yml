@@ -56,6 +56,9 @@ jobs:
       - name: Import project
         run: ~/godot/godot --headless --path . --import
       - name: Run scenarios
+        # Each process logs every data file before its load, so a GC handle error there names the file.
+        env:
+          ASHGATE_TRACE_DATA_FILES: '1'
         run: GODOT=~/godot/godot tools/run-scenarios.sh
 
   # The solo freeze search, apart so it runs alongside build-test: once per advanced branch, without and with the

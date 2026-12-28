@@ -66,16 +66,23 @@ public static class DataVersion
     internal static IEnumerable<string> Files() => ListTres(DataDir);
 #endif
 
+    /// <summary>Set to <c>1</c> to log each data file before its load (CI's scenario step sets it).</summary>
+    public const string TraceVariable = "ASHGATE_TRACE_DATA_FILES";
+
     private static DataVersionBuilder Compute()
     {
+        // On standard error, like engine errors, so a GC handle error lands right after the file that hit it.
+        var trace = System.Environment.GetEnvironmentVariable(TraceVariable) == "1";
         var builder = new DataVersionBuilder();
         foreach (var path in ListTres(DataDir))
         {
+            if (trace) GD.PrintErr($"[online] data trace: loading {path}");
             // Not from the cache: a cached resource whose C# wrapper was collected can come back empty or with its class
             // defaults. Other files it references still come from the cache, so those must stay kept by their loaders.
             var resource = ResourceLoader.Load(path, "", ResourceLoader.CacheMode.Ignore);
             if (resource is null)
             {
+                if (trace) GD.PrintErr($"[online] data trace: {path} gave no resource");
                 // Still part of the version: a client missing a file must not match a server that has it.
                 builder.Add(path, "(not loadable)");
                 continue;
@@ -85,6 +92,7 @@ public static class DataVersion
             Write(resource, text, 0);
             builder.Add(path, text.ToString());
         }
+        if (trace) GD.PrintErr($"[online] data trace: done, {builder.Count} files");
         return builder;
     }
 

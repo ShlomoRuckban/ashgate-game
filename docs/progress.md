@@ -53,6 +53,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 - **Agent record** (the orchestrator fills this in):
   - Round 1 (ac22181): test-runner PASS on logs (CI run 52232962696 running at the time); plan-reviewer READY, 2 should-fix (wire invite skips the mute; prompt path not guarded) + 3 lows; designer 1 should-fix (party line sent on nearby after the party ends mid-typing) + 9 lows, fixed in b831cd4. Lows on #257.
   - Round 2 (1b5c21c): test-runner PASS on logs; plan-reviewer READY, 2 lows; designer no should-fix, 8 lows. Lows on #257.
+  - pr-reviewer round 1 (8f2d4d4): REQUEST CHANGES, paperwork only (Next up line); fixed in 67ecdd5.
 - **Screenshots:** rendered windowed by the orchestrator on 1b5c21c: `docs/screenshots/m8.4b-*.png` (6).
 
 ## 2026-12-28: M8 fourteenth task chat handover

@@ -11,8 +11,8 @@ namespace Ashgate.Online.Town;
 /// <c>/leave</c>, <c>/remove</c>, <c>/accept</c>, <c>/decline</c> in chat) go to the <see cref="PartyRegistry"/> with the server's
 /// own tick, and what it decided goes out: the invite prompt to the invited player, a notice to everyone an event concerns, and
 /// the party's state (members, leader, levels and HP) to each member whose party changed. Only players with an online lease here
-/// are sent anything; a member on another process (a dungeon, from M8.5b) is skipped. Every method queues its messages for
-/// <see cref="TakeSends"/>. Driven from the server's main thread.
+/// are sent anything; a member on another process (a dungeon) is skipped. The archway's ready check, the freeze and the countdown
+/// run through <see cref="Starts"/>. Every method queues its messages for <see cref="TakeSends"/>. Driven from the server's main thread.
 /// Cost: an action scans its party (at most 8) and the pending invites; one state per changed member per action (estimate, unmeasured).
 /// </summary>
 public sealed class TownParties
@@ -35,11 +35,34 @@ public sealed class TownParties
         _life = (life ?? new PlayerLifeTuning()).Sanitized(out _);
         _log = log;
         _mutes = mutes;
+        Starts = new TownStarts(joins, registry, SendTo);
     }
 
     private readonly IMuteLookup? _mutes;
 
     public PartyRegistry Registry { get; }
+
+    /// <summary>The dungeon starts: the archway, the freeze, the countdown and the launch's saves.</summary>
+    public TownStarts Starts { get; }
+
+    /// <summary>
+    /// <paramref name="playerId"/>'s server pose is in the archway's trigger or not: walking in opens the ready check, and a player
+    /// who may not open one is told why with a system line.
+    /// </summary>
+    public void Archway(long playerId, bool inside, long tick)
+    {
+        var refusal = Starts.Archway(playerId, inside, tick);
+        Drain(tick);
+        if (refusal != PartyRefusal.None) SendTo(playerId, new ChatLineMessage(ChatChannel.System, "", PartyText.Refusal(refusal)));
+    }
+
+    /// <summary>Every server tick: runs the starts' countdowns and launches (nothing to do without a start).</summary>
+    public void Tick(long tick)
+    {
+        if (Starts.Running == 0) return;
+        Starts.Update(tick);
+        Drain(tick);
+    }
 
     /// <summary>Players with a name or vitals kept (those in town now): bounded by the town's leases.</summary>
     public int KeptPlayers => _names.Count;
@@ -64,16 +87,19 @@ public sealed class TownParties
     }
 
     /// <summary>
-    /// A player joined (or a newer connection took over the lease): its name and vitals are kept, and a resumed player is sent its
-    /// party's state and its waiting invites again.
+    /// A player joined (or a newer connection took over the lease, <paramref name="resumed"/>): its name and vitals are kept, and a
+    /// resumed player is sent its party's state and its waiting invites again. The replaced connection ended, so a start it was in
+    /// is cancelled as its disconnect would (<see cref="PartyRegistry.Replaced"/>): everyone thaws and the new connection gets the notice.
     /// </summary>
-    public void Joined(TownLease lease)
+    public void Joined(TownLease lease, bool resumed, long tick)
     {
         ArgumentNullException.ThrowIfNull(lease);
         _names[lease.PlayerId] = lease.Record.Name;
         _vitals[lease.PlayerId] = VitalsOf(lease.Player);
         if (lease.PeerId is not { } peer) return;
-        if (Registry.PartyIdOf(lease.PlayerId) != 0) _sends.Add(new TownChatSend(peer, StateOf(lease.PlayerId)));
+        // The cancel's drain sends the notice and the party's states, this player's among them.
+        if (resumed && Registry.Replaced(lease.PlayerId, tick)) Drain(tick);
+        else if (Registry.PartyIdOf(lease.PlayerId) != 0) _sends.Add(new TownChatSend(peer, StateOf(lease.PlayerId)));
         foreach (var invite in _invitesTo.GetValueOrDefault(lease.PlayerId) ?? []) _sends.Add(new TownChatSend(peer, invite));
     }
 
@@ -81,7 +107,8 @@ public sealed class TownParties
     public void Departed(long playerId, long tick)
     {
         Registry.Disconnected(playerId, tick);
-        Drain();
+        Starts.Departed(playerId);
+        Drain(tick);
         _names.Remove(playerId);
         _vitals.Remove(playerId);
         _invitesTo.Remove(playerId);
@@ -91,7 +118,7 @@ public sealed class TownParties
     public void Update(long tick)
     {
         Registry.Update(tick);
-        Drain();
+        Drain(tick);
     }
 
     /// <summary>
@@ -123,7 +150,7 @@ public sealed class TownParties
             refusal = message.Command == PartyCommand.Invite && _mutes?.IsMuted(lease.PlayerId, tick) == true
                 ? PartyRefusal.Muted
                 : Apply(lease.PlayerId, message.Command, message.Target, tick);
-            Drain();
+            Drain(tick);
         }
         catch (Exception e)
         {
@@ -187,7 +214,7 @@ public sealed class TownParties
     private IReadOnlyList<ChatDelivery> Run(ChatCommand c, PartyCommand command, long target)
     {
         var refusal = Apply(c.SenderId, command, target, c.Tick);
-        Drain();
+        Drain(c.Tick);
         return refusal == PartyRefusal.None ? [] : Line(c, PartyText.Refusal(refusal));
     }
 
@@ -205,12 +232,17 @@ public sealed class TownParties
     private TownLease? OnlineLease(long playerId) =>
         _joins.Leases.FirstOrDefault(l => l is { State: LeaseState.Online, PeerId: not null } && l.PlayerId == playerId);
 
-    /// <summary>Turns the registry's events into the messages they cause.</summary>
-    private void Drain()
+    /// <summary>Turns the registry's events into the messages they cause, and hands the start events to <see cref="Starts"/>.</summary>
+    private void Drain(long tick)
     {
         var changed = new List<long>();
         foreach (var e in Registry.TakeEvents())
         {
+            // A start's end goes to everyone it froze: the party may be gone already (its last member left), and a server's cancel
+            // of a solo start names no player.
+            var started = e.Kind is PartyEventKind.StartCancelled or PartyEventKind.HandedOff ? Starts.FrozenOf(e.StartId) : [];
+            // The freeze comes before the notice goes out, so nothing the player sends after reading it gets through.
+            Starts.Observe(e, tick);
             switch (e.Kind)
             {
                 case PartyEventKind.InviteDelivered:
@@ -248,9 +280,9 @@ public sealed class TownParties
                     break;
                 default:
                     // The lead, the ready check and the start, drops and returns: the members are told, a solo start's player alone.
-                    var roster = e.PartyId != 0 ? Registry.Roster(e.PartyId) : (IReadOnlyList<long>)[e.Player];
+                    var roster = (e.PartyId != 0 ? Registry.Roster(e.PartyId) : [e.Player]).Union(started).Where(p => p != 0).ToArray();
                     changed.AddRange(roster);
-                    Notify(e, [.. roster]);
+                    Notify(e, roster);
                     break;
             }
         }

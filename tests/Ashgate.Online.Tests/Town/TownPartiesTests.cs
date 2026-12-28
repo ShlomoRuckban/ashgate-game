@@ -38,7 +38,7 @@ public class TownPartiesTests
             foreach (var joined in Town.Events.OfType<PlayerJoined>())
             {
                 Presence.Join(joined.Lease.PlayerId, joined.PeerId, joined.Result.CharacterName, Town.Tick);
-                Parties.Joined(joined.Lease);
+                Parties.Joined(joined.Lease, joined.Resumed, Town.Tick);
             }
             Assert.Empty(Parties.TakeSends());
         }
@@ -276,8 +276,8 @@ public class TownPartiesTests
         w.Form(1);
         w.Say(3, "/invite Cy");
 
-        w.Parties.Joined(w.Town.Joins.LeaseOf(World.Peer(1))!);
-        w.Parties.Joined(w.Town.Joins.LeaseOf(World.Peer(2))!);
+        w.Parties.Joined(w.Town.Joins.LeaseOf(World.Peer(1))!, resumed: true, w.Town.Tick);
+        w.Parties.Joined(w.Town.Joins.LeaseOf(World.Peer(2))!, resumed: true, w.Town.Tick);
         var sends = w.Parties.TakeSends();
 
         Assert.Equal(["Ana", "Bo"], Assert.Single(To<PartyStateMessage>(sends, 1)).Members.Select(m => m.Name));

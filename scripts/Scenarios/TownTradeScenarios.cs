@@ -486,6 +486,75 @@ public sealed class TownTradeFromPartyFrameScenario : TownTradeScenario
 }
 
 /// <summary>
+/// Trade prompts and the party invite share the top of the screen: Cy and Di ask Ana with <c>/trade Ana</c>, then Bartholomew
+/// invites her. At 1152x648 the party prompt lies clear of the trade prompts and of every control in them that takes a click
+/// (a rect check, not a real click). Ana accepts from the party prompt; Bartholomew's row shows his whole lead mark.
+/// </summary>
+public sealed class TownTradePromptsWithPartyInviteScenario : EnterWorldScenario
+{
+    private readonly PartyBot _leader = new("Bartholomew"), _cy = new("Cy"), _di = new("Di");
+
+    public override string Name => "town_trade_prompts_with_party_invite";
+
+    private static PartyHud Hud(ScenarioContext ctx) => PartyHud.In(ctx.Tree) ?? throw new ScenarioSetupError("no party HUD autoload");
+
+    private static TradeWindow Trade(ScenarioContext ctx) => TradeWindow.In(ctx.Tree) ?? throw new ScenarioSetupError("no trade window autoload");
+
+    public override void Build(ScenarioScript s)
+    {
+        SetUpAndLogIn(s, "ana", "Ana", 3, 0);
+        var bots = new[] { _leader, _cy, _di };
+        foreach (var bot in bots) Seed(s, 3, bot.Name.ToLowerInvariant(), bot.Token, bot.Name, 4, 0, id => bot.Character = id);
+        EnterTown(s, 4);
+        var frame = 5;
+        foreach (var bot in bots)
+        {
+            s.At(frame, ctx => bot.Connect(ctx, Server!.Port), $"connect {bot.Name}")
+                .WaitUntil(frame, $"{bot.Name} is welcomed", _ => bot.Connection!.Status == ConnectionStatus.Connected, NetSeconds, setup: true);
+            Join(s, frame + 1, () => bot.Connection!, bot.Token, () => bot.Character);
+            s.Check(frame + 1, $"{bot.Name} joined the town", _ => bot.Connection!.JoinResult is { Joined: true });
+            frame += 2;
+        }
+        s.At(11, _ =>
+            {
+                _cy.Say($"/{TownTrades.CommandName} Ana");
+                _di.Say($"/{TownTrades.CommandName} Ana");
+            }, "Cy and Di ask Ana to trade")
+            .WaitUntil(11, "Ana shows both trade prompts", ctx => Trade(ctx).Prompts.Count == 2 && Trade(ctx).PromptPanel.IsVisibleInTree(), NetSeconds)
+            .At(12, _ => _leader.Say("/invite Ana"), "Bartholomew invites Ana")
+            .WaitUntil(12, "Ana's party prompt shows", ctx => Hud(ctx).View.Invites.Count > 0 && Hud(ctx).Prompt.IsVisibleInTree(), NetSeconds)
+            .At(13, ChatBench.RequireDefaultScreen, "the screen is the default 1152x648")
+            .Check(14, "the party prompt and its Accept lie clear of the trade prompts and everything in them that takes a click", ctx =>
+            {
+                Rect2 party = Hud(ctx).Prompt.GetGlobalRect(), accept = Hud(ctx).AcceptButton.GetGlobalRect(), trade = Trade(ctx).PromptPanel.GetGlobalRect();
+                var clickable = new[] { Trade(ctx).PromptPanel }.Concat(Trade(ctx).PromptPanel.FindChildren("*", "Control", true, false).OfType<Control>())
+                    .Where(c => c.IsVisibleInTree() && c.MouseFilter != Control.MouseFilterEnum.Ignore).ToList();
+                ctx.Log($"party prompt {party}, accept {accept}; trade prompts {trade}; clickable {string.Join("; ", clickable.Select(c => $"{c.Name} {c.GetGlobalRect()}"))}");
+                return !party.Intersects(trade) && clickable.All(c => !c.GetGlobalRect().Intersects(party));
+            })
+            .Screenshot(15, "trade_prompts_with_invite")
+            .At(15, ctx => SkillWindowBench.Press(Hud(ctx).AcceptButton), "Ana accepts the invite")
+            .WaitUntil(15, "Ana's frame shows Bartholomew leading", ctx => Hud(ctx).View.InParty && Hud(ctx).View.State.Leader == _leader.Id
+                && Hud(ctx).RowTexts.Count == 1, NetSeconds)
+            .Check(16, "Bartholomew's row shows his whole lead mark", ctx =>
+            {
+                var name = Hud(ctx).Frame.FindChildren("Name", "Label", true, false).OfType<Label>().First();
+                var width = name.GetThemeFont("font").GetStringSize(name.Text, HorizontalAlignment.Left, -1, name.GetThemeFontSize("font_size")).X;
+                Rect2 label = name.GetGlobalRect(), frameRect = Hud(ctx).Frame.GetGlobalRect();
+                ctx.Log($"row '{name.Text}' needs {width:0.#} px, label {label}, frame {frameRect}, clip {name.ClipText}");
+                return name.Text.EndsWith("(leader)", StringComparison.Ordinal) && width <= label.Size.X + 0.5f && frameRect.Encloses(label)
+                    && ctx.Tree.Root.GetVisibleRect().Encloses(label);
+            })
+            .Screenshot(17, "long_leader_name")
+            .At(17, _ =>
+            {
+                foreach (var bot in bots) bot.Connection?.QueueFree();
+            }, "close the bots")
+            .End(18);
+    }
+}
+
+/// <summary>
 /// A long change note keeps the window usable: both lock, then Bo offers 12 single stones and takes all 12 back. The note
 /// names the first few and counts the rest, the bag still shows at least one row and Lock is on screen.
 /// </summary>

@@ -33,6 +33,8 @@ public partial class TradeWindow : GatedPanel
     /// <summary>The prompts' own layer: over the item and skill windows (86) and the chat (87), under the system menu (90).</summary>
     public const int PromptLayer = 88;
 
+    private const float PromptTop = 70f, PromptGap = 8f;
+
     private const float PanelWidth = 760f;
     private static readonly Color Dim = new(0.6f, 0.6f, 0.65f);
     private const float OffersHeight = 150f;
@@ -363,6 +365,8 @@ public partial class TradeWindow : GatedPanel
         var shown = _prompts.Count > 0 && !IsOpen && PlayerController.Local is not null;
         PromptPanel.Visible = shown;
         if (!shown) return;
+        // One column at the top centre: the party invite first, the trade prompts under it, so neither covers the other's buttons.
+        PromptPanel.OffsetTop = PartyHud.In(GetTree()) is { PromptShown: true } party ? party.PromptBottom + PromptGap : PromptTop;
         // Over a window that holds the keys the prompts only show: nothing in them takes a click meant for that window.
         var answerable = PromptsAnswerable;
         PromptPanel.MouseFilter = answerable ? Control.MouseFilterEnum.Stop : Control.MouseFilterEnum.Ignore;
@@ -579,7 +583,7 @@ public partial class TradeWindow : GatedPanel
         PromptPanel.AnchorRight = 0.5f;
         PromptPanel.OffsetLeft = -230f;
         PromptPanel.OffsetRight = 230f;
-        PromptPanel.OffsetTop = 70f;
+        PromptPanel.OffsetTop = PromptTop;
         PromptPanel.AddThemeStyleboxOverride("panel", new StyleBoxFlat
         {
             BgColor = new Color(0.06f, 0.06f, 0.08f, 0.85f),

@@ -20,7 +20,9 @@ public partial class PartyHud : CanvasLayer
 {
     public const string Group = "party_hud";
 
-    private const float FrameWidth = 230f;
+    private const float FrameWidth = 230f, TradeWidth = 52f;
+    private const int TradeGap = 6;
+    private const float BarWidth = FrameWidth - 20 - TradeWidth - TradeGap;
 
     private ClientConnection? _connection;
     private int _drawn = -1;
@@ -45,10 +47,16 @@ public partial class PartyHud : CanvasLayer
     public Button DeclineButton { get; } = new() { Name = "Decline", Text = "Decline", FocusMode = Control.FocusModeEnum.None };
 
     /// <summary>What each member row says, in the frame's order (the other members, in join order).</summary>
-    public IReadOnlyList<string> RowTexts => [.. _rows.GetChildren().OfType<Control>().Select(r => r.GetNode<Label>("Line/Name").Text + " " + r.GetNode<Label>("Bar/Hp").Text)];
+    public IReadOnlyList<string> RowTexts => [.. _rows.GetChildren().OfType<Control>().Select(r => r.GetNode<Label>("Name").Text + " " + r.GetNode<Label>("Vitals/Bar/Hp").Text)];
+
+    /// <summary>Whether the invite prompt shows this frame (read before this node's own process sets it).</summary>
+    public bool PromptShown => PlayerController.Local is not null && View.Invites.Count > 0;
+
+    /// <summary>The invite prompt's bottom edge, in screen pixels.</summary>
+    public float PromptBottom => Prompt.OffsetTop + Prompt.GetCombinedMinimumSize().Y;
 
     /// <summary>The Trade button on member <paramref name="player"/>'s row, or null.</summary>
-    public Button? TradeButton(long player) => _rows.GetNodeOrNull<Button>($"Member{player}/Line/Trade");
+    public Button? TradeButton(long player) => _rows.GetNodeOrNull<Button>($"Member{player}/Vitals/Trade");
 
     /// <summary>The party HUD in <paramref name="tree"/>, or null.</summary>
     public static PartyHud? In(SceneTree tree) => tree.GetFirstNodeInGroup(Group) as PartyHud;
@@ -81,7 +89,7 @@ public partial class PartyHud : CanvasLayer
         _root.Visible = shown;
         if (ChatWindow.In(GetTree()) is { } chat) chat.InParty = View.InParty;
         Frame.Visible = shown && View.InParty;
-        Prompt.Visible = shown && View.Invites.Count > 0;
+        Prompt.Visible = PromptShown;
         if (_drawn == View.Applied) return;
         _drawn = View.Applied;
         Redraw();
@@ -126,30 +134,36 @@ public partial class PartyHud : CanvasLayer
     {
         var row = new VBoxContainer { Name = $"Member{m.Player}", MouseFilter = Control.MouseFilterEnum.Ignore };
         row.AddThemeConstantOverride("separation", 1);
-        var line = new HBoxContainer { Name = "Line", MouseFilter = Control.MouseFilterEnum.Ignore };
-        var name = new Label
-        {
-            Name = "Name", Text = MemberLine(m.Name, m.Level, leads), MouseFilter = Control.MouseFilterEnum.Ignore,
-            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, ClipText = true,
-        };
+        var name = new Label { Name = "Name", Text = MemberLine(m.Name, m.Level, leads), MouseFilter = Control.MouseFilterEnum.Ignore };
         name.AddThemeFontSizeOverride("font_size", 14);
-        line.AddChild(name);
-        var trade = new Button { Name = "Trade", Text = TradeButtonText, FocusMode = Control.FocusModeEnum.None, TooltipText = TradeTip(m.Name) };
-        trade.AddThemeFontSizeOverride("font_size", 11);
-        var member = m.Name;
-        trade.Pressed += () => TradeWindow.In(trade.GetTree())?.Ask(member);
-        line.AddChild(trade);
-        row.AddChild(line);
-        var bar = new Control { Name = "Bar", CustomMinimumSize = new Vector2(FrameWidth - 20, 14), MouseFilter = Control.MouseFilterEnum.Ignore };
-        bar.AddChild(new ColorRect { Name = "Back", Color = new Color(0.05f, 0.05f, 0.06f, 0.9f), Size = new Vector2(FrameWidth - 20, 14), MouseFilter = Control.MouseFilterEnum.Ignore });
+        row.AddChild(name);
+        // The Trade button shares the HP bar's line, so the name line keeps its full width for the lead mark.
+        var vitals = new HBoxContainer { Name = "Vitals", MouseFilter = Control.MouseFilterEnum.Ignore };
+        vitals.AddThemeConstantOverride("separation", TradeGap);
+        var bar = new Control
+        {
+            Name = "Bar", CustomMinimumSize = new Vector2(BarWidth, 14), SizeFlagsVertical = Control.SizeFlags.ShrinkCenter,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        bar.AddChild(new ColorRect { Name = "Back", Color = new Color(0.05f, 0.05f, 0.06f, 0.9f), Size = new Vector2(BarWidth, 14), MouseFilter = Control.MouseFilterEnum.Ignore });
         var ratio = m.MaxHp > 0 ? (float)m.Hp / m.MaxHp : 0f;
-        bar.AddChild(new ColorRect { Name = "Fill", Color = new Color(0.75f, 0.12f, 0.1f), Size = new Vector2((FrameWidth - 20) * ratio, 14), MouseFilter = Control.MouseFilterEnum.Ignore });
-        var hp = new Label { Name = "Hp", Text = HpHud.Text(m.Hp, m.MaxHp), HorizontalAlignment = HorizontalAlignment.Center, Size = new Vector2(FrameWidth - 20, 14), MouseFilter = Control.MouseFilterEnum.Ignore };
+        bar.AddChild(new ColorRect { Name = "Fill", Color = new Color(0.75f, 0.12f, 0.1f), Size = new Vector2(BarWidth * ratio, 14), MouseFilter = Control.MouseFilterEnum.Ignore });
+        var hp = new Label { Name = "Hp", Text = HpHud.Text(m.Hp, m.MaxHp), HorizontalAlignment = HorizontalAlignment.Center, Size = new Vector2(BarWidth, 14), MouseFilter = Control.MouseFilterEnum.Ignore };
         hp.AddThemeFontSizeOverride("font_size", 11);
         hp.AddThemeColorOverride("font_outline_color", Colors.Black);
         hp.AddThemeConstantOverride("outline_size", 3);
         bar.AddChild(hp);
-        row.AddChild(bar);
+        vitals.AddChild(bar);
+        var trade = new Button
+        {
+            Name = "Trade", Text = TradeButtonText, FocusMode = Control.FocusModeEnum.None, TooltipText = TradeTip(m.Name),
+            CustomMinimumSize = new Vector2(TradeWidth, 0),
+        };
+        trade.AddThemeFontSizeOverride("font_size", 11);
+        var member = m.Name;
+        trade.Pressed += () => TradeWindow.In(trade.GetTree())?.Ask(member);
+        vitals.AddChild(trade);
+        row.AddChild(vitals);
         return row;
     }
 

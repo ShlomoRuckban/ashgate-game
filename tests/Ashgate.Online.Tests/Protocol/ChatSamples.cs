@@ -16,6 +16,8 @@ internal static class ChatSamples
         new ChatLineMessage(ChatChannel.System, "", "Unknown command: /x"),
         new ChatRefusedMessage(ChatRefusal.RateLimited),
         new ChatRefusedMessage(ChatRefusal.WrongChannel),
+        new ChatSetupMessage(ChatLimits.DefaultMaxMessageChars),
+        new ChatSetupMessage(1),
     ];
 
     public static IMessage[] Largest =>
@@ -23,5 +25,6 @@ internal static class ChatSamples
         new ChatSendMessage(ChatChannel.Party, new string('x', ChatWire.MaxTextBytes)),
         new ChatLineMessage(ChatChannel.System, new string('n', ChatWire.MaxNameBytes), new string('x', ChatWire.MaxTextBytes)),
         new ChatRefusedMessage(ChatRefusal.WrongChannel),
+        new ChatSetupMessage(ChatLimits.MaxMaxMessageChars),
     ];
 }

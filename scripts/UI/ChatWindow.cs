@@ -17,7 +17,8 @@ namespace Ashgate.UI;
 /// which routes it; the client shows only what the server sends back (the sender's own line included) and a refusal as a system
 /// line. Game notices (a chest that doesn't fit) are system lines too (<see cref="SystemLine"/>). Every line is added as plain
 /// text, never parsed as BBCode: the channel and its colour come from the line's channel field, never from its text. Lines are
-/// kept for the session, at most <see cref="MaxLines"/>. Placeholder look and text (PROVENANCE.md).
+/// kept for the session, at most <see cref="MaxLines"/>. While another window takes the keys the chat hides and shows new lines
+/// in a strip under that window (<see cref="Covered"/>). Placeholder look and text (PROVENANCE.md).
 /// </summary>
 public partial class ChatWindow : GatedPanel
 {
@@ -33,6 +34,9 @@ public partial class ChatWindow : GatedPanel
     /// <summary>Above the HUD bars at the bottom left (HP, MP, level and Wrath reach about 180 px up).</summary>
     private const float BottomOffset = 196f;
 
+    /// <summary>Fits under the inventory and skill windows, which end 24 px above the screen's bottom.</summary>
+    private const float NoticeStripHeight = 20f;
+
     public static readonly Color NearbyColor = new(0.92f, 0.92f, 0.92f);
     public static readonly Color PartyColor = new(0.55f, 0.8f, 1f);
     public static readonly Color SystemColor = new(1f, 0.8f, 0.4f);
@@ -46,8 +50,23 @@ public partial class ChatWindow : GatedPanel
     /// <summary>The shown lines, oldest first.</summary>
     public RichTextLabel Log { get; } = new() { Name = "Log", BbcodeEnabled = false, ScrollFollowing = true, SelectionEnabled = false };
 
-    /// <summary>The input line, shown while the chat is open.</summary>
-    public LineEdit InputLine { get; } = new() { Name = "InputLine", MaxLength = ChatLimits.MaxMaxMessageChars, ContextMenuEnabled = false };
+    /// <summary>The input line, shown while the chat is open; it takes at most <see cref="MaxChars"/> characters.</summary>
+    public LineEdit InputLine { get; } = new() { Name = "InputLine", MaxLength = ChatLimits.DefaultMaxMessageChars, ContextMenuEnabled = false };
+
+    /// <summary>The log and the input line; hidden while another window takes the keys (<see cref="Covered"/>).</summary>
+    public PanelContainer Panel { get; } = new() { Name = "Panel", MouseFilter = Control.MouseFilterEnum.Ignore };
+
+    /// <summary>
+    /// While <see cref="Covered"/>, the newest line since the cover came, alone, in the screen's bottom margin: the inventory
+    /// and skill windows leave 24 px free under them, so a notice they cause shows without covering them.
+    /// </summary>
+    public Label NoticeStrip { get; } = new() { Name = "NoticeStrip", Visible = false, MouseFilter = Control.MouseFilterEnum.Ignore };
+
+    /// <summary>Another window takes the keys: the chat's panel is hidden and new lines show in <see cref="NoticeStrip"/>.</summary>
+    public bool Covered { get; private set; }
+
+    /// <summary>The longest line the town takes (its chat setup), or the default before one came or with no town.</summary>
+    public int MaxChars => _connection?.ChatMaxChars ?? ChatLimits.DefaultMaxMessageChars;
 
     public Label NearbyTab { get; } = new() { Name = "Nearby", Text = "Nearby" };
 
@@ -103,6 +122,18 @@ public partial class ChatWindow : GatedPanel
         _root.Visible = shown;
         if (!shown && IsOpen) Close();
         if (shown) ShowTabs();
+        UpdateCover();
+        if (InputLine.MaxLength != MaxChars) InputLine.MaxLength = MaxChars;
+    }
+
+    private void UpdateCover()
+    {
+        var covered = _root.Visible && KeysTakenElsewhere();
+        if (covered == Covered) return;
+        Covered = covered;
+        Panel.Visible = !covered;
+        NoticeStrip.Visible = false;
+        NoticeStrip.Text = "";
     }
 
     public override void _UnhandledInput(InputEvent @event)
@@ -191,6 +222,14 @@ public partial class ChatWindow : GatedPanel
     private void Add(ChatLineMessage line)
     {
         _lines.Add(line);
+        UpdateCover();
+        if (Covered)
+        {
+            // A Label never parses BBCode either.
+            NoticeStrip.Text = Plain(line);
+            NoticeStrip.Modulate = ColorOf(line.Channel);
+            NoticeStrip.Visible = true;
+        }
         // Dropped a batch at a time, so the log is redrawn once per batch, not on every line.
         if (_lines.Count > MaxLines + MaxLines / 5)
         {
@@ -205,6 +244,8 @@ public partial class ChatWindow : GatedPanel
     {
         _lines.Clear();
         Log.Clear();
+        NoticeStrip.Text = "";
+        NoticeStrip.Visible = false;
         Sent = 0;
     }
 
@@ -219,11 +260,13 @@ public partial class ChatWindow : GatedPanel
     {
         if (newline) Log.Newline();
         Log.PushColor(ColorOf(line.Channel));
-        Log.AddText($"[{ChannelName(line.Channel)}] ");
-        if (line.SenderName.Length > 0) Log.AddText($"{line.SenderName}: ");
-        Log.AddText(line.Text);
+        Log.AddText(Plain(line));
         Log.Pop();
     }
+
+    /// <summary>How a line reads: its channel, its sender (none for a system line) and its text.</summary>
+    public static string Plain(ChatLineMessage line) =>
+        line.SenderName.Length > 0 ? $"[{ChannelName(line.Channel)}] {line.SenderName}: {line.Text}" : $"[{ChannelName(line.Channel)}] {line.Text}";
 
     private void ShowTabs()
     {
@@ -277,7 +320,7 @@ public partial class ChatWindow : GatedPanel
         _root.SetAnchorsPreset(Control.LayoutPreset.FullRect);
         AddChild(_root);
 
-        var panel = new PanelContainer { Name = "Panel", MouseFilter = Control.MouseFilterEnum.Ignore };
+        var panel = Panel;
         panel.AnchorLeft = 0f;
         panel.AnchorRight = 0f;
         panel.AnchorTop = 1f;
@@ -315,5 +358,22 @@ public partial class ChatWindow : GatedPanel
         InputLine.TextSubmitted += _ => Submit();
         _inputRow.AddChild(InputLine);
         box.AddChild(_inputRow);
+
+        // One line in the bottom margin, from the left margin to the right one; clipped with an ellipsis, never wrapped.
+        NoticeStrip.AnchorLeft = 0f;
+        NoticeStrip.AnchorRight = 1f;
+        NoticeStrip.AnchorTop = 1f;
+        NoticeStrip.AnchorBottom = 1f;
+        NoticeStrip.OffsetLeft = Margin;
+        NoticeStrip.OffsetRight = -Margin;
+        NoticeStrip.OffsetTop = -NoticeStripHeight - 2f;
+        NoticeStrip.OffsetBottom = -2f;
+        NoticeStrip.VerticalAlignment = VerticalAlignment.Center;
+        NoticeStrip.AutowrapMode = TextServer.AutowrapMode.Off;
+        NoticeStrip.TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis;
+        NoticeStrip.AddThemeFontSizeOverride("font_size", 13);
+        NoticeStrip.AddThemeConstantOverride("outline_size", 4);
+        NoticeStrip.AddThemeColorOverride("font_outline_color", Colors.Black);
+        _root.AddChild(NoticeStrip);
     }
 }

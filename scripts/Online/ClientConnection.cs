@@ -111,6 +111,9 @@ public partial class ClientConnection : Node
     /// <summary>The player's own level, EXP and skill state as the server last sent it, or null.</summary>
     public SkillStateMessage? OwnSkills { get; private set; }
 
+    /// <summary>The longest chat line the town takes, from its chat setup; null before it came.</summary>
+    public int? ChatMaxChars { get; private set; }
+
     /// <summary>Join answers ignored because this connection had joined already.</summary>
     public int IgnoredJoinAnswers { get; private set; }
 
@@ -253,6 +256,7 @@ public partial class ClientConnection : Node
         JoinResult = null;
         OwnItems = null;
         OwnSkills = null;
+        ChatMaxChars = null;
         IgnoredJoinAnswers = 0;
         _joinSent = false;
 #if DEBUG
@@ -612,6 +616,9 @@ public partial class ClientConnection : Node
                 break;
             case SkillStateMessage skills:
                 OwnSkills = skills;
+                break;
+            case ChatSetupMessage setup:
+                ChatMaxChars = setup.MaxMessageChars;
                 break;
         }
         if (outcome.Message is { } accepted) MessageReceived?.Invoke(accepted);

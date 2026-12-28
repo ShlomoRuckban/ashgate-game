@@ -72,7 +72,7 @@ public class PeerRegistryLeaveTests
             [MessageKind.PoseReport] = PresenceChannels.Reports,
             [MessageKind.TownSnapshot] = PresenceChannels.Snapshots,
         };
-        MessageKind[] chat = [MessageKind.ChatSend, MessageKind.ChatLine, MessageKind.ChatRefused];
+        MessageKind[] chat = [MessageKind.ChatSend, MessageKind.ChatLine, MessageKind.ChatRefused, MessageKind.ChatSetup];
         foreach (var type in MessageCatalog.Protocol.Types)
         {
             if (poses.TryGetValue(type.Kind, out var channel))

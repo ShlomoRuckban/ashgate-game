@@ -401,6 +401,7 @@ public partial class TownServer : Node
 #endif
                     Send(joined.PeerId, joined.Items);
                     Send(joined.PeerId, joined.Skills);
+                    Send(joined.PeerId, _chat!.Setup);
                     AddPlayerNode(joined.Lease);
                     _presence!.Join(joined.Lease.PlayerId, joined.PeerId, joined.Result.CharacterName, _tick);
                     break;

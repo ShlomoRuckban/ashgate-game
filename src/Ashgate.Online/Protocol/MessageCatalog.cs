@@ -19,6 +19,7 @@ public enum MessageKind : byte
     ChatSend = 20,
     ChatLine = 21,
     ChatRefused = 22,
+    ChatSetup = 23,
     // Parties use 30 to 39.
     PartyCommand = 30,
     PartyCommandResult = 31,
@@ -151,6 +152,8 @@ public sealed class MessageCatalog
         new MessageType(MessageKind.ChatLine, ChatLineMessage.MaxBytes, MessageDirection.ServerToClient, ChatLineMessage.Read,
             PacketDelivery.Reliable, ChatWire.Channel),
         new MessageType(MessageKind.ChatRefused, ChatRefusedMessage.MaxBytes, MessageDirection.ServerToClient, ChatRefusedMessage.Read,
+            PacketDelivery.Reliable, ChatWire.Channel),
+        new MessageType(MessageKind.ChatSetup, ChatSetupMessage.MaxBytes, MessageDirection.ServerToClient, ChatSetupMessage.Read,
             PacketDelivery.Reliable, ChatWire.Channel),
         new MessageType(MessageKind.PartyCommand, PartyCommandMessage.MaxBytes, MessageDirection.ClientToServer, PartyCommandMessage.Read),
         new MessageType(MessageKind.PartyCommandResult, PartyCommandResultMessage.MaxBytes, MessageDirection.ServerToClient, PartyCommandResultMessage.Read),

@@ -36,6 +36,9 @@ public sealed class TownChat
     /// <summary>Players with chat state kept (those who sent a line since they joined and haven't left).</summary>
     public int Senders => _senders.Count;
 
+    /// <summary>What a joined client needs of the limits: its input line caps at the town's message length.</summary>
+    public ChatSetupMessage Setup => new(Rules.Limits.MaxMessageChars);
+
     /// <summary>
     /// <paramref name="peerId"/>'s line at server tick <paramref name="tick"/>: the messages to send, the sender's own line
     /// included; empty when the connection plays no online character here (one still joining, or leaving).

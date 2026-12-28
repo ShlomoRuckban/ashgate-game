@@ -57,6 +57,26 @@ internal static class ChatBench
     public static bool Shows(ScenarioContext ctx, ChatChannel channel, string sender, string text) =>
         Window(ctx).Lines.Any(l => l.Channel == channel && l.SenderName == sender && l.Text == text);
 
+    /// <summary>The window size the project runs at when it sets none (the layout under test); anything else is a setup error.</summary>
+    public static void RequireDefaultScreen(ScenarioContext ctx)
+    {
+        var size = ctx.Tree.Root.GetVisibleRect().Size;
+        if (size != new Vector2(1152, 648)) throw new ScenarioSetupError($"the screen is {size}, not 1152x648");
+    }
+
+    /// <summary>
+    /// The chat covers no part of <paramref name="window"/>: its panel is hidden or clear of it, and so is its notice strip, which
+    /// also lies wholly on screen.
+    /// </summary>
+    public static bool ClearOf(ScenarioContext ctx, Control window)
+    {
+        var chat = Window(ctx);
+        Rect2 rect = window.GetGlobalRect(), panel = chat.Panel.GetGlobalRect(), strip = chat.NoticeStrip.GetGlobalRect();
+        bool panelShown = chat.Panel.IsVisibleInTree(), stripShown = chat.NoticeStrip.IsVisibleInTree();
+        ctx.Log($"window {rect}; chat panel {panel} shown {panelShown}; strip {strip} shown {stripShown}");
+        return !(panelShown && panel.Intersects(rect)) && !(stripShown && (strip.Intersects(rect) || !ctx.Tree.Root.GetVisibleRect().Encloses(strip)));
+    }
+
     public static string Describe(ScenarioContext ctx) =>
         string.Join(" | ", Window(ctx).Lines.Select(l => $"{l.Channel} {l.SenderName}: {l.Text}"));
 }
@@ -165,17 +185,22 @@ public sealed class TownChatNearbyScenario : EnterWorldScenario
 }
 
 /// <summary>
-/// The chat's limits and commands in town, alone: Tab can't pick party without a party (party greyed out); Esc drops a typed
-/// line and lets the gate go; five lines go through and a sixth inside the rate window shows the rate-limit line; an unknown
-/// <c>/</c> command shows its system line (commands have their own window, so the rate limit doesn't stop it).
+/// The chat's limits and commands in town, alone, on a town that takes lines of at most 120 characters: Tab can't pick party
+/// without a party (party greyed out); Esc drops a typed line and lets the gate go; 300 typed characters stop at the town's
+/// 120 and go through, so no line is lost as too long; with four more lines a sixth inside the rate window shows the
+/// rate-limit line; an unknown <c>/</c> command shows its system line (commands have their own window, so the rate limit
+/// doesn't stop it).
 /// </summary>
 public sealed class TownChatLimitsScenario : EnterWorldScenario
 {
+    private const int TownMax = 120;
+    private static readonly string Long = string.Concat(Enumerable.Repeat("abcdefghij", 30));
+
     public override string Name => "town_chat_limits";
 
     public override void Build(ScenarioScript s)
     {
-        SetUpAndLogIn(s, "cara", "Cara", 1, 0);
+        SetUpAndLogIn(s, "cara", "Cara", 1, 0, config: $$"""{ "port": {port}, "store": "memory", "chat_max_chars": {{TownMax}} }""");
         EnterTown(s, 4);
         s.Tap(5, InputActions.Chat)
             .Tap(7, InputActions.ChatChannel)
@@ -188,28 +213,40 @@ public sealed class TownChatLimitsScenario : EnterWorldScenario
             .Check(13, "Esc closed the chat without sending, the gate let go, the system menu not opened", ctx =>
                 !ChatBench.Window(ctx).IsOpen && ChatBench.Window(ctx).Sent == 0 && !UiInputGate.IsHeld && !SystemMenu.IsOpenIn(ctx.Tree)
                 && ChatBench.Window(ctx).InputLine.Text == "");
-        for (var i = 1; i <= ChatLimits.DefaultMaxPerWindow; i++)
+        s.WaitUntil(14, "the town's chat setup came", ctx => ChatBench.Window(ctx).MaxChars == TownMax, NetSeconds, setup: true)
+            .Tap(14, InputActions.Chat)
+            .At(15, _ => ChatBench.Type(Long), $"type {Long.Length} characters")
+            .Check(16, "the input line stopped at the town's limit", ctx =>
+            {
+                ctx.Log($"typed {ChatBench.Window(ctx).InputLine.Text.Length} of {Long.Length}");
+                return ChatBench.Window(ctx).InputLine.Text == Long[..TownMax];
+            })
+            .Tap(17, InputActions.Chat)
+            .WaitUntil(18, "the capped line came back whole", ctx => ChatBench.Shows(ctx, ChatChannel.Nearby, "Cara", Long[..TownMax]), NetSeconds);
+        for (var i = 2; i <= ChatLimits.DefaultMaxPerWindow; i++)
         {
             var line = $"line {i}";
-            s.At(13 + i, ctx => ChatBench.Say(ctx, line), $"say line {i}");
+            s.At(17 + i, ctx => ChatBench.Say(ctx, line), $"say line {i}");
         }
-        s.WaitUntil(19, "the five lines came back", ctx => Enumerable.Range(1, 5).All(i => ChatBench.Shows(ctx, ChatChannel.Nearby, "Cara", $"line {i}")), NetSeconds)
-            .At(20, ctx => ChatBench.Say(ctx, "line 6"), "say a sixth line inside the window")
-            .WaitUntil(20, "the rate-limit line shows", ctx => ChatBench.Shows(ctx, ChatChannel.System, "", ChatWindow.RefusalText(ChatRefusal.RateLimited)), NetSeconds)
-            .Check(21, "the sixth line wasn't shown", ctx => !ChatBench.Shows(ctx, ChatChannel.Nearby, "Cara", "line 6"))
-            .At(21, ctx => ChatBench.Say(ctx, "/dance now"), "send an unknown command")
-            .WaitUntil(21, "the unknown command's system line shows", ctx =>
+        s.WaitUntil(23, "the four lines came back", ctx => Enumerable.Range(2, 4).All(i => ChatBench.Shows(ctx, ChatChannel.Nearby, "Cara", $"line {i}")), NetSeconds)
+            .At(24, ctx => ChatBench.Say(ctx, "line 6"), "say a sixth line inside the window")
+            .WaitUntil(24, "the rate-limit line shows", ctx => ChatBench.Shows(ctx, ChatChannel.System, "", ChatWindow.RefusalText(ChatRefusal.RateLimited)), NetSeconds)
+            .Check(25, "the sixth line wasn't shown", ctx => !ChatBench.Shows(ctx, ChatChannel.Nearby, "Cara", "line 6"))
+            .At(25, ctx => ChatBench.Say(ctx, "/dance now"), "send an unknown command")
+            .WaitUntil(25, "the unknown command's system line shows", ctx =>
                 ChatBench.Shows(ctx, ChatChannel.System, "", ChatRules.UnknownCommandText("dance")), NetSeconds)
-            .At(22, ctx => ctx.Log($"lines: {ChatBench.Describe(ctx)}"), "log the lines")
-            .Screenshot(23, "limits")
-            .End(23);
+            .At(26, ctx => ctx.Log($"lines: {ChatBench.Describe(ctx)}"), "log the lines")
+            .Check(26, "no line was refused as too long", ctx => !ChatBench.Shows(ctx, ChatChannel.System, "", ChatWindow.RefusalText(ChatRefusal.TooLong)))
+            .Screenshot(27, "limits")
+            .End(27);
     }
 }
 
 /// <summary>
 /// Opening a chest with a full bag in town: a 40-slot bag of single stones and one waiting chest of a helm. Open chest puts the full-bag
 /// notice in the chat as a system line (not in the window's message), the chest line keeps the reason, and the chest stays
-/// pending on the server.
+/// pending on the server. At the default 1152x648 the chat covers neither the inventory nor the skill window: its panel hides
+/// while one is open and a new line shows in the strip under the window; closed, the panel is back.
 /// </summary>
 public sealed class TownChatFullBagNoticeScenario : EnterWorldScenario
 {
@@ -233,10 +270,26 @@ public sealed class TownChatFullBagNoticeScenario : EnterWorldScenario
             .Check(7, "the chest line keeps the reason and the chest still waits", ctx =>
                 InventoryBench.Window(ctx).ChestsLabel.Text == $"Pending chests: 1 · none can be opened: {InventoryWindow.Refusal(Combat.Items.ItemRefusal.InventoryFull)}"
                 && OwnRequests.ChestCount == 1)
+            .At(7, ChatBench.RequireDefaultScreen, "the screen is the default 1152x648")
+            .Check(7, "the chat covers none of the inventory window", ctx => ChatBench.ClearOf(ctx, InventoryBench.Window(ctx).Panel))
+            .Check(7, "the chat's panel hides under the window and the notice shows in the strip below it", ctx =>
+                ChatBench.Window(ctx) is { Covered: true } chat && !chat.Panel.IsVisibleInTree() && chat.NoticeStrip.IsVisibleInTree()
+                && chat.NoticeStrip.Text == ChatWindow.Plain(new ChatLineMessage(ChatChannel.System, "", InventoryWindow.FullBagNoticeText)))
             .Screenshot(8, "full_bag_notice");
         WaitRoutine(s, 8, () => $"server_state {Hero}", r => TownWindowBench.Part(r, 3) == "1", "the server still holds the chest pending");
         s.At(9, ctx => InventoryBench.Window(ctx).Close(), "close the window")
-            .End(9);
+            .Check(10, "with the window closed the chat's panel is back and the strip gone", ctx =>
+                ChatBench.Window(ctx) is { Covered: false } chat && chat.Panel.IsVisibleInTree() && !chat.NoticeStrip.Visible)
+            .At(10, ctx => SkillWindowBench.Window(ctx).Open(), "open the skill window")
+            .Check(11, "the skill window opened", ctx => SkillWindowBench.Window(ctx).IsOpen)
+            .At(11, ctx => ChatWindow.SystemLine(ctx.Tree, "a notice over the skill window"), "post a notice")
+            .Check(12, "the chat covers none of the skill window", ctx => ChatBench.ClearOf(ctx, SkillWindowBench.Window(ctx).GetNode<Control>("Root/Panel")))
+            .Check(12, "the chat's panel hides under the skill window and the notice shows in the strip", ctx =>
+                ChatBench.Window(ctx) is { Covered: true } chat && !chat.Panel.IsVisibleInTree() && chat.NoticeStrip.IsVisibleInTree()
+                && chat.NoticeStrip.Text == "[System] a notice over the skill window")
+            .Screenshot(13, "skill_window_notice")
+            .At(13, ctx => SkillWindowBench.Window(ctx).Close(), "close the skill window")
+            .End(13);
     }
 }
 

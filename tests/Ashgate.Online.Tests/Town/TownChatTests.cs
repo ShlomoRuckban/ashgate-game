@@ -79,6 +79,23 @@ public class TownChatTests
     }
 
     [Fact]
+    public void The_chat_setup_carries_the_towns_message_length_and_the_wire_keeps_it_in_range()
+    {
+        using var w = new World();
+        Assert.Equal(new ChatSetupMessage(ChatLimits.DefaultMaxMessageChars), w.Chat.Setup);
+        var chat = new TownChat(w.Town.Joins, w.Presence, w.PartyLookup, new ChatLimits { MaxMessageChars = 120 });
+        Assert.True(MessageCodec.TryEncode(chat.Setup, out var packet, out var refusal), $"{refusal}");
+        Assert.Equal(new ChatSetupMessage(120), MessageCodec.Decode(packet).Message);
+
+        Assert.False(MessageCodec.TryEncode(new ChatSetupMessage(0), out _, out var r0));
+        Assert.Equal(RefusalReason.OutOfRange, r0);
+        Assert.False(MessageCodec.TryEncode(new ChatSetupMessage(ChatLimits.MaxMaxMessageChars + 1), out _, out var r1));
+        Assert.Equal(RefusalReason.OutOfRange, r1);
+        Assert.Equal(RefusalReason.OutOfRange, MessageCodec.Decode(new byte[] { (byte)MessageKind.ChatSetup, 0, 0 }).Refusal);
+        Assert.Equal(RefusalReason.OutOfRange, MessageCodec.Decode(new byte[] { (byte)MessageKind.ChatSetup, 0xFF, 0xFF }).Refusal);
+    }
+
+    [Fact]
     public void A_refused_line_answers_only_the_sender_with_its_reason()
     {
         using var w = new World();

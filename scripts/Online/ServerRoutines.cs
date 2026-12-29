@@ -89,6 +89,16 @@ public static class ServerRoutines
                 var account = Memory(server).Check.AccountOf(args[0]) ?? throw new ArgumentException("no account has that session");
                 return $"{account.AccountId} {SeedCharacter(server, args[0], account, args[1], level, count, [], [])}";
             },
+            // "set_role <token> <role>": the account of the session <token> has <role> (Player, Moderator, Dev, Admin) from its next join check.
+            ["set_role"] = (server, args) =>
+            {
+                if (args.Length != 2 || !Enum.TryParse<AccountRole>(args[1], ignoreCase: false, out var role) || !Enum.IsDefined(role))
+                    throw new ArgumentException("expected <token> <Player|Moderator|Dev|Admin>");
+                var check = Memory(server).Check;
+                var account = check.AccountOf(args[0]) ?? throw new ArgumentException("no account has that session");
+                check.Add(args[0], account with { Role = role }, []);
+                return role.ToString();
+            },
             // "fail_checks <count>": the next <count> join checks answer as an unreachable backend.
             ["fail_checks"] = (server, args) =>
             {
@@ -272,6 +282,15 @@ public static class ServerRoutines
                 var dungeons = server.Dungeons ?? throw new InvalidOperationException("dungeons are off");
                 var live = dungeons.Manager.Live.OrderBy(i => i.Id).ToList();
                 return string.Join(' ', live.Select(i => $"{i.Id}:{i.State}:{i.Failure}:{i.Port}").Prepend($"{live.Count}"));
+            },
+            // "<town next id> <entries> [<instance id>:<first>+<count>[,<first>+<count>...]:<held> ...]": the town's next item id and its
+            // live instances' id ranges and held characters, as its range file holds them.
+            ["id_ranges"] = (server, _) =>
+            {
+                var dungeons = server.Dungeons ?? throw new InvalidOperationException("dungeons are off");
+                var live = dungeons.Ranges.Live.OrderBy(e => e.InstanceId).ToList();
+                return string.Join(' ', live.Select(e => $"{e.InstanceId}:{string.Join(',', e.Ranges.Select(r => $"{r.First}+{r.Count}"))}:{e.Held.Count}")
+                    .Prepend($"{live.Count}").Prepend($"{server.Joins!.Ids.Next}"));
             },
             // "dungeon_routine <instance id> <routine> [args]": writes the routine to that instance's process; its answer appears in
             // the town's output as "[dungeon <id>] [dungeon] routine ...". Answers "sent".

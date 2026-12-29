@@ -112,8 +112,8 @@ public sealed record LeaseEnded(TownLease Lease, bool Saved, string? Problem) : 
 /// its leave save is out, and for another one the older character leaves first, so it is never read while its save is
 /// pending. A leave (<see cref="Leave"/>) freezes the player (<see cref="FreezeReason.Leaving"/>), saves it and ends the
 /// lease once that save settled; a character whose save can't go through stays held, frozen, and refuses joins until the
-/// server restarts, and one whose writes stop while online is removed with a notice. Item ids start from the store's next id
-/// before the first join is taken; a join before that is refused (<see cref="JoinRefusal.ServerStarting"/>). Driven by <see cref="Update"/>
+/// server restarts, and one whose writes stop while online is removed with a notice. Item ids start from the store's next id,
+/// or above the live dungeons' ranges when those end higher (<see cref="IdFloor"/>), before the first join is taken; a join before that is refused (<see cref="JoinRefusal.ServerStarting"/>). Driven by <see cref="Update"/>
 /// once per tick from the server's main thread; store and check calls may complete on any thread. Cost: one pass over the
 /// joins being checked per tick, plus the save queue's (estimate, unmeasured).
 /// </summary>
@@ -188,6 +188,15 @@ public sealed class TownJoins : IDisposable
     }
 
     public CharacterSaves Saves { get; }
+
+    /// <summary>The town's id authority (the PC's one): its own issuing and the ranges it hands to dungeons.</summary>
+    public ItemIdAuthority Ids => _session.Ids;
+
+    /// <summary>
+    /// The lowest id the town may start at, above every range a live dungeon may still issue from (<see cref="Instances.IdRangeFile.Above"/>);
+    /// set before the first <see cref="Update"/>. The start is the higher of it and the store's next id.
+    /// </summary>
+    public long IdFloor { get; set; } = 1;
 
     /// <summary>Whether a dungeon holds the character (the instance manager's holders); a join for one is refused <see cref="JoinRefusal.InDungeon"/>.</summary>
     public Func<Guid, bool>? HeldByDungeon { get; set; }
@@ -422,9 +431,10 @@ public sealed class TownJoins : IDisposable
         var result = task.IsCompletedSuccessfully ? task.Result : null;
         if (result is { IsOk: true, Value.NextId: >= 1 and <= ItemIdAuthority.MaxNext } ok)
         {
-            _session.StartIds(ok.Value!.NextId);
+            var start = Math.Max(ok.Value!.NextId, Math.Clamp(IdFloor, 1, ItemIdAuthority.MaxNext));
+            _session.StartIds(start);
             Ready = true;
-            Log($"item ids start at {ok.Value.NextId}; joins are taken");
+            Log($"item ids start at {start} (the store's next id {ok.Value.NextId}, above the live dungeon ranges from {IdFloor}); joins are taken");
             return;
         }
         var retry = Saves.Tuning.IdStartRetryTicks;

@@ -122,8 +122,8 @@ public sealed class ItemSession
     public IReadOnlyCollection<PlayerItems> Players => _players.Values;
 
     /// <summary>
-    /// Starts <see cref="Ids"/> at <paramref name="next"/> (the backend's next id, later a range's start): a server calls it
-    /// once, before any player is loaded or any id issued.
+    /// Starts <see cref="Ids"/> at <paramref name="next"/> (the backend's next id): the PC's id authority calls it once, before
+    /// any player is loaded or any id issued.
     /// </summary>
     /// <exception cref="InvalidOperationException">A player has a record already, an id was issued, or the start is set already.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="next"/> is outside 1 to <see cref="ItemIdAuthority.MaxNext"/>.</exception>
@@ -131,6 +131,18 @@ public sealed class ItemSession
     {
         if (_players.Count > 0) throw new InvalidOperationException("players have items already; the id start must come first");
         Ids.StartAt(next);
+    }
+
+    /// <summary>
+    /// Starts <see cref="Ids"/> in a range handed to this process (<see cref="ItemIdAuthority.StartInRange"/>): a dungeon calls it
+    /// once, before any player is loaded or any id issued.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">A player has a record already, an id was issued, or the start is set already.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The range isn't inside 1 to <see cref="ItemIdAuthority.MaxItemId"/>, or is empty.</exception>
+    public void StartIdsInRange(long first, long count)
+    {
+        if (_players.Count > 0) throw new InvalidOperationException("players have items already; the id start must come first");
+        Ids.StartInRange(first, count);
     }
 
     /// <summary>The live player other than <paramref name="playerId"/> and <paramref name="except"/> holding an item with <paramref name="itemId"/>, or null.</summary>
@@ -163,7 +175,7 @@ public sealed class ItemSession
     /// not gear in an equipment slot, a second rune for one skill) stays in its slot as stored, unusable, with one line to
     /// <paramref name="log"/>; one in a slot the data doesn't have (past the inventory or rune board size, an unknown
     /// equipment slot) is kept aside the same way. Each is saved back unchanged by <see cref="Save"/>. An item whose id is
-    /// outside 1 to the authority's last issued id, held twice in this record, or held by another live player gets a new id
+    /// outside 1 to <see cref="ItemIdAuthority.MaxItemId"/>, one the authority would still issue (<see cref="ItemIdAuthority.IsUnissued"/>), held twice in this record, or held by another live player gets a new id
     /// from <see cref="Ids"/>, with a line (the only change a load makes). Chests stay pending as stored, also past the cap;
     /// one the current data can't open gets a line. A stored enhancement generator (two or more non-zero words) continues; a
     /// missing or broken one is replaced by a newly seeded one, with a line. False, with nothing changed and the reason in
@@ -190,7 +202,7 @@ public sealed class ItemSession
         {
             string? reason = null;
             if (item.Id < 1 || item.Id > ItemIdAuthority.MaxItemId) reason = "is outside the item id range";
-            else if (item.Id >= Ids.Next) reason = $"is not issued yet (the next id is {Ids.Next})";
+            else if (Ids.IsUnissued(item.Id)) reason = "is not issued yet";
             else if (seen.Contains(item.Id)) reason = "is held twice by this player";
             else if (others.TryGetValue(item.Id, out var holder)) reason = $"is also held by player {holder}";
             if (reason is not null)

@@ -22,6 +22,10 @@ public abstract class DungeonPartyScenario : DungeonHandoffScenario
     private protected DungeonHandoffMessage? _boHandoff;
     private protected long _anaTownId, _boTownId;
 
+    /// <summary>Ana's and Bo's extra stored bag items (<c>Seed</c>'s form); none by default.</summary>
+    protected virtual string AnaExtra => "-";
+    protected virtual string BoExtra => "-";
+
     private protected static PartyHud Hud(ScenarioContext ctx) => StartBench.Hud(ctx);
 
     private protected static bool InDungeonScene(ScenarioContext ctx) =>
@@ -49,11 +53,11 @@ public abstract class DungeonPartyScenario : DungeonHandoffScenario
     {
         var link = ServerProcess.FreeUdpPort();
         do DungeonPort = ServerProcess.FreeUdpPort(); while (DungeonPort == link);
-        SetUpAndLogIn(s, "ana", "Ana", 3, 0, config: $$"""
+        SetUpAndLogIn(s, "ana", "Ana", 3, 0, extra: AnaExtra, config: $$"""
             { "port": {port}, "store": "memory", "dungeons": true, "link_port": {{link}}, "dungeon_first_port": {{DungeonPort}},
-              "dungeon_last_port": {{DungeonPort}}, "party_start_countdown_ticks": 240 }
+              "dungeon_last_port": {{DungeonPort}}, "party_start_countdown_ticks": 240{{ExtraConfig}} }
             """);
-        Seed(s, 3, "bo", _bo.Token, "Bo", 4, 0, id => _bo.Character = id);
+        Seed(s, 3, "bo", _bo.Token, "Bo", 4, 0, id => _bo.Character = id, extra: BoExtra);
         s.At(3, _ => WorldTravel.FollowHandoffs = true, "Ana's game follows handoffs");
         EnterTown(s, 4);
         s.At(5, ctx => _bo.Connect(ctx, Server!.Port), "connect Bo")

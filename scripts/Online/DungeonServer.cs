@@ -311,6 +311,9 @@ public partial class DungeonServer : Node
                 _linked = true;
                 _linkStore?.SetUp(true);
                 break;
+            case IdRange range:
+                _players!.IdsGranted(range);
+                break;
             case MuteChanged mute:
                 _chat!.MuteChanged(mute.CharacterId, mute.Muted);
                 break;

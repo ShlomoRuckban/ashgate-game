@@ -162,8 +162,8 @@ public abstract class DungeonHandoffScenario : EnterWorldScenario
 /// At its end the town saves her, starts a dungeon process and, once it is ready, saves and lets her character go and hands her
 /// connection the dungeon's port and a token. Her own game follows it: it leaves the town, joins the dungeon with the token and
 /// loads the dungeon with her as the town held her (level 5, the EXP, the 5 stones), its rooms quiet (no run, nothing spawned, no
-/// boss prepared). A join of her account meanwhile is refused as in a dungeon. In the dungeon her split (through the windows' request path) is
-/// refused, as is a drop; a trade request, a trade answer and a trade action each get a "not in town" refusal. She walks and stops:
+/// boss prepared). A join of her account meanwhile is refused as in a dungeon. In the dungeon her split (through the windows' request path) goes
+/// through, its new stack taking an id from the dungeon's range; a drop is refused; a trade request, a trade answer and a trade action each get a "not in town" refusal. She walks and stops:
 /// the dungeon process holds her pose where her game has her, her reports numbered again from the dungeon join with none stale, and
 /// the town and the dungeon process keep every loaded data file through a full garbage collection. She gains 3 EXP in
 /// the dungeon, which sends her back: it saves her and reports it, then says goodbye (returned to town), and her game joins the
@@ -229,10 +229,19 @@ public sealed class DungeonSoloHandoffScenario : DungeonHandoffScenario
                 if (!OwnRequests.Send(player, new DropRequest(stone, 1), facts, a => _drop = a)) throw new ScenarioFailure("the drop wasn't sent");
             }, "Ana asks to split 2 stones off and to drop one, as the inventory window does")
             .WaitUntil(18, "the dungeon answered both", _ => _split is not null && _drop is not null, NetSeconds)
-            .Check(19, "the split is refused: no new item in a dungeon yet", _ => _split is { Refusal: RequestRefusal.NewItemInDungeon })
+            .Check(19, "the split goes through", _ => _split is { Done: true })
             .Check(19, "the drop is refused: nothing drops in a dungeon yet", _ => _drop is { Refusal: RequestRefusal.DropInDungeon })
-            .Check(19, "the 5 stones are still one stack", _ => TownWindowBench.Items.Inventory.Slots.Count(i => i?.DefinitionId == TownWindowBench.Stone) == 1
-                && TownWindowBench.Items.Inventory.Slots.First(i => i?.DefinitionId == TownWindowBench.Stone)!.Count == 5);
+            .Check(19, "the 5 stones are now stacks of 3 and 2", _ => TownWindowBench.Items.Inventory.Slots.Where(i => i?.DefinitionId == TownWindowBench.Stone)
+                .Select(i => i!.Count).Order().SequenceEqual([2, 3]));
+        WaitRoutine(s, 19, () => "id_ranges", r =>
+        {
+            var parts = r[3..].Split(' ');
+            if (parts.Length != 3 || parts[1] != "1" || parts[2].Split(':') is not [var id, var ranges, _] || id != $"{InstanceId}" || ranges.Split('+') is not [var first, var count])
+                return false;
+            var split = TownWindowBench.Items.Inventory.Slots.First(i => i?.DefinitionId == TownWindowBench.Stone && i.Count == 2)!.Id;
+            var start = long.Parse(first, System.Globalization.CultureInfo.InvariantCulture);
+            return split >= start && split < start + long.Parse(count, System.Globalization.CultureInfo.InvariantCulture);
+        }, "the split's new stack has an id from the dungeon's one range");
         s.At(20, ctx =>
             {
                 _tradeWatch = m =>

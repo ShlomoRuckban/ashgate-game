@@ -130,6 +130,15 @@ public partial class ClientConnection : Node
     /// <summary>The longest chat line the town takes, from its chat setup; null before it came.</summary>
     public int? ChatMaxChars { get; private set; }
 
+    /// <summary>
+    /// The console commands the town says the player's role may run (its console setup), kept across the hops to a dungeon and
+    /// back, since the role holds until the next join; empty before one came, or for a role with none (the console doesn't open).
+    /// </summary>
+    public IReadOnlyList<string> ConsoleCommands { get; private set; } = [];
+
+    /// <summary>Console setups received on this connection's sessions.</summary>
+    public int ConsoleSetups { get; private set; }
+
     /// <summary>Join answers ignored because this connection had joined already.</summary>
     public int IgnoredJoinAnswers { get; private set; }
 
@@ -284,6 +293,7 @@ public partial class ClientConnection : Node
         IgnoredJoinAnswers = 0;
         LeaveRunSent = false;
         _joinSent = false;
+        if (!hop) ConsoleCommands = [];
         if (hop) Hopped?.Invoke();
         else SessionStarted?.Invoke();
 #if DEBUG
@@ -452,6 +462,21 @@ public partial class ClientConnection : Node
         if (Status != ConnectionStatus.Connected || JoinResult is not { Joined: true }) return null;
         var sequence = ++_requestSequence;
         Send(new PlayerRequestMessage(sequence, request));
+        return sequence;
+    }
+
+    private uint _consoleSequence;
+
+    /// <summary>
+    /// Sends a console line to the server this connection joined, which checks the role it holds and answers with a
+    /// <see cref="ConsoleResultMessage"/> carrying the returned sequence; null unless connected and joined.
+    /// </summary>
+    public uint? SendConsole(string line)
+    {
+        ArgumentNullException.ThrowIfNull(line);
+        if (Status != ConnectionStatus.Connected || JoinResult is not { Joined: true }) return null;
+        var sequence = ++_consoleSequence;
+        Send(new ConsoleSendMessage(sequence, line));
         return sequence;
     }
 
@@ -750,6 +775,10 @@ public partial class ClientConnection : Node
                 break;
             case ChatSetupMessage setup:
                 ChatMaxChars = setup.MaxMessageChars;
+                break;
+            case ConsoleSetupMessage console:
+                ConsoleCommands = [.. console.Commands];
+                ConsoleSetups++;
                 break;
         }
         if (outcome.Message is { } accepted) MessageReceived?.Invoke(accepted);

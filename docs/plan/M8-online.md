@@ -8,7 +8,7 @@ Refined in task M8.0 (2026-12-23) against what M2 to M7 built: the code in `src/
 - M8.3 into M8.3a (town presence), M8.3b (chat rules) and M8.3c (chat in the game);
 - M8.4 into M8.4a/b; M8.5 into M8.5a (instance rules), M8.5b (the handoff), M8.5c (item id ranges for dungeons), M8.5d (leaving, drops and reconnects) and M8.5e (failed instances and relogin routing); M8.7 into M8.7a/b; M8.9 into M8.9a/b;
 - M8.6 into M8.6a to M8.6j (clock and ids, players, rooms and enemies, hits, player life, skills and Wrath, run results, loot, bosses and projectiles, predicted reactions);
-- M8.8 into M8.8a (role-gated commands), M8.8b (Moderator tools) and M8.8c (bans, waits for a backend addition);
+- M8.8 into M8.8a (role-gated commands; later split into M8.8a1 and M8.8a2), M8.8b (Moderator tools) and M8.8c (bans, waits for a backend addition);
 - new: M8.10a/b, the server-decided item and skill requests (the M6 hand-off: equip, drop, split, enhance, chest opening, rune board and skill tree actions run from button handlers today).
 
 ## What M2 to M7 already built (checked in the code)
@@ -207,11 +207,11 @@ Each hand-off to M8 and where it lands. "Deferred" ones say why.
 | `GroundDrop.LandedTick` on a different clock from claims and throws (M6.2b) | M8.6a |
 | Drop scatter cost stacks when many kills land on one tick (M6.2b) | M8.6h (measured on the server; the cell cache goes in if 5 kills on one tick cost over 2 ms, estimate budget) |
 | Scatter positions must not depend on floating-point trig differing between builds (M6.2a) | Settled by M8.6h: the server scatters and sends the positions |
-| `ItemIdAuthority` must start above the highest stored id (M6.3b, backend M7.3c) | M8.2b (start value), M8.5c (ranges for dungeons) |
+| `ItemIdAuthority` must start above the highest stored id (M6.3b, backend M7.3c) | M8.2b (start value), M8.5c1 (ranges for dungeons, the start above the range file's ranges) |
 | Loaded pending chests must keep fitting an empty inventory (M6.6a, backend M7.3c load rule) | M8.2b |
 | Backend M7.3c "For the game": load rule (unusable items kept and written back, slots kept, unopenable chests), duplicate ids re-issued, data limits (definition ids ≤ 64, slot ids ≤ 32, ≤ 32 equipment slots, `MaxLevel` ≤ 20, `InventorySlots` ≤ 500), chest cap 200 never above the backend's, full-bag and chest-cap notices | M8.2b (rules), M8.10b and M8.3c (notices), M8.6g (cap at claim) |
 | Show items kept outside the slots: `ItemState` marks unusable bag, worn and board items but doesn't send the items a load kept aside past the data's slot counts (`Inventory.Outside`, `Equipment.Outside`, `RuneBoard.Outside`); requests naming them are refused `Unusable` (M8.10a review) | M8.10b |
-| M8.2b's "not issued yet" id renewal at load and `Inventory.Check`'s `Id >= Ids.Next` refusal assume one linear id counter; with id ranges a dungeon would renew, and refuse on re-add, any item the town issued above the dungeon's range (M8.2b review) | M8.5c (an "ids that may already be stored" rule in `ItemIdAuthority`, or both checks changed with the ranges) |
+| M8.2b's "not issued yet" id renewal at load and `Inventory.Check`'s `Id >= Ids.Next` refusal assume one linear id counter; with id ranges a dungeon would renew, and refuse on re-add, any item the town issued above the dungeon's range (M8.2b review) | Settled by M8.5c1: both checks ask `ItemIdAuthority.IsUnissued` (an id above the counter, or in a range of the process's own not issued yet), so a dungeon keeps an id the town issued above its range |
 | `RunChests.ClaimAll` skips a roster player with no loaded record, and `DungeonRun` claims once, so a player who dropped and was saved before the grade is final gets no chests (M8.2b review) | M8.6g with M8.5d2 (keep a dropped roster player's record loaded until the claim, or claim again when the player is next loaded) |
 | `SkillTree.Restore` checks neither a skill's `RequiredLevel`, the points spent against the points earned, nor the stored branch against the level (a branch stored below level 10 loads, and the backend would answer 400 on the skill write) (M8.2b review) | M8.2e1: the join load keeps a skill above the level or without its prerequisite as stored, clears a branch stored below the advanced level (its skills dropped with their points refunded, as a level-down does), holds the points of rows kept as stored, and logs points spent over those earned |
 | M7.4: reference `Ashgate.BackendClient`, base URL from config, character create and delete with conformance entries, one long-lived client per process, `Unauthorized` means log in again, block a second login while one is out (M7.4) | M8.2a, M8.2d |
@@ -269,14 +269,15 @@ M8.2e3                         ──► M8.2g
 M8.2e (all five parts)         ──► M8.3a, M8.10b (+ M8.10a), M8.8a (+ M8.3c), M8.2f (+ BE-1)
 M8.3a + M8.3b + M8.10b         ──► M8.3c
 M8.4a + M8.3c                  ──► M8.4b
-M8.5a + M8.4b + M8.2c          ──► M8.5b ──► M8.5c, M8.5d, M8.5e (M8.5b1 needs only M8.4b and M8.2c; M8.5b1 ──► M8.5b2a ──► M8.5b2b1 ──► M8.5b2b2 ──► M8.5b3a ──► M8.5b3b; M8.5d1 ──► M8.5d2, and M8.5d3 alone)
+M8.5a + M8.4b + M8.2c          ──► M8.5b ──► M8.5c, M8.5d, M8.5e (M8.5b1 needs only M8.4b and M8.2c; M8.5b1 ──► M8.5b2a ──► M8.5b2b1 ──► M8.5b2b2 ──► M8.5b3a ──► M8.5b3b; M8.5c1 ──► M8.5c2; M8.5d1 ──► M8.5d2, and M8.5d3 alone)
 M8.6a + M8.5b + M8.5d + M8.5e  ──► M8.6b (+ question 1)
 M8.6b + M8.5d                  ──► M8.6c ──► M8.6d ──► M8.6e ──► M8.6j, M8.6i
 M8.6e + M8.6j                  ──► M8.6f (gate)
 M8.6e + M8.5c + M8.5d + M8.10a ──► M8.6g
 M8.6d + M8.5c + M8.5d + M8.10a ──► M8.6h
 M8.7a + M8.3c + M8.10b         ──► M8.7b
-M8.8a + M8.5e                  ──► M8.8b ──► M8.8c (+ BE-3)
+M8.8a + M8.5e                  ──► M8.8b ──► M8.8c (+ BE-3) (M8.8b needs only M8.8a1)
+M8.8a1 + M8.6b + M8.6d         ──► M8.8a2
 M8.9a + M8.2d + BE-4           ──► M8.9b
 ```
 
@@ -855,6 +856,29 @@ Acceptance:
 - Online scenario: the town and a dungeon issuing ids at the same time (splits in both) never issue the same id; a town restarted while the dungeon runs issues no id inside the dungeon's range, and a join for a character that dungeon holds is routed to it (never loaded from the store in town).
 - Live check recorded in the PR against a local backend: the town's start is above `next-id`.
 
+**Split** (M8.5c task chat, 2026-12-29): too big for one PR, so it runs as two, the ranges first, each with its own issue. Together they cover the bullets and acceptance above. M8.6g and M8.6h need only M8.5c1 (a dungeon that issues ids); a task that depends on a restarted town keeping its live dungeons waits for M8.5c2.
+
+#### M8.5c1: Item id ranges for dungeons
+
+Depends on: M8.5b  
+Gate: none  
+Issue: #259
+
+- The first bullet without the restarted town's reattach: the town's start above `next-id` and the file's ranges, a range per dungeon right after its roster and a refill when it asks, the town's own issuing skipping them, the file (each live instance with its ranges and the characters it holds, written before a range is handed out, the instance's entry gone once its process is gone), a dungeon loading characters only once it holds a range. A restarted town keeps the old town's entries in the file and starts above them.
+- The second bullet whole, and the ledger's linear-counter row (an "ids this authority would still issue" rule for the load's renewal and `Inventory.Check`).
+
+Acceptance: the unit tests above; the first part of the online scenario (splits in the town and the dungeon at once, no id issued twice); the live check.
+
+#### M8.5c2: A restarted town and its live dungeons
+
+Depends on: M8.5c1  
+Gate: none  
+Issue: #354
+
+- The first bullet's last part: a restarted town reattaches to each live dungeon over its control link, or stops it and waits for its saves before reloading those characters; meanwhile a join for a character that dungeon holds is routed to it. #259's comments (the adopt API and relinking hello from M8.5a; a reattached dungeon not told every roster member left the party, from M8.5b3b) go here.
+
+Acceptance: the second part of the online scenario (a town restarted while the dungeon runs issues no id inside its range, and a join for a character it holds is routed to it); unit tests for the reattach (or the stop and wait) and the routing.
+
 ## M8.5d: Leaving, dropped players and reconnects
 
 Depends on: M8.5b
@@ -1158,9 +1182,32 @@ Acceptance:
 - Online scenario: a Player account's console doesn't open; a Dev account's `give` puts the item in its bag on the server; a forged command packet from a Player account is refused and logged.
 - The release export contains the online console and not the offline cheats (a check on the release build's command list).
 
+**Split** (M8.8a task chat, 2026-12-29): the world commands can't run on a server yet: in town poses are owner-sent and nothing fights, and the dungeon process doesn't own poses, hits or enemies before M8.6b and M8.6d. So it runs as two, each with its own issue. Together they cover the bullets and acceptance above; M8.8b needs only M8.8a1 (its commands run in town). #47's comments (the level command's steps) go to M8.8a1.
+
+#### M8.8a1: The role gate, the online console and the town's commands
+
+Depends on: M8.2e, M8.3c  
+Gate: none  
+Issue: #47
+
+- The three bullets above for the town: the widened gate with a lowest role per command (Dev: `give`, `level`, `exp`, `branch`, `learn`, `forget`, `enhance`; Admin: `stop`; `help` from Moderator, so a Player has no command), the console in release builds sending lines to the town, which runs them with the role the join took, and the log of every line run or refused. The town's console setup tells the client which commands its role has; the console opens only when it lists one. A line typed in a dungeon is answered by the game with "Commands run only in town for now."
+- #47's comments: the level command lowers the level only after `Tree.Reset` and `KeepBranchFor`, then `ServerPlayer.SetLevel` and the save; a raise doesn't reset the tree.
+
+Acceptance: the three acceptance bullets above, for the town's commands.
+
+#### M8.8a2: Role-gated world commands and the dungeon's console
+
+Depends on: M8.8a1, M8.6b, M8.6d  
+Gate: none  
+Issue: #348
+
+- The Dev world commands on the server: teleport (a server-forced state, M8.6b), god mode, spawning enemies and `kill_all` (the dungeon's own hits and enemies, M8.6d), and the run edits the offline console has (Wrath, MP), through M8.8a1's gate and log; the dungeon process runs console lines with the role its roster carries.
+
+Acceptance: unit tests (a Player and a Moderator refused each world command, a Dev allowed, the dungeon using the roster's role); online scenario: a Dev's `spawn_enemy` in a dungeon puts an enemy the server runs into the room, and a Player's forged `teleport` there is refused and logged.
+
 ## M8.8b: Moderator tools
 
-Depends on: M8.8a, M8.5e  
+Depends on: M8.8a1 (not M8.8a2), M8.5e  
 Gate: none
 
 - Kick (disconnects a player with a reason), mute and unmute (until the server restarts or a time, data; M8.3b's mute hook; the town sends mute changes to the dungeon holding the player over the control link, and a kick of a dungeon player as "drop player (kicked)", M8.5e), and logs: the server writes chat and commands to a log file on its PC (rotated by size, data, estimate 10 MB), readable by a Moderator with a `logs` command showing the last lines.

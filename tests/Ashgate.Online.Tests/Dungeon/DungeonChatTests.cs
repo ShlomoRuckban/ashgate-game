@@ -28,6 +28,7 @@ public class DungeonChatTests
                 new InstanceLimits(), secrets: new SeededSecrets());
             Chat = new DungeonChat(Players);
             Assert.True(Players.Linked(new RosterMessage(4, 9, [.. Heroes.Select((h, i) => new RosterMember(h, AccountRole.Player, muted.Contains(i)))])));
+            Assert.True(Players.IdsGranted(new IdRange(1000, 100_000)));
             Until(() => Players.Ready);
             Tokens = Players.TakeLinkSends().OfType<InstanceReady>().Single().Tokens.ToDictionary(t => t.CharacterId, t => t.Token);
         }

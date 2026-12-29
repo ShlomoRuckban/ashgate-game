@@ -33,7 +33,10 @@ public interface IDungeonLauncher
 /// <see cref="InstanceState.Exited"/>. While a run lasts, party lines cross its link both ways (<see cref="RelayPartyLine"/>, a
 /// dungeon's <see cref="PartyChatLine"/>) and reach only its roster members still in the party, and each roster member that leaves
 /// the party is reported to the dungeon once (<see cref="PartyMemberLeft"/>) and stays out of that run's party lines on both sides
-/// until the run ends, even if invited back. Instances are keyed by id. Every handler catches and logs, so one fault can't leave a
+/// until the run ends, even if invited back. A roster player's <c>/leave</c> or <c>/remove</c> typed in its dungeon comes over the
+/// link (<see cref="DungeonPartyCommand"/>), is run against the party and answered (<see cref="DungeonSystemLine"/>); a member
+/// who left the party or was removed while its dungeon holds it is dropped there as a Leave run (<see cref="DropPlayer"/>,
+/// <see cref="DropReason.PartyLeft"/>). Instances are keyed by id. Every handler catches and logs, so one fault can't leave a
 /// character held. Driven from the town's main thread; the glue sends what <see cref="TakeLinkSends"/>, <see cref="TakeSends"/> and
 /// <see cref="TakeKicks"/> return. Cost: one pass over the live instances per tick (at most <see cref="InstanceLimits.MaxInstances"/>);
 /// a start's steps scan its roster (at most 8) (estimate, unmeasured).
@@ -107,6 +110,7 @@ public sealed class TownDungeons
         _joins.ReturningPlayerId = id => _returning.TryGetValue(id, out var r) ? r.Player : null;
         _parties.Starts.Launch = (party, start, roster) => Guarded("a launch", () => Launch(party, start, roster), PartyReason.DungeonUnavailable);
         _parties.Starts.HandedOnCancelled = start => Guarded("a cancelled start", () => OnStartCancelled(start));
+        _parties.MemberLeft = (player, reason) => Guarded("a party leave", () => OnMemberLeft(player, reason));
     }
 
     public InstanceManager Manager { get; }
@@ -359,6 +363,9 @@ public sealed class TownDungeons
             case PartyChatLine line:
                 FromDungeon(instance, line);
                 break;
+            case DungeonPartyCommand command:
+                PartyCommandFromDungeon(link, instance, command);
+                break;
             case Disconnect:
                 break;
             default:
@@ -405,6 +412,30 @@ public sealed class TownDungeons
             if (character == sender.Character || !InRunParty(run, player, character)) continue;
             if (_joins.Leases.FirstOrDefault(l => l.PlayerId == player) is { State: LeaseState.Online, PeerId: { } peer } lease && lease.CharacterId == character)
                 _sends.Add(new TownChatSend(peer, message));
+        }
+    }
+
+    // The answer goes ahead of a DropPlayer the command caused, so the player reads it before its goodbye.
+    private void PartyCommandFromDungeon(int link, DungeonInstance instance, DungeonPartyCommand command)
+    {
+        if (!_runs.TryGetValue(instance.Id, out var run) || run is not { HandedOff: true }) return;
+        if (run.Members.FirstOrDefault(m => m.Character == command.CharacterId) is not { Player: not 0 } member) return;
+        var at = _linkSends.Count;
+        var answer = _parties.CommandFromDungeon(member.Player, command.Command, command.TargetName, _tick);
+        _linkSends.Insert(at, (link, new DungeonSystemLine(command.CharacterId, answer)));
+    }
+
+    // A member who left the party or was removed while its dungeon holds it goes back to town as a Leave run (plan assumption 6).
+    private void OnMemberLeft(long player, PartyReason reason)
+    {
+        if (reason is not (PartyReason.Left or PartyReason.Removed)) return;
+        foreach (var run in _runs.Values)
+        {
+            if (run is not { HandedOff: true, Cancelled: false } || run.Instance.ProcessGone) continue;
+            if (run.Members.FirstOrDefault(m => m.Player == player) is not { Player: not 0 } member || !run.Instance.Holds(member.Character)) continue;
+            if (LinkOf(run.Instance) is not { } link) continue;
+            Log($"player {player} {(reason == PartyReason.Left ? "left" : "was removed from")} the party during its run in {run.Instance}; it goes back to town");
+            _linkSends.Add((link, new DropPlayer(member.Character, DropReason.PartyLeft)));
         }
     }
 

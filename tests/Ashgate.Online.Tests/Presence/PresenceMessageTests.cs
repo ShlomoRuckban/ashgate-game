@@ -136,4 +136,17 @@ public class PresenceMessageTests
         // ENet's default MTU is 1400 bytes, its headers a few dozen.
         Assert.True(TownSnapshotMessage.MaxBytes <= 1200, $"{TownSnapshotMessage.MaxBytes}");
     }
+
+    [Fact]
+    public void A_frame_counts_as_input_for_a_move_a_held_button_or_key_or_a_press_and_not_for_the_camera_alone()
+    {
+        var still = new ReportedInput(4, 0, 0, 1.5f, HeldButtons.None, 0, ValueList<ReportedPress>.Empty);
+
+        Assert.False(still.Active);
+        Assert.True((still with { MoveY = 0.5f }).Active);
+        Assert.True((still with { MoveX = -1 }).Active);
+        Assert.True((still with { Held = HeldButtons.AttackLeft }).Active);
+        Assert.True((still with { HeldSkillSlots = 1 << 3 }).Active);
+        Assert.True((still with { Presses = new ValueList<ReportedPress>([new ReportedPress(CommandKind.Jump, Direction.None, 0)]) }).Active);
+    }
 }

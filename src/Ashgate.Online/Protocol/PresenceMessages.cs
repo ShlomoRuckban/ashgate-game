@@ -93,6 +93,9 @@ public sealed record ReportedInput(long Tick, float MoveX, float MoveY, float Ca
     private const HeldButtons KnownHeld = (HeldButtons)((1 << 8) - 1);
     private const int KnownSkillSlots = ((1 << (CommandTranslator.SkillSlots + 1)) - 1) & ~1;
 
+    /// <summary>The player did something this frame: a move, a held button or skillbar key, or a press (turning the camera alone doesn't count).</summary>
+    public bool Active => MoveX != 0 || MoveY != 0 || Held != HeldButtons.None || HeldSkillSlots != 0 || Presses.Count > 0;
+
     /// <summary>The frame's parts a report carries.</summary>
     public static ReportedInput From(InputFrame frame)
     {

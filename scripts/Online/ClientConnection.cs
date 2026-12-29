@@ -460,6 +460,15 @@ public partial class ClientConnection : Node
         return true;
     }
 
+    /// <summary>Asks the dungeon this connection joined to send the player back to town (Leave run); false unless connected and joined.</summary>
+    public bool SendLeaveRun()
+    {
+        if (Status != ConnectionStatus.Connected || JoinResult is not { Joined: true }) return false;
+        Send(new LeaveRunMessage());
+        GD.Print($"{Tag} asked the dungeon to leave the run");
+        return true;
+    }
+
     /// <summary>Asks <paramref name="name"/> to trade (the town runs it as <c>/trade name</c>); false unless connected and joined.</summary>
     public bool SendTradeRequest(string name)
     {

@@ -892,4 +892,103 @@ public class TownDungeonsTests
         Assert.Equal(new IMessage[] { new PartyMemberLeft(w.Heroes[0]) }, w.LinkSends.Select(s => s.Message));
         Assert.Empty(w.Errors);
     }
+
+    /// <summary>A party of <paramref name="players"/> handed off, every connection gone to the dungeon; the player ids by hero.</summary>
+    private static (World World, long[] Ids) AllInDungeon(int players)
+    {
+        var w = new World(players);
+        w.Launch();
+        w.Ready();
+        w.StepUntil(() => w.Sends.Count(s => s.Message is DungeonHandoffMessage) == players);
+        var ids = Enumerable.Range(0, players).Select(w.Id).ToArray();
+        for (var i = 0; i < players; i++) w.Town.Leave(World.Peer(i));
+        w.Observe();
+        w.Step();
+        w.LinkSends.Clear();
+        w.Sends.Clear();
+        return (w, ids);
+    }
+
+    private static List<IMessage> LinkMessages(World w) => [.. w.LinkSends.Where(s => s.Link == Link).Select(s => s.Message)];
+
+    [Fact]
+    public void A_leave_typed_in_the_dungeon_leaves_the_party_and_the_dungeon_gets_the_answer_then_the_players_drop()
+    {
+        var (w, ids) = AllInDungeon(players: 3);
+        using var cleanup = w;
+
+        w.Packet(new DungeonPartyCommand(w.Heroes[1], PartyCommand.Leave, ""));
+
+        Assert.Equal([new DungeonSystemLine(w.Heroes[1], "You left the party."), new DropPlayer(w.Heroes[1], DropReason.PartyLeft)], LinkMessages(w));
+        Assert.Equal(0, w.Registry.PartyIdOf(ids[1]));
+        Assert.Equal(w.Registry.PartyIdOf(ids[0]), w.Registry.PartyIdOf(ids[2]));
+        Assert.NotEqual(0, w.Registry.PartyIdOf(ids[0]));
+        Assert.Empty(w.Errors);
+    }
+
+    [Fact]
+    public void A_leave_that_ends_the_party_drops_only_the_one_who_left()
+    {
+        var (w, ids) = AllInDungeon(players: 2);
+        using var cleanup = w;
+
+        w.Packet(new DungeonPartyCommand(w.Heroes[0], PartyCommand.Leave, ""));
+
+        Assert.Equal([new DungeonSystemLine(w.Heroes[0], "You left the party."), new DropPlayer(w.Heroes[0], DropReason.PartyLeft)], LinkMessages(w));
+        Assert.Equal(0, w.Registry.PartyIdOf(ids[1]));
+        Assert.Empty(w.Errors);
+    }
+
+    [Fact]
+    public void The_leaders_removal_typed_in_the_dungeon_drops_the_named_member_and_anyone_else_is_refused_with_the_reason()
+    {
+        var (w, ids) = AllInDungeon(players: 3);
+        using var cleanup = w;
+
+        w.Packet(new DungeonPartyCommand(w.Heroes[1], PartyCommand.Remove, "Hero2"));
+        Assert.Equal([new DungeonSystemLine(w.Heroes[1], PartyText.Refusal(PartyRefusal.NotLeader))], LinkMessages(w));
+        w.LinkSends.Clear();
+        w.Packet(new DungeonPartyCommand(w.Heroes[0], PartyCommand.Remove, "Nobody"));
+        Assert.Equal([new DungeonSystemLine(w.Heroes[0], PartyText.Refusal(PartyRefusal.TargetNotInParty))], LinkMessages(w));
+        w.LinkSends.Clear();
+
+        w.Packet(new DungeonPartyCommand(w.Heroes[0], PartyCommand.Remove, "hero2"));
+
+        Assert.Equal([new DungeonSystemLine(w.Heroes[0], "Hero2 was removed from the party."), new DropPlayer(w.Heroes[2], DropReason.PartyLeft)], LinkMessages(w));
+        Assert.Equal(0, w.Registry.PartyIdOf(ids[2]));
+        Assert.Empty(w.Errors);
+    }
+
+    [Fact]
+    public void A_solo_runs_leave_is_refused_as_not_in_a_party_and_drops_nobody()
+    {
+        var (w, _) = AllInDungeon(players: 1);
+        using var cleanup = w;
+
+        w.Packet(new DungeonPartyCommand(w.Heroes[0], PartyCommand.Leave, ""));
+
+        Assert.Equal([new DungeonSystemLine(w.Heroes[0], PartyText.Refusal(PartyRefusal.NotInParty))], LinkMessages(w));
+        Assert.Empty(w.Errors);
+    }
+
+    [Fact]
+    public void A_member_removed_in_town_while_its_dungeon_holds_it_is_dropped_and_one_already_back_in_town_is_not()
+    {
+        var (w, ids) = LeaderBackInTown(players: 3);
+        using var cleanup = w;
+        w.Packet(new PlayerSaved(w.Heroes[2]));
+        w.Step(3);
+        Assert.Equal(ids[2], w.JoinAgain(2, 21)!.PlayerId);
+        w.LinkSends.Clear();
+
+        w.Parties.Handle(LeaderBack, new PartyCommandMessage(1, PartyCommand.Remove, ids[2]), w.Town.Tick);
+        w.Take();
+        Assert.DoesNotContain(w.LinkSends, s => s.Message is DropPlayer);
+
+        w.Parties.Handle(LeaderBack, new PartyCommandMessage(2, PartyCommand.Remove, ids[1]), w.Town.Tick);
+        w.Take();
+
+        Assert.Equal([new DropPlayer(w.Heroes[1], DropReason.PartyLeft)], w.LinkSends.Select(s => s.Message).OfType<DropPlayer>());
+        Assert.Empty(w.Errors);
+    }
 }

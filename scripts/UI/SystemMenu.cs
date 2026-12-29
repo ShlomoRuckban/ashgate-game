@@ -7,7 +7,7 @@ namespace Ashgate.UI;
 
 /// <summary>
 /// Autoload. Esc (always, plus whatever <see cref="InputActions.SystemMenu"/> is bound to) opens a small menu with
-/// Resume and Quit. It is a <see cref="GatedPanel"/>: while open the mouse is free and every
+/// Resume and Quit (online also Log out, and in a networked dungeon Leave run). It is a <see cref="GatedPanel"/>: while open the mouse is free and every
 /// <see cref="PlayerInput"/> reads nothing, which also stops the camera. Esc again (while it is the top panel) or
 /// Resume closes it and asks the camera to capture the mouse again, which happens once no other panel holds the
 /// gate. Ships in release builds.
@@ -23,6 +23,12 @@ public partial class SystemMenu : GatedPanel
 
     /// <summary>Back to the login screen, logged out; shown only while playing online (<see cref="Online.WorldEntry.Online"/>).</summary>
     public Button LogoutButton { get; } = new() { Name = "Logout", Text = "Log out", Visible = false };
+
+    /// <summary>
+    /// Asks the dungeon to send the player back to town (plan assumption 18); shown only in a networked dungeon
+    /// (<see cref="Online.WorldEntry.InDungeon"/>). The dungeon's goodbye then starts the way back.
+    /// </summary>
+    public Button LeaveRunButton { get; } = new() { Name = "LeaveRun", Text = "Leave run", Visible = false };
 
     /// <summary>What Quit does; scenarios replace it so the test process isn't ended by the game.</summary>
     public Action? QuitHandler { get; set; }
@@ -66,6 +72,7 @@ public partial class SystemMenu : GatedPanel
     {
         _root.Visible = shown;
         LogoutButton.Visible = Online.WorldEntry.Online;
+        LeaveRunButton.Visible = Online.WorldEntry.InDungeon;
     }
 
     /// <summary>Closes the system menu in <paramref name="tree"/> if it is open (a scene change makes its buttons stale).</summary>
@@ -78,6 +85,13 @@ public partial class SystemMenu : GatedPanel
     {
         Close();
         if (Online.WorldEntry.Online) Online.WorldEntry.Leave(GetTree(), "Logged out.", logout: true);
+    }
+
+    private void OnLeaveRunPressed()
+    {
+        Close();
+        if (!Online.WorldEntry.InDungeon || Online.WorldEntry.Connection(GetTree()) is not { } connection) return;
+        if (!connection.SendLeaveRun()) GD.Print("[world] Leave run couldn't be sent: the dungeon connection isn't joined");
     }
 
     protected override void OnClosed()
@@ -117,6 +131,8 @@ public partial class SystemMenu : GatedPanel
         box.AddChild(new Label { Name = "Title", Text = "Menu", HorizontalAlignment = HorizontalAlignment.Center });
         ResumeButton.Pressed += Close;
         box.AddChild(ResumeButton);
+        LeaveRunButton.Pressed += OnLeaveRunPressed;
+        box.AddChild(LeaveRunButton);
         LogoutButton.Pressed += OnLogoutPressed;
         box.AddChild(LogoutButton);
         QuitButton.Pressed += () => QuitHandler?.Invoke();

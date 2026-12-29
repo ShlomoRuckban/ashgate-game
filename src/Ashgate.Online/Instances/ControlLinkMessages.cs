@@ -30,6 +30,8 @@ public static class ControlLink
         new MessageType(MessageKind.StoreCall, StoreCallMessage.MaxBytes, MessageDirection.ClientToServer, StoreCallMessage.Read),
         new MessageType(MessageKind.StoreAnswer, StoreAnswerMessage.MaxBytes, MessageDirection.ServerToClient, StoreAnswerMessage.Read),
         new MessageType(MessageKind.PartyMemberLeft, PartyMemberLeft.MaxBytes, MessageDirection.ServerToClient, PartyMemberLeft.Read),
+        new MessageType(MessageKind.DungeonPartyCommand, DungeonPartyCommand.MaxBytes, MessageDirection.ClientToServer, DungeonPartyCommand.Read),
+        new MessageType(MessageKind.DungeonSystemLine, DungeonSystemLine.MaxBytes, MessageDirection.ServerToClient, DungeonSystemLine.Read),
     ]);
 }
 
@@ -376,6 +378,8 @@ public enum DropReason : byte
     SameAccountJoin = 1,
     /// <summary>A Moderator kick.</summary>
     Kicked = 2,
+    /// <summary>The party's <c>/leave</c> or <c>/remove</c> during the run: the player goes back to town as a Leave run.</summary>
+    PartyLeft = 3,
 }
 
 /// <summary>The town asks the dungeon to save and let go of a player.</summary>
@@ -426,4 +430,52 @@ public sealed record PartyMemberLeft(Guid CharacterId) : IMessage
     public void Write(PacketWriter w) => LinkWire.Guid(w, CharacterId);
 
     public static IMessage? Read(PacketReader r) => LinkWire.Guid(r, out var c) ? new PartyMemberLeft(c) : null;
+}
+
+/// <summary>
+/// A party command a roster player typed in the dungeon (<c>/leave</c>, or the leader's <c>/remove</c> with the name typed): the
+/// town runs it against the party; the answer comes back as a <see cref="DungeonSystemLine"/>.
+/// </summary>
+public sealed record DungeonPartyCommand(Guid CharacterId, PartyCommand Command, string TargetName) : IMessage
+{
+    public const int MaxBytes = 1 + LinkWire.GuidBytes + 1 + 2 + PartyWire.MaxNameBytes;
+
+    public MessageKind Kind => MessageKind.DungeonPartyCommand;
+
+    public void Write(PacketWriter w)
+    {
+        if (!Valid(Command, TargetName)) w.Fail(RefusalReason.OutOfRange);
+        LinkWire.Guid(w, CharacterId);
+        w.Enum8(Command);
+        w.Text(TargetName, 0, PartyWire.MaxNameBytes);
+    }
+
+    // A leave names nobody; a removal names its target.
+    private static bool Valid(PartyCommand command, string target) =>
+        command == PartyCommand.Leave && target.Length == 0 || command == PartyCommand.Remove && target.Length > 0;
+
+    public static IMessage? Read(PacketReader r)
+    {
+        if (!LinkWire.Guid(r, out var c) || !r.Enum8<PartyCommand>(out var command) || !r.Text(0, PartyWire.MaxNameBytes, out var target)) return null;
+        if (!Valid(command, target)) { r.Fail(RefusalReason.OutOfRange); return null; }
+        return new DungeonPartyCommand(c, command, target);
+    }
+}
+
+/// <summary>A system line the town has for a roster player in the dungeon (the answer to its <see cref="DungeonPartyCommand"/>).</summary>
+public sealed record DungeonSystemLine(Guid CharacterId, string Text) : IMessage
+{
+    public const int MaxTextBytes = ChatWire.MaxTextBytes;
+    public const int MaxBytes = 1 + LinkWire.GuidBytes + 2 + MaxTextBytes;
+
+    public MessageKind Kind => MessageKind.DungeonSystemLine;
+
+    public void Write(PacketWriter w)
+    {
+        LinkWire.Guid(w, CharacterId);
+        w.Text(Text, 1, MaxTextBytes);
+    }
+
+    public static IMessage? Read(PacketReader r) =>
+        LinkWire.Guid(r, out var c) && r.Text(1, MaxTextBytes, out var text) ? new DungeonSystemLine(c, text) : null;
 }

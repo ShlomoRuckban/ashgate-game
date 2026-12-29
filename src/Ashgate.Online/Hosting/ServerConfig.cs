@@ -93,6 +93,9 @@ public sealed record ServerConfig
     /// <summary>Ticks from a run's end until a dungeon saves everyone still in and closes (plan assumption 8: 10 minutes, estimate).</summary>
     public int DungeonEndTimeoutTicks { get; init; } = Dungeon.DungeonPlayers.DefaultEndTimeoutTicks;
 
+    /// <summary>Ticks without input after a clear before a dungeon returns a player to town (plan assumption 6: 2 minutes, estimate).</summary>
+    public int DungeonIdleReturnTicks { get; init; } = Dungeon.DungeonPlayers.DefaultIdleReturnTicks;
+
     /// <summary>
     /// The boot warning for a build that can't add sessions to the in-memory store (only debug builds can), so every
     /// join would be refused; null when there is nothing to warn about.
@@ -163,6 +166,7 @@ public static class ServerConfigReader
     public const string DungeonTokenExpiryTicks = "dungeon_token_expiry_ticks";
     public const string DungeonExitTimeoutTicks = "dungeon_exit_timeout_ticks";
     public const string DungeonEndTimeoutTicks = "dungeon_end_timeout_ticks";
+    public const string DungeonIdleReturnTicks = "dungeon_idle_return_ticks";
     public const string DungeonAddress = "dungeon_address";
 
     private static readonly string[] Known =
@@ -174,7 +178,7 @@ public static class ServerConfigReader
         TradeMaxOfferItems, TradeRequestTimeoutTicks, TradeDeclineCooldownTicks, TradePromptCooldownTicks, TradeActionsPerSecond,
         PartyMaxMembers, PartyInviteExpiryTicks, PartyReadyCheckCooldownTicks, PartyStartCountdownTicks, PartyStartSettleTicks,
         PartyStartHandOffTicks, Dungeons, LinkPort, DungeonFirstPort, DungeonLastPort, MaxDungeons, DungeonStartTimeoutTicks,
-        DungeonTokenExpiryTicks, DungeonExitTimeoutTicks, DungeonEndTimeoutTicks, DungeonAddress,
+        DungeonTokenExpiryTicks, DungeonExitTimeoutTicks, DungeonEndTimeoutTicks, DungeonIdleReturnTicks, DungeonAddress,
     ];
 
     /// <summary>
@@ -388,6 +392,9 @@ public static class ServerConfigReader
             if (!ReadInt(root, DungeonEndTimeoutTicks, source, notes, out var endRaw, Dungeon.DungeonPlayers.DefaultEndTimeoutTicks, out error)) return Fail(error);
             var endTimeout = Clamp(endRaw, Dungeon.DungeonPlayers.DefaultEndTimeoutTicks, 1, Instances.InstanceLimits.MaxTicks);
             Note(DungeonEndTimeoutTicks, endRaw, endTimeout);
+            if (!ReadInt(root, DungeonIdleReturnTicks, source, notes, out var idleRaw, Dungeon.DungeonPlayers.DefaultIdleReturnTicks, out error)) return Fail(error);
+            var idleReturn = Clamp(idleRaw, Dungeon.DungeonPlayers.DefaultIdleReturnTicks, 1, Instances.InstanceLimits.MaxTicks);
+            Note(DungeonIdleReturnTicks, idleRaw, idleReturn);
             if (!ReadText(root, DungeonAddress, source, notes, out var dungeonAddress, "", out error)) return Fail(error);
             if (System.Text.Encoding.UTF8.GetByteCount(dungeonAddress ?? "") > Protocol.DungeonHandoffMessage.MaxAddressBytes)
                 return Fail($"{source}: {DungeonAddress} is longer than {Protocol.DungeonHandoffMessage.MaxAddressBytes} bytes");
@@ -404,6 +411,7 @@ public static class ServerConfigReader
                 Instances = instances,
                 DungeonAddress = dungeonAddress ?? "",
                 DungeonEndTimeoutTicks = endTimeout,
+                DungeonIdleReturnTicks = idleReturn,
                 Port = port,
                 BindAddress = bind!,
                 BackendUrl = url,

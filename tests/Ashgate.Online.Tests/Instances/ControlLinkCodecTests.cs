@@ -35,6 +35,10 @@ public class ControlLinkCodecTests
         new StoreAnswerMessage(7, 0, 1, BackendFailure.None, 200, "{\"version\":2}"),
         new StoreAnswerMessage(9, 1, 2, BackendFailure.Conflict, 409, "héllo ✓"),
         new PartyMemberLeft(C),
+        new DropPlayer(C, DropReason.PartyLeft),
+        new DungeonPartyCommand(C, PartyCommand.Leave, ""),
+        new DungeonPartyCommand(C, PartyCommand.Remove, "Bram ✓"),
+        new DungeonSystemLine(C, "You left the party."),
     ];
 
     public static TheoryData<IMessage> EveryMessage() => new(Messages);
@@ -57,6 +61,8 @@ public class ControlLinkCodecTests
         new StoreCallMessage(uint.MaxValue, 254, 255, StoreCall.SetSkills, C, new string('b', StoreLinkParts.MaxPartBytes)),
         new StoreAnswerMessage(uint.MaxValue, 254, 255, BackendFailure.Unreachable, 999, new string('b', StoreLinkParts.MaxPartBytes)),
         new PartyMemberLeft(C),
+        new DungeonPartyCommand(C, PartyCommand.Remove, new string('n', PartyWire.MaxNameBytes)),
+        new DungeonSystemLine(C, new string('t', DungeonSystemLine.MaxTextBytes)),
     ];
 
     private static byte[] Encode(IMessage m)
@@ -135,6 +141,12 @@ public class ControlLinkCodecTests
         new PlayerLeft(C, (LeaveReason)0),
         new RunEnded((RunOutcome)3),
         new DropPlayer(C, (DropReason)0),
+        new DungeonPartyCommand(C, PartyCommand.Leave, "Rook"),
+        new DungeonPartyCommand(C, PartyCommand.Remove, ""),
+        new DungeonPartyCommand(C, PartyCommand.Invite, "Rook"),
+        new DungeonPartyCommand(C, PartyCommand.Remove, new string('n', PartyWire.MaxNameBytes + 1)),
+        new DungeonSystemLine(C, ""),
+        new DungeonSystemLine(C, new string('t', DungeonSystemLine.MaxTextBytes + 1)),
         new ShuttingDown((ShutdownReason)9),
         new StoreCallMessage(1, 1, 1, StoreCall.GetItems, C, ""),
         new StoreCallMessage(1, 0, 0, StoreCall.GetItems, C, ""),
@@ -152,6 +164,17 @@ public class ControlLinkCodecTests
     {
         Assert.False(MessageCodec.TryEncode(message, out _, out var refusal, ControlLink.Catalog));
         Assert.Equal(RefusalReason.OutOfRange, refusal);
+    }
+
+    [Fact]
+    public void A_party_command_from_the_dungeon_that_names_nobody_for_a_removal_or_someone_for_a_leave_is_refused_when_read()
+    {
+        var packet = Encode(new DungeonPartyCommand(C, PartyCommand.Remove, "Rook"));
+        // The command follows the kind and the character id.
+        packet[1 + 16] = (byte)PartyCommand.Leave;
+        Assert.Equal(RefusalReason.OutOfRange, MessageCodec.Decode(packet, ControlLink.Catalog).Refusal);
+        packet[1 + 16] = (byte)PartyCommand.Accept;
+        Assert.Equal(RefusalReason.OutOfRange, MessageCodec.Decode(packet, ControlLink.Catalog).Refusal);
     }
 
     [Fact]

@@ -65,7 +65,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - (4) The old freeze search was run before and after (bullet above).
 - **Round 1 logs** (`build/m8.5b2b2/r1/`, each its own `tools/run-locked.sh` run on 2d6fa2e, changed-files 0; the commit after it only adds these lines): `build.log` 0 warnings, 0 errors; `import.log` no errors; `unit.log` (CI's command and filter): Online 1479, BackendClient 380 (1 skipped), Combat 3162; `scenarios.log` 655 of 656. The miss is `kill_exp_level_up`, a frame-0 `NullReferenceException` during the dungeon load (a known flake), which passed on rerun in `scenarios-rerun.log` (1 of 1).
 - **pr-reviewer round 1 fix:** `LandingCarryTicks` counts the landing's own tick. The code is unchanged: the landing report sets the end to `tick + LandingCarryTicks`, and later reports check `tick <` that end. The data's doc and the unit test's comment now say so, and the test is renamed `A_dodge_carried_into_the_air_lasts_only_the_landing_carry_ticks_counting_the_landing`.
-- **pr-reviewer round 1 fix logs** (`build/m8.5b2b2/r2/`, each its own `tools/run-locked.sh` run on the fix commit, changed-files 0; the commit after it only adds this line): see below.
+- **pr-reviewer round 1 fix logs** (`build/m8.5b2b2/r2/`, each its own `tools/run-locked.sh` run on 0beab44, changed-files 0; the commit after it only adds this line): `build.log` 0 warnings, 0 errors; `unit.log` (CI's command and filter): Online 1479, BackendClient 380 (1 skipped), Combat 3162. No behaviour change, so no new scenario log.
 - **Agent record:**
   - Round 1 (5bf0250):
     - test-runner PASS locally (logs on eee094e). It ran the old freeze search "after" itself, because `config/town_presence.tres` changed, and asked for the before/after record.

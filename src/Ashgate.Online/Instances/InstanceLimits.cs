@@ -32,6 +32,12 @@ public sealed record InstanceLimits
     public const int MaxTicks = 10 * 60 * 60;
     /// <summary>The most characters one instance may hold (a full party is 4; room for a larger party size in data).</summary>
     public const int MaxRoster = 16;
+    /// <summary>Item ids handed to a dungeon at a time (plan Decisions: estimate, far more than one run makes).</summary>
+    public const int DefaultIdRangeSize = 100_000;
+    public const int MaxIdRangeSize = 1_000_000_000;
+    /// <summary>A dungeon asks for its next range once this share (percent) of its last one is left (plan: estimate).</summary>
+    public const int DefaultIdRefillPercent = 10;
+    public const int MaxIdRefillPercent = 90;
 
     /// <summary>The first port of the dungeon range (inclusive).</summary>
     public int FirstPort { get; init; } = DefaultFirstPort;
@@ -54,6 +60,15 @@ public sealed record InstanceLimits
     /// <summary>Ticks a town join waits for a dungeon's token or release (<see cref="Town.TownJoins.RouteWaitTicks"/>); no configuration key yet.</summary>
     public int RouteWaitTicks { get; init; } = DefaultRouteWaitTicks;
 
+    /// <summary>Item ids the town hands a dungeon in one range.</summary>
+    public int IdRangeSize { get; init; } = DefaultIdRangeSize;
+
+    /// <summary>The share (percent) of its last range a dungeon has left when it asks for the next one.</summary>
+    public int IdRefillPercent { get; init; } = DefaultIdRefillPercent;
+
+    /// <summary>Ids left at which a dungeon whose last range held <paramref name="lastRange"/> ids asks for the next (at least 1).</summary>
+    public long RefillAt(long lastRange) => Math.Max(1, lastRange * IdRefillPercent / 100);
+
     public InstanceLimits Sanitized()
     {
         var rangeOk = FirstPort is >= 1 and <= 65535 && LastPort is >= 1 and <= 65535 && FirstPort <= LastPort;
@@ -68,6 +83,8 @@ public sealed record InstanceLimits
             TokenExpiryTicks = Clamp(TokenExpiryTicks, DefaultTokenExpiryTicks, MaxTicks),
             ExitTimeoutTicks = Clamp(ExitTimeoutTicks, DefaultExitTimeoutTicks, MaxTicks),
             RouteWaitTicks = Clamp(RouteWaitTicks, DefaultRouteWaitTicks, MaxTicks),
+            IdRangeSize = Clamp(IdRangeSize, DefaultIdRangeSize, MaxIdRangeSize),
+            IdRefillPercent = Clamp(IdRefillPercent, DefaultIdRefillPercent, MaxIdRefillPercent),
         };
     }
 

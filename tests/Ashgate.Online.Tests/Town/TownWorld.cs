@@ -21,8 +21,9 @@ public sealed class TownWorld : IDisposable
 
     /// <param name="idStart">Injected into the store's first next-id read (null: it answers); the world then doesn't wait for the start.</param>
     /// <param name="wrapCheck">Puts another check around the in-memory one (null: the town uses it as is).</param>
+    /// <param name="idFloor">The live dungeon ranges' highest end the town's ids start at or above.</param>
     public TownWorld(SaveTuning? tuning = null, StoreInjection? idStart = null, Func<MemoryJoinCheck, IJoinCheck>? wrapCheck = null,
-        JoinLimits? limits = null)
+        JoinLimits? limits = null, long idFloor = 1)
     {
         var catalog = new ItemCatalog([SaveWorld.Sword, Ore], null,
             new EnhancementTuning { MaterialId = Ore.Id, ChancePercent = [.. Enumerable.Repeat(50, 10)] });
@@ -37,6 +38,7 @@ public sealed class TownWorld : IDisposable
         Reads = new GatedStore(Store);
         Check = new MemoryJoinCheck(Store);
         Joins = new TownJoins(Reads, wrapCheck?.Invoke(Check) ?? Check, Session, SaveWorld.Rules, tuning, Lines.Add, limits);
+        Joins.IdFloor = idFloor;
         if (idStart is not null) return;
         Run();
         Assert.True(Joins.Ready, "setup: the item ids didn't start");

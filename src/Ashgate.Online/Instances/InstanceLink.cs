@@ -83,12 +83,12 @@ public sealed class InstanceLink(InstanceManager manager, RefusedPacketLog log, 
             case TokenIssued issued when !instance.Holds(issued.CharacterId):
             case PlayerLeft left when !instance.Holds(left.CharacterId):
             case PartyChatLine line when !instance.Holds(line.SenderCharacterId):
-            // One holder per character: a dungeon reads and writes only the characters it holds (the next item id names none).
-            case StoreCallMessage call when call.Call != StoreCall.NextItemId && !instance.Holds(call.CharacterId):
+            // One holder per character: a dungeon reads and writes only the characters it holds. Its item ids come only from its ranges.
+            case StoreCallMessage call when call.Call == StoreCall.NextItemId || !instance.Holds(call.CharacterId):
             // A dungeon can always issue a token for a character it holds, so "none" for one is a fault.
             case TokenIssued { Token: null }:
-            // Before ready no player is in the dungeon, so no token, leave or line can come from it yet.
-            case TokenIssued or PlayerLeft or PartyChatLine when instance.State == InstanceState.Starting:
+            // Before ready no player is in the dungeon, so no token, leave, line or id use (for a refill) can come from it yet.
+            case TokenIssued or PlayerLeft or PartyChatLine or IdRangeRequest when instance.State == InstanceState.Starting:
             case LinkHello:
                 return Refuse(RefusalReason.UnexpectedMessage, tick);
         }

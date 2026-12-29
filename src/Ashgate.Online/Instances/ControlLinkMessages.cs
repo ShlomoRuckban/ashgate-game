@@ -30,6 +30,7 @@ public static class ControlLink
         new MessageType(MessageKind.StoreCall, StoreCallMessage.MaxBytes, MessageDirection.ClientToServer, StoreCallMessage.Read),
         new MessageType(MessageKind.StoreAnswer, StoreAnswerMessage.MaxBytes, MessageDirection.ServerToClient, StoreAnswerMessage.Read),
         new MessageType(MessageKind.PartyMemberLeft, PartyMemberLeft.MaxBytes, MessageDirection.ServerToClient, PartyMemberLeft.Read),
+        new MessageType(MessageKind.IdRangeRequest, IdRangeRequest.MaxBytes, MessageDirection.ClientToServer, IdRangeRequest.Read),
     ]);
 }
 
@@ -320,6 +321,30 @@ public sealed record MuteChanged(Guid CharacterId, bool Muted) : IMessage
 
     public static IMessage? Read(PacketReader r) =>
         LinkWire.Guid(r, out var c) && LinkWire.Bool(r, out var muted) ? new MuteChanged(c, muted) : null;
+}
+
+/// <summary>
+/// The dungeon is running low on item ids (<see cref="Remaining"/> left in its ranges) and asks the town for its next range
+/// (<see cref="IdRange"/>), before the current one runs out.
+/// </summary>
+public sealed record IdRangeRequest(long Remaining) : IMessage
+{
+    public const int MaxBytes = 1 + 8;
+
+    public MessageKind Kind => MessageKind.IdRangeRequest;
+
+    public void Write(PacketWriter w)
+    {
+        if (Remaining < 0) w.Fail(RefusalReason.OutOfRange);
+        w.I64(Remaining);
+    }
+
+    public static IMessage? Read(PacketReader r)
+    {
+        if (!r.I64(out var remaining)) return null;
+        if (remaining < 0) { r.Fail(RefusalReason.OutOfRange); return null; }
+        return new IdRangeRequest(remaining);
+    }
 }
 
 /// <summary>Item ids <see cref="First"/> to <see cref="First"/> + <see cref="Count"/> − 1 are the dungeon's to issue.</summary>

@@ -32,6 +32,9 @@ public sealed record ServerConfig
     /// <summary>Listens on this address only: localhost unless the file opens it to other PCs (<c>"*"</c> or an IP).</summary>
     public const string DefaultBindAddress = "127.0.0.1";
 
+    /// <summary>Where the town keeps its live instances' id ranges with the backend store, when the file names no other place.</summary>
+    public const string DefaultIdRangeFile = "user://dungeon_id_ranges.json";
+
     /// <summary>1 s at 60 ticks per second: time the stop gives the goodbyes to go out before it closes anyway.</summary>
     public const int DefaultStopFlushTicks = 60;
     public const int MaxStopFlushTicks = 600;
@@ -66,6 +69,9 @@ public sealed record ServerConfig
     /// <summary>The item and skill request limits, sanitized.</summary>
     public Requests.RequestLimits Requests { get; init; } = new();
 
+    /// <summary>The console's per-player line budget, sanitized.</summary>
+    public Town.ConsoleLimits Console { get; init; } = new();
+
     /// <summary>The chat limits (length, rate, nearby range), sanitized.</summary>
     public Chat.ChatLimits Chat { get; init; } = new();
 
@@ -92,6 +98,12 @@ public sealed record ServerConfig
 
     /// <summary>Ticks from a run's end until a dungeon saves everyone still in and closes (plan assumption 8: 10 minutes, estimate).</summary>
     public int DungeonEndTimeoutTicks { get; init; } = Dungeon.DungeonPlayers.DefaultEndTimeoutTicks;
+
+    /// <summary>
+    /// The town's file of live dungeon instances and their item id ranges (a path, <c>user://</c> or relative to the config file);
+    /// null: none is kept (the memory store's fallback).
+    /// </summary>
+    public string? IdRangeFile { get; init; }
 
     /// <summary>
     /// The boot warning for a build that can't add sessions to the in-memory store (only debug builds can), so every
@@ -137,6 +149,7 @@ public static class ServerConfigReader
     public const string JoinsPerAddress = "joins_per_address";
     public const string JoinWindowTicks = "join_window_ticks";
     public const string MaxRequestsPerSecond = "max_requests_per_second";
+    public const string ConsoleLinesPerSecond = "console_lines_per_second";
     public const string ChatMaxChars = "chat_max_chars";
     public const string ChatLinesPerWindow = "chat_lines_per_window";
     public const string ChatWindowTicks = "chat_window_ticks";
@@ -164,17 +177,21 @@ public static class ServerConfigReader
     public const string DungeonExitTimeoutTicks = "dungeon_exit_timeout_ticks";
     public const string DungeonEndTimeoutTicks = "dungeon_end_timeout_ticks";
     public const string DungeonAddress = "dungeon_address";
+    public const string DungeonIdRangeSize = "dungeon_id_range_size";
+    public const string DungeonIdRefillPercent = "dungeon_id_refill_percent";
+    public const string IdRangeFile = "id_range_file";
 
     private static readonly string[] Known =
     [
         Port, BindAddress, BackendUrl, KeyFile, Store, MaxPeers, HandshakeTimeoutTicks, LeavingTimeoutTicks,
         SpareConnections, StopFlushTicks, CloseWaitMs, SaveFirstResendDelayTicks, SaveMaxResendDelayTicks, SaveAlertAfterTries,
         SaveShutdownTimeoutTicks, IdStartRetryTicks, SaveChangeIntervalTicks, MaxPendingJoins, JoinsPerAddress, JoinWindowTicks,
-        MaxRequestsPerSecond, ChatMaxChars, ChatLinesPerWindow, ChatWindowTicks, ChatNearbyRange, TradeRange, TradeKeepRange,
+        MaxRequestsPerSecond, ConsoleLinesPerSecond, ChatMaxChars, ChatLinesPerWindow, ChatWindowTicks, ChatNearbyRange, TradeRange, TradeKeepRange,
         TradeMaxOfferItems, TradeRequestTimeoutTicks, TradeDeclineCooldownTicks, TradePromptCooldownTicks, TradeActionsPerSecond,
         PartyMaxMembers, PartyInviteExpiryTicks, PartyReadyCheckCooldownTicks, PartyStartCountdownTicks, PartyStartSettleTicks,
         PartyStartHandOffTicks, Dungeons, LinkPort, DungeonFirstPort, DungeonLastPort, MaxDungeons, DungeonStartTimeoutTicks,
-        DungeonTokenExpiryTicks, DungeonExitTimeoutTicks, DungeonEndTimeoutTicks, DungeonAddress,
+        DungeonTokenExpiryTicks, DungeonExitTimeoutTicks, DungeonEndTimeoutTicks, DungeonAddress, DungeonIdRangeSize, DungeonIdRefillPercent,
+        IdRangeFile,
     ];
 
     /// <summary>
@@ -302,6 +319,12 @@ public static class ServerConfigReader
             var requests = rawRequests.Sanitized();
             Note(MaxRequestsPerSecond, rawRequests.MaxPerSecond, requests.MaxPerSecond);
 
+            var rawConsole = new Town.ConsoleLimits();
+            if (!ReadInt(root, ConsoleLinesPerSecond, source, notes, out var consoleLines, rawConsole.MaxPerSecond, out error)) return Fail(error);
+            rawConsole = new Town.ConsoleLimits { MaxPerSecond = consoleLines };
+            var console = rawConsole.Sanitized();
+            Note(ConsoleLinesPerSecond, rawConsole.MaxPerSecond, console.MaxPerSecond);
+
             var rawChat = new Chat.ChatLimits();
             if (!ReadInt(root, ChatMaxChars, source, notes, out var chatChars, rawChat.MaxMessageChars, out error)) return Fail(error);
             if (!ReadInt(root, ChatLinesPerWindow, source, notes, out var chatLines, rawChat.MaxPerWindow, out error)) return Fail(error);
@@ -367,10 +390,12 @@ public static class ServerConfigReader
             if (!ReadInt(root, DungeonStartTimeoutTicks, source, notes, out var startTimeout, rawInstances.StartTimeoutTicks, out error)) return Fail(error);
             if (!ReadInt(root, DungeonTokenExpiryTicks, source, notes, out var tokenExpiry, rawInstances.TokenExpiryTicks, out error)) return Fail(error);
             if (!ReadInt(root, DungeonExitTimeoutTicks, source, notes, out var exitTimeout, rawInstances.ExitTimeoutTicks, out error)) return Fail(error);
+            if (!ReadInt(root, DungeonIdRangeSize, source, notes, out var idRange, rawInstances.IdRangeSize, out error)) return Fail(error);
+            if (!ReadInt(root, DungeonIdRefillPercent, source, notes, out var idRefill, rawInstances.IdRefillPercent, out error)) return Fail(error);
             rawInstances = new Instances.InstanceLimits
             {
                 FirstPort = firstPort, LastPort = lastPort, MaxInstances = maxDungeons, StartTimeoutTicks = startTimeout,
-                TokenExpiryTicks = tokenExpiry, ExitTimeoutTicks = exitTimeout,
+                TokenExpiryTicks = tokenExpiry, ExitTimeoutTicks = exitTimeout, IdRangeSize = idRange, IdRefillPercent = idRefill,
             };
             var instances = rawInstances.Sanitized();
             Note(DungeonFirstPort, rawInstances.FirstPort, instances.FirstPort);
@@ -379,6 +404,8 @@ public static class ServerConfigReader
             Note(DungeonStartTimeoutTicks, rawInstances.StartTimeoutTicks, instances.StartTimeoutTicks);
             Note(DungeonTokenExpiryTicks, rawInstances.TokenExpiryTicks, instances.TokenExpiryTicks);
             Note(DungeonExitTimeoutTicks, rawInstances.ExitTimeoutTicks, instances.ExitTimeoutTicks);
+            Note(DungeonIdRangeSize, rawInstances.IdRangeSize, instances.IdRangeSize);
+            Note(DungeonIdRefillPercent, rawInstances.IdRefillPercent, instances.IdRefillPercent);
             // Checked whether or not dungeons are on, so turning them on later can't meet a clash the file always had.
             if (linkPort == port) return Fail($"{source}: {LinkPort} {linkPort} is the game port; give the control link its own port");
             if (port >= instances.FirstPort && port <= instances.LastPort)
@@ -391,11 +418,18 @@ public static class ServerConfigReader
             if (!ReadText(root, DungeonAddress, source, notes, out var dungeonAddress, "", out error)) return Fail(error);
             if (System.Text.Encoding.UTF8.GetByteCount(dungeonAddress ?? "") > Protocol.DungeonHandoffMessage.MaxAddressBytes)
                 return Fail($"{source}: {DungeonAddress} is longer than {Protocol.DungeonHandoffMessage.MaxAddressBytes} bytes");
+            // The memory store ends with the town, and with it every id a dungeon could have saved, so it needs no file.
+            if (!ReadText(root, IdRangeFile, source, notes, out var rangeFile, store == StoreKind.Backend ? ServerConfig.DefaultIdRangeFile : null, out error)) return Fail(error);
+            if (rangeFile is not null && !rangeFile.StartsWith("user://", StringComparison.Ordinal) && !rangeFile.StartsWith("res://", StringComparison.Ordinal)
+                && !Path.IsPathRooted(rangeFile) && Path.GetDirectoryName(Path.GetFullPath(source)) is { } rangeFolder)
+                rangeFile = Path.Combine(rangeFolder, rangeFile);
 
             return new ServerConfigResult(new ServerConfig
             {
+                IdRangeFile = rangeFile,
                 Joins = joins,
                 Requests = requests,
+                Console = console,
                 Chat = chat,
                 Trade = trade,
                 Parties = parties,

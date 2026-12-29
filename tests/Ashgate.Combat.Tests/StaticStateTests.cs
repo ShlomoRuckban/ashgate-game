@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using Ashgate.Combat.Attacks;
+using Ashgate.Combat.Commands;
 using Ashgate.Combat.Enemies;
 using Ashgate.Combat.Items;
 using Ashgate.Combat.Skills;
@@ -27,6 +28,7 @@ public class StaticStateTests
         [(typeof(ItemTotals), "None")] = "empty, its dictionary exposed only as IReadOnlyDictionary",
         [(typeof(RuneBoardEffects), "None")] = "empty, its dictionaries exposed only as IReadOnlyDictionary",
         [(typeof(MeleeTactics), "Instance")] = "holds no fields; every choice comes from its arguments",
+        [(typeof(CommandCaller), "<Local>k__BackingField")] = "a positional record with init-only values (the offline console's caller)",
     };
 
     /// <summary>

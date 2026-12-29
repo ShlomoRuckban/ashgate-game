@@ -81,6 +81,7 @@ public class DungeonPlayersTests
         public Dictionary<Guid, string> Ready()
         {
             Assert.True(Players.Linked(Roster));
+            Assert.True(Players.IdsGranted(new IdRange(RangeFirst, RangeSize)));
             StepUntil(() => Players.Ready);
             return Assert.Single(Link.OfType<InstanceReady>()).Tokens.ToDictionary(t => t.CharacterId, t => t.Token);
         }
@@ -93,20 +94,84 @@ public class DungeonPlayersTests
         }
     }
 
-    private static long NextId(ICharacterStore store) => store.GetNextItemIdAsync().GetAwaiter().GetResult().Value!.NextId;
+    private const long RangeFirst = 5000;
+    private const long RangeSize = 100_000;
 
     [Fact]
-    public void Ready_comes_once_the_item_ids_start_at_the_stores_next_id_with_one_token_per_member()
+    public void Ready_comes_only_once_the_town_handed_a_range_with_one_token_per_member_and_the_ids_start_in_it()
     {
         var w = new World(members: 2);
         Assert.True(w.Players.Linked(w.Roster));
         Assert.False(w.Players.Linked(w.Roster));
-        w.StepUntil(() => w.Players.Ready);
+        w.Step(30);
+        Assert.False(w.Players.Ready);
+        Assert.Empty(w.Link.OfType<InstanceReady>());
 
+        Assert.True(w.Players.IdsGranted(new IdRange(RangeFirst, RangeSize)));
+        w.Step();
+
+        Assert.True(w.Players.Ready);
         var ready = Assert.Single(w.Link.OfType<InstanceReady>());
         Assert.Equal(w.Heroes.ToHashSet(), ready.Tokens.Select(t => t.CharacterId).ToHashSet());
         Assert.Equal(2, ready.Tokens.Select(t => t.Token).Distinct().Count());
-        Assert.Equal(NextId(w.Store), w.Session.Ids.Next);
+        Assert.Equal(RangeFirst, w.Session.Ids.Next);
+        Assert.True(w.Session.Ids.Ranged);
+        // Its ids never come from the store.
+        Assert.DoesNotContain(w.Store.Log, e => e.Call == StoreCall.NextItemId);
+    }
+
+    [Fact]
+    public void A_dungeon_asks_for_its_next_range_once_the_refill_share_is_left_before_its_ids_run_out()
+    {
+        var w = new World();
+        Assert.True(w.Players.Linked(w.Roster));
+        Assert.True(w.Players.IdsGranted(new IdRange(RangeFirst, 20)));
+        w.Step();
+        Assert.True(w.Players.Ready);
+
+        // The default share is 10%: the ask comes with 2 of 20 left, not before.
+        for (var i = 0; i < 17; i++) w.Session.Ids.Issue();
+        w.Step(5);
+        Assert.Empty(w.Link.OfType<IdRangeRequest>());
+        w.Session.Ids.Issue();
+        w.Step();
+        Assert.Equal(new IdRangeRequest(2), Assert.Single(w.Link.OfType<IdRangeRequest>()));
+        Assert.True(w.Players.RefillAsked);
+        w.Step(5);
+        Assert.Single(w.Link.OfType<IdRangeRequest>());
+
+        Assert.True(w.Players.IdsGranted(new IdRange(RangeFirst + 1000, 20)));
+        Assert.False(w.Players.RefillAsked);
+        Assert.Equal(22, w.Session.Ids.Remaining);
+        Assert.Equal(RangeFirst + 18, w.Session.Ids.Issue());
+        Assert.Equal(RangeFirst + 19, w.Session.Ids.Issue());
+        Assert.Equal(RangeFirst + 1000, w.Session.Ids.Issue());
+    }
+
+    [Fact]
+    public void An_unanswered_ask_is_sent_again_after_the_retry_wait()
+    {
+        var w = new World();
+        Assert.True(w.Players.Linked(w.Roster));
+        Assert.True(w.Players.IdsGranted(new IdRange(RangeFirst, 1)));
+        w.Step();
+        Assert.Single(w.Link.OfType<IdRangeRequest>());
+
+        w.Step(new SaveTuning().IdStartRetryTicks - 1);
+        Assert.Single(w.Link.OfType<IdRangeRequest>());
+        w.Step();
+        Assert.Equal(2, w.Link.OfType<IdRangeRequest>().Count());
+    }
+
+    [Fact]
+    public void A_range_out_of_bounds_or_overlapping_one_held_is_refused_and_changes_nothing()
+    {
+        var w = new World();
+        Assert.False(w.Players.IdsGranted(new IdRange(ItemIdAuthority.MaxItemId, 2)));
+        Assert.False(w.Session.Ids.Started);
+        Assert.True(w.Players.IdsGranted(new IdRange(RangeFirst, 10)));
+        Assert.False(w.Players.IdsGranted(new IdRange(RangeFirst + 5, 10)));
+        Assert.Equal(10, w.Session.Ids.Remaining);
     }
 
     [Fact]
@@ -435,6 +500,27 @@ public class DungeonPlayersTests
         Assert.Equal([new PlayerSaved(hero)], w.Link.OfType<PlayerSaved>());
         Assert.DoesNotContain(w.Store.Log, e => e.Id == hero && e.Call == StoreCall.GetCharacter);
         Assert.False(w.Players.Drop(hero, DropReason.SameAccountJoin));
+    }
+
+    [Fact]
+    public void A_join_with_more_stored_items_than_ids_left_is_refused_back_to_town_and_the_character_is_let_go_unloaded()
+    {
+        var w = new World();
+        Assert.True(w.Players.Linked(w.Roster));
+        Assert.True(w.Players.IdsGranted(new IdRange(RangeFirst, 1)));
+        w.StepUntil(() => w.Players.Ready);
+        var tokens = Assert.Single(w.Link.OfType<InstanceReady>()).Tokens.ToDictionary(t => t.CharacterId, t => t.Token);
+        var hero = w.Heroes[0];
+        w.Session.Ids.Issue();
+        w.Link.Clear();
+
+        w.Players.Join(5, new JoinDungeonMessage(hero, tokens[hero]), w.Tick);
+        w.StepUntil(() => w.Events.OfType<DungeonJoinRefused>().Any() || w.Events.OfType<DungeonJoined>().Any());
+
+        var refused = Assert.Single(w.Events.OfType<DungeonJoinRefused>());
+        Assert.Equal((5, JoinRefusal.BackToTown), (refused.PeerId, refused.Refusal));
+        Assert.Equal([new PlayerSaved(hero)], w.Link.OfType<PlayerSaved>());
+        Assert.Empty(w.Players.Players);
     }
 
     [Theory]

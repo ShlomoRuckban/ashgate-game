@@ -36,7 +36,6 @@ public sealed class RequestHandler
         var before = Stamp(player);
         var result = request switch
         {
-            SplitRequest or OpenChestRequest when context.InDungeon => Refused(player, request, RequestRefusal.NewItemInDungeon),
             DropRequest when context.InDungeon => Refused(player, request, RequestRefusal.DropInDungeon),
             EquipRequest r => Equip(player, r),
             UnequipRequest r => Unequip(player, r),
@@ -126,6 +125,7 @@ public sealed class RequestHandler
     private static RequestResult Split(ServerPlayer player, SplitRequest r)
     {
         if (CheckItem(player, r, r.ItemId, out _, out var slot, out _, Place.Bag) is { } refused) return refused;
+        if (player.Items.Inventory.Ids.IsExhausted) return Refused(player, r, RequestRefusal.NoItemIds);
         var refusal = player.Items.Inventory.TrySplit(slot, r.Count, out var newSlot);
         return Result(player, r, RefusalMap.From(refusal)) with { Slot = refusal == ItemRefusal.None ? newSlot : -1 };
     }
@@ -164,7 +164,11 @@ public sealed class RequestHandler
         var index = r.Index ?? FirstOpenable(player, r, out anyFull, out firstFrozen);
         if (r.Index is null && firstFrozen is not null && index < 0) return firstFrozen;
         // Contents merge into bag stacks of their kind, so a chest that would open must not touch a frozen stack.
-        if (pending.CanOpen(index, items.Inventory) == ItemRefusal.None && FrozenChestStack(player, r, index) is { } frozen) return frozen;
+        if (pending.CanOpen(index, items.Inventory) == ItemRefusal.None)
+        {
+            if (FrozenChestStack(player, r, index) is { } frozen) return frozen;
+            if (items.Inventory.Ids.Remaining < pending.Chests[index].Contents.Count) return Refused(player, r, RequestRefusal.NoItemIds);
+        }
         var refusal = pending.TryOpen(index, items.Inventory, out var opened);
         // The inventory window said "no room" when any chest was refused only for room, whatever the oldest one's reason.
         if (r.Index is null && refusal != ItemRefusal.None && anyFull) refusal = ItemRefusal.InventoryFull;

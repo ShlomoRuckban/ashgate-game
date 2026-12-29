@@ -56,8 +56,10 @@ public sealed class DungeonPlayer
 
 /// <summary>
 /// A dungeon process's players (M8.5b2a; their requests in <see cref="DungeonRequests"/>), engine-free. The town's roster arrives over the control link; once the dungeon's item
-/// ids started (from the store's next id) it issues one join token per roster character (<see cref="JoinTokens"/>) and reports
-/// ready. A join (<see cref="Join"/>) must carry the character's open token; the character is then read through the store and
+/// ids started in the first range the town hands it (<see cref="IdsGranted"/>; ids never come from the store) it issues one join
+/// token per roster character (<see cref="JoinTokens"/>) and reports ready, so no character is loaded before it holds a range. It
+/// asks for the next range (<see cref="IdRangeRequest"/>) once <see cref="InstanceLimits.IdRefillPercent"/> of the last one is
+/// left, again after <see cref="SaveTuning.IdStartRetryTicks"/> while none came. A join (<see cref="Join"/>) must carry the character's open token; the character is then read through the store and
 /// loaded under a new player id by the same rules as the town (<see cref="CharacterSaves.TryLoad"/>, one <see cref="ServerPlayer"/>
 /// from the record and the session's generator). The town may ask for a fresh token for a roster character (<see cref="TokenRequested"/>,
 /// a relogin it routed here); a join with it for a player already in the dungeon takes it over from its older connection with no
@@ -90,8 +92,9 @@ public sealed class DungeonPlayers
     private readonly HashSet<Guid> _unsavable = [];
     private JoinTokens? _tokens;
     private RosterMessage? _roster;
-    private Task<BackendClient.BackendResult<BackendClient.NextItemIdResponse>>? _idStart;
-    private long _idRetryAt;
+    private long _lastRange;
+    private bool _refillAsked;
+    private long _refillAskedAt;
     private long _nextPlayerId = 1;
     private long _tick;
     private long? _runEndedTick;
@@ -294,6 +297,7 @@ public sealed class DungeonPlayers
     {
         _tick = tick;
         StartIds();
+        AskForIds();
         foreach (var (peer, (character, read)) in _loading.Where(l => l.Value.Read.IsCompleted).ToList())
         {
             _loading.Remove(peer);
@@ -314,29 +318,51 @@ public sealed class DungeonPlayers
         CheckDone();
     }
 
+    /// <summary>
+    /// The town handed the dungeon an item id range (<see cref="IdRange"/>): the first starts its ids, a later one adds to them. Ids
+    /// come only from these ranges, never from the store. False, with nothing changed, for a range the ids can't take (out of
+    /// bounds, or overlapping one held).
+    /// </summary>
+    public bool IdsGranted(IdRange range)
+    {
+        ArgumentNullException.ThrowIfNull(range);
+        try
+        {
+            if (_session.Ids.Started) _session.Ids.AddRange(range.First, range.Count);
+            else _session.StartIdsInRange(range.First, range.Count);
+        }
+        catch (Exception e) when (e is ArgumentOutOfRangeException or InvalidOperationException)
+        {
+            Log($"item id range {range.First} (+{range.Count}) refused: {e.Message}");
+            return false;
+        }
+        _lastRange = range.Count;
+        _refillAsked = false;
+        Log($"item ids {range.First} to {range.First + range.Count - 1} handed over; {_session.Ids.Remaining} left");
+        return true;
+    }
+
+    /// <summary>The dungeon asked the town for its next id range and is waiting for it.</summary>
+    public bool RefillAsked => _refillAsked;
+
     private void StartIds()
     {
-        if (Ready || _roster is null || _tokens is null) return;
-        if (_idStart is null)
-        {
-            if (_tick < _idRetryAt) return;
-            _idStart = Run(() => _store.GetNextItemIdAsync());
-        }
-        if (!_idStart.IsCompleted) return;
-        var task = _idStart;
-        _idStart = null;
-        var result = task.IsCompletedSuccessfully ? task.Result : null;
-        if (result is not { IsOk: true, Value.NextId: >= 1 and <= ItemIdAuthority.MaxNext } ok)
-        {
-            _idRetryAt = _tick + Saves.Tuning.IdStartRetryTicks;
-            Log($"the item id start couldn't be read ({result?.ToString() ?? "the call failed"}); trying again in {Saves.Tuning.IdStartRetryTicks} ticks");
-            return;
-        }
-        _session.StartIds(ok.Value!.NextId);
+        if (Ready || _roster is null || _tokens is null || !_session.Ids.Started) return;
         var tokens = _roster.Members.Select(m => new JoinTokenEntry(m.CharacterId, _tokens.Issue(m.CharacterId, _tick)!)).ToList();
         _linkSends.Add(new InstanceReady(tokens));
         Ready = true;
-        Log($"item ids start at {ok.Value.NextId}; ready, {tokens.Count} join token(s) issued");
+        Log($"item ids start at {_session.Ids.Next}; ready, {tokens.Count} join token(s) issued");
+    }
+
+    // The next range is asked for while a share of the last one is left, so a refill normally lands before the ids run out.
+    private void AskForIds()
+    {
+        if (!Ready || _closing || _session.Ids.Remaining > _limits.RefillAt(_lastRange)) return;
+        if (_refillAsked && _tick - _refillAskedAt < Saves.Tuning.IdStartRetryTicks) return;
+        _refillAsked = true;
+        _refillAskedAt = _tick;
+        _linkSends.Add(new IdRangeRequest(_session.Ids.Remaining));
+        Log($"{_session.Ids.Remaining} item id(s) left; asking the town for the next range");
     }
 
     private void Loaded(int peer, Guid id, Task<CharacterReadOutcome> task)
@@ -358,6 +384,14 @@ public sealed class DungeonPlayers
         {
             Refuse(peer, JoinRefusal.BackToTown, $"character {id}: the read doesn't match the join, or the dungeon is closing");
             LetGoUnloaded(id, "it couldn't be loaded");
+            return;
+        }
+        // A load can give each stored item a new id (a duplicate's repair); never past the ranges held.
+        var stored = (reads.Items?.Inventory?.Count ?? 0) + (reads.Items?.Equipment?.Count ?? 0) + (reads.Items?.RuneBoard?.Count ?? 0);
+        if (_session.Ids.Remaining < stored)
+        {
+            Refuse(peer, JoinRefusal.BackToTown, $"character {id}: too few item ids left to load it ({_session.Ids.Remaining} for {stored} items)");
+            LetGoUnloaded(id, "too few item ids were left to load it");
             return;
         }
         var playerId = _nextPlayerId++;

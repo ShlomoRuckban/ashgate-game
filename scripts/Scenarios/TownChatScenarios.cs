@@ -448,6 +448,13 @@ public sealed class ChatOverResultsWithChestsScenario : Scenario
             .Check(Last + 3, "the newest lines show above the input line", ctx => ChatBench.ShowsNewestOverInput(ctx))
             .Tap(Last + 4, InputActions.SystemMenu)
             .Check(Last + 5, "Esc closed the chat", ctx => !ChatBench.Window(ctx).IsOpen)
+            .Check(Last + 5, "the notice strip shows line 4, clear of the results panel", ctx =>
+            {
+                var strip = ChatBench.Window(ctx).NoticeStrip;
+                ctx.Log($"strip text '{strip.Text}' shown {strip.IsVisibleInTree()}");
+                return strip.Text.EndsWith("line 4", System.StringComparison.Ordinal) && strip.IsVisibleInTree()
+                    && ChatBench.ClearOf(ctx, ChestRun.Results(_r.Run!).Frame);
+            })
             .At(Last + 5, _ => RunState.Leave(), "leave the run")
             .End(Last + 5);
     }

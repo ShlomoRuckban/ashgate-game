@@ -449,6 +449,7 @@ public partial class ChatWindow : GatedPanel
             NoticeStrip.Text = "";
         }
         NoticeStrip.Visible = covered && !IsOpen && NoticeStrip.Text.Length > 0;
+        if (NoticeStrip.Visible) PlaceNoticeStrip();
         var look = (IsOpen, covered) switch
         {
             (true, true) => Look.InputOnly,
@@ -497,9 +498,7 @@ public partial class ChatWindow : GatedPanel
     private OverBox OverPanelBox()
     {
         var screen = GetViewport().GetVisibleRect().Size;
-        var covers = new List<Rect2>(RunEndPanel.OpenFrameRects());
-        if (GetTree().GetFirstNodeInGroup(RevivePanel.Group) is RevivePanel { Shown: true } revive && revive.Frame.IsVisibleInTree())
-            covers.Add(revive.Frame.GetGlobalRect());
+        var covers = Covers();
         var full = new OverBox(InputOnlyWidth, InputOnlyLogHeight);
         if (Clear(full)) return full;
         for (var lines = InputOnlyLogHeight - LineHeight; lines >= 0f; lines -= LineHeight)
@@ -526,6 +525,29 @@ public partial class ChatWindow : GatedPanel
                 if (cover.Intersects(rect)) return false;
             return true;
         }
+    }
+
+    /// <summary>The screen boxes of the open run-end and revive panels, which the chat keeps clear of while they cover it.</summary>
+    private List<Rect2> Covers()
+    {
+        var covers = new List<Rect2>(RunEndPanel.OpenFrameRects());
+        if (GetTree().GetFirstNodeInGroup(RevivePanel.Group) is RevivePanel { Shown: true } revive && revive.Frame.IsVisibleInTree())
+            covers.Add(revive.Frame.GetGlobalRect());
+        return covers;
+    }
+
+    /// <summary>
+    /// The strip spans the bottom margin; a panel reaching into it (a results panel with a long chest list) narrows it to the
+    /// space left of the panel, or leaves it full width when that space is too narrow to read.
+    /// </summary>
+    private void PlaceNoticeStrip()
+    {
+        var screen = GetViewport().GetVisibleRect().Size;
+        var full = new Rect2(Margin, screen.Y - 2f - NoticeStripHeight - CoverGap, screen.X - 2f * Margin, NoticeStripHeight + CoverGap);
+        var right = screen.X - Margin;
+        foreach (var cover in Covers())
+            if (cover.Intersects(full)) right = Mathf.Min(right, cover.Position.X - CoverGap);
+        NoticeStrip.OffsetRight = right - Margin >= MinColumnWidth ? right - screen.X : -Margin;
     }
 
     /// <summary>Another panel holds the input gate: a window or menu that takes the keys, or a run-end or revive panel.</summary>

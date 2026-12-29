@@ -458,7 +458,7 @@ public class TownPresenceTests
     }
 
     [Fact]
-    public void A_dodge_carried_into_the_air_lasts_only_the_landing_carry_ticks_after_the_landing()
+    public void A_dodge_carried_into_the_air_lasts_only_the_landing_carry_ticks_counting_the_landing()
     {
         var t = new PresenceTuning { LandingCarryTicks = 4 };
         var town = Town(t);
@@ -476,7 +476,7 @@ public class TownPresenceTests
         Assert.Equal(ReportOutcome.Taken, Move(PoseState.Dodging));
         Assert.Equal(ReportOutcome.Taken, Move(PoseState.Airborne));
         Assert.Equal(ReportOutcome.Taken, Move(PoseState.Airborne));
-        // The landing tick and the 4 after it keep the dodge's cap, then the ground cap holds again.
+        // 4 ticks counting the landing's own (the landing and the 3 after it) keep the dodge's cap, then the ground cap holds again.
         for (var i = 0; i < 4; i++) Assert.Equal(ReportOutcome.Taken, Move(PoseState.Moving));
         Assert.Equal(ReportOutcome.Clamped, Move(PoseState.Moving));
     }

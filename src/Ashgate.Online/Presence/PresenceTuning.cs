@@ -34,7 +34,7 @@ public sealed record PresenceTuning
     public float AirSpeedCap { get; init; } = 12f;
 
     /// <summary>
-    /// Server ticks after the landing of a dodge carried off a ledge during which moves are still held to the dodge's cap: the
+    /// Server ticks, counting the landing's own, during which a dodge carried off a ledge still holds moves to the dodge's cap: the
     /// ground brakes the dodge's 20 m/s below the ground cap's slack in about 5 ticks (estimate from the motor's numbers).
     /// </summary>
     public int LandingCarryTicks { get; init; } = 10;

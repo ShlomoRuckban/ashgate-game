@@ -78,7 +78,8 @@ public sealed class TownRequests
                 _savedAt.Remove(id);
     }
 
-    private void Changed(Guid id, long tick)
+    /// <summary>Saves character <paramref name="id"/> for a change made outside a request (a console command), on the same interval as theirs.</summary>
+    public void Changed(Guid id, long tick)
     {
         if (_savedAt.TryGetValue(id, out var at) && tick - at < Interval)
         {

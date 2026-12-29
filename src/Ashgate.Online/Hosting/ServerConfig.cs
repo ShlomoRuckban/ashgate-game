@@ -69,6 +69,9 @@ public sealed record ServerConfig
     /// <summary>The item and skill request limits, sanitized.</summary>
     public Requests.RequestLimits Requests { get; init; } = new();
 
+    /// <summary>The console's per-player line budget, sanitized.</summary>
+    public Town.ConsoleLimits Console { get; init; } = new();
+
     /// <summary>The chat limits (length, rate, nearby range), sanitized.</summary>
     public Chat.ChatLimits Chat { get; init; } = new();
 
@@ -146,6 +149,7 @@ public static class ServerConfigReader
     public const string JoinsPerAddress = "joins_per_address";
     public const string JoinWindowTicks = "join_window_ticks";
     public const string MaxRequestsPerSecond = "max_requests_per_second";
+    public const string ConsoleLinesPerSecond = "console_lines_per_second";
     public const string ChatMaxChars = "chat_max_chars";
     public const string ChatLinesPerWindow = "chat_lines_per_window";
     public const string ChatWindowTicks = "chat_window_ticks";
@@ -182,7 +186,7 @@ public static class ServerConfigReader
         Port, BindAddress, BackendUrl, KeyFile, Store, MaxPeers, HandshakeTimeoutTicks, LeavingTimeoutTicks,
         SpareConnections, StopFlushTicks, CloseWaitMs, SaveFirstResendDelayTicks, SaveMaxResendDelayTicks, SaveAlertAfterTries,
         SaveShutdownTimeoutTicks, IdStartRetryTicks, SaveChangeIntervalTicks, MaxPendingJoins, JoinsPerAddress, JoinWindowTicks,
-        MaxRequestsPerSecond, ChatMaxChars, ChatLinesPerWindow, ChatWindowTicks, ChatNearbyRange, TradeRange, TradeKeepRange,
+        MaxRequestsPerSecond, ConsoleLinesPerSecond, ChatMaxChars, ChatLinesPerWindow, ChatWindowTicks, ChatNearbyRange, TradeRange, TradeKeepRange,
         TradeMaxOfferItems, TradeRequestTimeoutTicks, TradeDeclineCooldownTicks, TradePromptCooldownTicks, TradeActionsPerSecond,
         PartyMaxMembers, PartyInviteExpiryTicks, PartyReadyCheckCooldownTicks, PartyStartCountdownTicks, PartyStartSettleTicks,
         PartyStartHandOffTicks, Dungeons, LinkPort, DungeonFirstPort, DungeonLastPort, MaxDungeons, DungeonStartTimeoutTicks,
@@ -315,6 +319,12 @@ public static class ServerConfigReader
             var requests = rawRequests.Sanitized();
             Note(MaxRequestsPerSecond, rawRequests.MaxPerSecond, requests.MaxPerSecond);
 
+            var rawConsole = new Town.ConsoleLimits();
+            if (!ReadInt(root, ConsoleLinesPerSecond, source, notes, out var consoleLines, rawConsole.MaxPerSecond, out error)) return Fail(error);
+            rawConsole = new Town.ConsoleLimits { MaxPerSecond = consoleLines };
+            var console = rawConsole.Sanitized();
+            Note(ConsoleLinesPerSecond, rawConsole.MaxPerSecond, console.MaxPerSecond);
+
             var rawChat = new Chat.ChatLimits();
             if (!ReadInt(root, ChatMaxChars, source, notes, out var chatChars, rawChat.MaxMessageChars, out error)) return Fail(error);
             if (!ReadInt(root, ChatLinesPerWindow, source, notes, out var chatLines, rawChat.MaxPerWindow, out error)) return Fail(error);
@@ -419,6 +429,7 @@ public static class ServerConfigReader
                 IdRangeFile = rangeFile,
                 Joins = joins,
                 Requests = requests,
+                Console = console,
                 Chat = chat,
                 Trade = trade,
                 Parties = parties,

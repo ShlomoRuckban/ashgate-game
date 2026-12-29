@@ -62,6 +62,10 @@ public enum MessageKind : byte
     TownSnapshot = 81,
     PlayerShown = 82,
     PlayerHidden = 83,
+    // The role-gated console uses 90 to 99.
+    ConsoleSetup = 90,
+    ConsoleSend = 91,
+    ConsoleResult = 92,
 }
 
 /// <summary>An engine-free message record that the codec can send.</summary>
@@ -186,6 +190,10 @@ public sealed class MessageCatalog
             PacketDelivery.UnreliableOrdered, PresenceChannels.Snapshots),
         new MessageType(MessageKind.PlayerShown, PlayerShownMessage.MaxBytes, MessageDirection.ServerToClient, PlayerShownMessage.Read),
         new MessageType(MessageKind.PlayerHidden, PlayerHiddenMessage.MaxBytes, MessageDirection.ServerToClient, PlayerHiddenMessage.Read),
+        // Channel 0, so an answer comes after the item and skill state its command changed.
+        new MessageType(MessageKind.ConsoleSetup, ConsoleSetupMessage.MaxBytes, MessageDirection.ServerToClient, ConsoleSetupMessage.Read),
+        new MessageType(MessageKind.ConsoleSend, ConsoleSendMessage.MaxBytes, MessageDirection.ClientToServer, ConsoleSendMessage.Read),
+        new MessageType(MessageKind.ConsoleResult, ConsoleResultMessage.MaxBytes, MessageDirection.ServerToClient, ConsoleResultMessage.Read),
     ]);
 
     public IEnumerable<MessageType> Types => _byId.OfType<MessageType>();

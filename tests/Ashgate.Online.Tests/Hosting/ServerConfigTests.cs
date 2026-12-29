@@ -53,7 +53,7 @@ public class ServerConfigTests
         foreach (var name in new[] { "port", "bind_address", "backend_url", "key_file", "store", "max_peers", "handshake_timeout_ticks", "leaving_timeout_ticks",
                      "spare_connections", "stop_flush_ticks", "close_wait_ms", "save_first_resend_delay_ticks", "save_max_resend_delay_ticks",
                      "save_alert_after_tries", "save_shutdown_timeout_ticks", "id_start_retry_ticks", "save_change_interval_ticks",
-                     "max_pending_joins", "joins_per_address", "join_window_ticks", "max_requests_per_second", "chat_max_chars", "chat_lines_per_window",
+                     "max_pending_joins", "joins_per_address", "join_window_ticks", "max_requests_per_second", "console_lines_per_second", "chat_max_chars", "chat_lines_per_window",
                      "chat_window_ticks", "chat_nearby_range", "trade_range", "trade_keep_range", "trade_max_offer_items", "trade_request_timeout_ticks",
                      "trade_decline_cooldown_ticks", "trade_prompt_cooldown_ticks", "trade_actions_per_second", "party_max_members",
                      "party_invite_expiry_ticks", "party_ready_check_cooldown_ticks", "party_start_countdown_ticks", "party_start_settle_ticks",
@@ -87,7 +87,7 @@ public class ServerConfigTests
               "spare_connections": 2, "stop_flush_ticks": 30, "close_wait_ms": 1000, "save_first_resend_delay_ticks": 30,
               "save_max_resend_delay_ticks": 600, "save_alert_after_tries": 3, "save_shutdown_timeout_ticks": 60, "id_start_retry_ticks": 120,
               "save_change_interval_ticks": 90, "max_pending_joins": 4, "joins_per_address": 6, "join_window_ticks": 300,
-              "max_requests_per_second": 12, "chat_max_chars": 150, "chat_lines_per_window": 4, "chat_window_ticks": 300,
+              "max_requests_per_second": 12, "console_lines_per_second": 3, "chat_max_chars": 150, "chat_lines_per_window": 4, "chat_window_ticks": 300,
               "chat_nearby_range": 25, "trade_range": 4, "trade_keep_range": 6, "trade_max_offer_items": 9, "trade_request_timeout_ticks": 900,
               "trade_decline_cooldown_ticks": 300, "trade_prompt_cooldown_ticks": 120, "trade_actions_per_second": 8,
               "party_max_members": 6, "party_invite_expiry_ticks": 900, "party_ready_check_cooldown_ticks": 120,
@@ -112,6 +112,7 @@ public class ServerConfigTests
             ChangeSaveIntervalTicks = 90,
         }, c.Save);
         Assert.Equal(new Ashgate.Online.Requests.RequestLimits { MaxPerSecond = 12 }, c.Requests);
+        Assert.Equal(new Ashgate.Online.Town.ConsoleLimits { MaxPerSecond = 3 }, c.Console);
         Assert.Equal(new Ashgate.Online.Town.JoinLimits { MaxPendingJoins = 4, JoinsPerAddress = 6, JoinWindowTicks = 300 }, c.Joins);
         Assert.Equal(new Ashgate.Online.Chat.ChatLimits { MaxMessageChars = 150, MaxPerWindow = 4, RateWindowTicks = 300, NearbyRange = 25 }, c.Chat);
         Assert.Equal(new Ashgate.Online.Trading.TradeLimits
@@ -357,6 +358,17 @@ public class ServerConfigTests
         Assert.Equal(Ashgate.Online.Requests.RequestLimits.MaxMaxPerSecond, result.Config.Requests.MaxPerSecond);
         Assert.Contains(result.Notes, n => n.Contains($"save_change_interval_ticks -5 is out of range; using {SaveTuning.DefaultChangeSaveIntervalTicks}"));
         Assert.Contains(result.Notes, n => n.Contains($"max_requests_per_second 100000 is out of range; using {Ashgate.Online.Requests.RequestLimits.MaxMaxPerSecond}"));
+    }
+
+    [Theory]
+    [InlineData(0, Ashgate.Online.Town.ConsoleLimits.DefaultMaxPerSecond)]
+    [InlineData(100000, Ashgate.Online.Town.ConsoleLimits.MaxMaxPerSecond)]
+    public void A_console_line_budget_out_of_range_is_sanitized_with_a_note(int value, int expected)
+    {
+        var result = Parse($$"""{ "console_lines_per_second": {{value}} }""");
+        Assert.Null(result.Error);
+        Assert.Equal(expected, result.Config!.Console.MaxPerSecond);
+        Assert.Contains(result.Notes, n => n.Contains($"console_lines_per_second {value} is out of range; using {expected}"));
     }
 
     [Fact]

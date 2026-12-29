@@ -89,6 +89,16 @@ public static class ServerRoutines
                 var account = Memory(server).Check.AccountOf(args[0]) ?? throw new ArgumentException("no account has that session");
                 return $"{account.AccountId} {SeedCharacter(server, args[0], account, args[1], level, count, [], [])}";
             },
+            // "set_role <token> <role>": the account of the session <token> has <role> (Player, Moderator, Dev, Admin) from its next join check.
+            ["set_role"] = (server, args) =>
+            {
+                if (args.Length != 2 || !Enum.TryParse<AccountRole>(args[1], ignoreCase: false, out var role) || !Enum.IsDefined(role))
+                    throw new ArgumentException("expected <token> <Player|Moderator|Dev|Admin>");
+                var check = Memory(server).Check;
+                var account = check.AccountOf(args[0]) ?? throw new ArgumentException("no account has that session");
+                check.Add(args[0], account with { Role = role }, []);
+                return role.ToString();
+            },
             // "fail_checks <count>": the next <count> join checks answer as an unreachable backend.
             ["fail_checks"] = (server, args) =>
             {

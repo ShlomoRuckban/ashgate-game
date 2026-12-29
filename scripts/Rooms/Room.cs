@@ -23,6 +23,9 @@ public partial class Room : Node3D, IAttackSlotsOwner
 {
     [Export] public RoomResource? Data { get; set; }
 
+    /// <summary>A networked dungeon's room on the client (<see cref="Dungeon.DungeonRun.Online"/>): it never seals and spawns nothing; its gates stay as placed.</summary>
+    public bool Quiet { get; set; }
+
     /// <summary>The spot probe's size for an enemy with no "Collision" capsule.</summary>
     private const float FallbackProbeRadius = 0.4f;
     private const float FallbackProbeHeight = 1.7f;
@@ -251,6 +254,7 @@ public partial class Room : Node3D, IAttackSlotsOwner
 
     public override void _PhysicsProcess(double delta)
     {
+        if (Quiet) return;
         var tick = WorldClock.Tick;
         ReportLeft();
         foreach (var id in _lost) _flow.EnemyDied(id, tick, _events);

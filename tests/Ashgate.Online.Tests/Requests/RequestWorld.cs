@@ -88,10 +88,10 @@ public sealed class RequestWorld
     private long _tick = 1000;
 
     /// <summary>A context one second after the last, so the rate limit never refuses a test's requests.</summary>
-    public RequestContext Context(bool runActive = false, bool inTown = false, bool floorClosing = false, bool noFloor = false) =>
+    public RequestContext Context(bool runActive = false, bool inTown = false, bool floorClosing = false, bool noFloor = false, bool inDungeon = false) =>
         new(_tick += RequestLimits.WindowTicks)
         {
-            RunActive = runActive, InTown = inTown, FloorClosing = floorClosing,
+            RunActive = runActive, InTown = inTown, FloorClosing = floorClosing, InDungeon = inDungeon,
             Drop = noFloor ? null : new DropSpot(Floor, Vector3.Zero, Room),
         };
 

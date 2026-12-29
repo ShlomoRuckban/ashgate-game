@@ -44,6 +44,7 @@ public static class ConnectionText
         JoinRefusal.CantBeSaved => "The server can't save this character's data. Ask an admin for help.",
         JoinRefusal.InDungeon => "Your character is still in a dungeon. Try again shortly.",
         JoinRefusal.BadToken => "The dungeon didn't accept the join. Enter the world again.",
+        JoinRefusal.BackToTown => "Your character couldn't be loaded in the dungeon, so it went back to town.",
         _ => "The town refused the join.",
     };
 
@@ -51,6 +52,10 @@ public static class ConnectionText
     public const string CouldNotConnect = "Could not reach the server.";
     public const string JoinNoAnswer = "The town didn't answer. Try again.";
     public const string EnterWorldTooLong = "Entering the world took too long. Try again later.";
+
+    /// <summary>The dungeon the town handed the player to couldn't be reached at <paramref name="address"/>:<paramref name="port"/>.</summary>
+    public static string CouldNotReachDungeon(string address, int port) =>
+        $"Could not reach the dungeon at {address}:{port}. The server's host may need to open the dungeon ports.";
 
     /// <summary>
     /// Enter world ran out of its time budget of <paramref name="seconds"/>: the last failed attempt's text with a note, or

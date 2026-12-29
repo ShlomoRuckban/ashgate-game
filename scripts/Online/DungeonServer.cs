@@ -20,7 +20,9 @@ namespace Ashgate.Online;
 /// handshake as the town (<see cref="PeerRegistry"/>); a join must carry its token (<see cref="DungeonPlayers"/>). With the memory
 /// store, characters are read and saved through the town over the link (one store, one log); with the backend, directly. It exits
 /// once every roster character is let go and the link flushed, when the town stops (after saving everyone), or when its parent is
-/// gone. The game itself in the dungeon (scene, presence, requests) comes later; until then other game messages are ignored.
+/// gone, each time after its game connections closed or a flush time (<see cref="DungeonExit"/>). Item and skill requests go through
+/// <see cref="DungeonRequests"/>, and every trade message is refused (trades are town only). The scene and presence come later
+/// (M8.5b2b2); until then other game messages (pose reports, chat, party commands) are ignored.
 /// </summary>
 public partial class DungeonServer : Node
 {
@@ -28,8 +30,8 @@ public partial class DungeonServer : Node
     public const string StoppedLine = "Ashgate dungeon stopped";
     private const string Tag = "[dungeon]";
 
-    // After the last report the link gets this long to flush and close before the process exits anyway.
-    private const int FlushTicks = 60;
+    // Once done, the link and the game connections get this long to flush and close before the process exits anyway.
+    private const int FlushTicks = DungeonExit.DefaultFlushTicks;
 
     private ENetMultiplayerPeer? _peer;
     private PeerRegistry? _registry;
@@ -39,6 +41,7 @@ public partial class DungeonServer : Node
     private LinkCharacterStore? _linkStore;
     private GameServerBackendClient? _backend;
     private DungeonPlayers? _players;
+    private DungeonRequests? _requests;
     private (int Port, long Instance, string Secret, string LinkHost, int LinkPort) _args;
     private readonly HashSet<int> _connected = [];
     private readonly List<int> _dropped = [];
@@ -51,6 +54,8 @@ public partial class DungeonServer : Node
     public ServerConfig? Config { get; private set; }
 
     public DungeonPlayers? Players => _players;
+
+    public DungeonRequests? Requests => _requests;
 
     public long Tick => _tick;
 
@@ -111,6 +116,7 @@ public partial class DungeonServer : Node
         {
             EndTimeoutTicks = config.DungeonEndTimeoutTicks,
         };
+        _requests = new DungeonRequests(_players, config.Requests);
 
         _log = new RefusedPacketLog(line => GD.Print($"{Tag} {line}"));
         _registry = new PeerRegistry(config.Limits, DataVersion.Current, _log);
@@ -148,6 +154,7 @@ public partial class DungeonServer : Node
         _dropped.Clear();
 
         _players.Update(_tick);
+        _requests!.Update(_tick);
         // The town hears a player saved before its connection hears the goodbye.
         SendLink();
         ApplyEvents();
@@ -174,9 +181,12 @@ public partial class DungeonServer : Node
         if (_doneTick is null)
         {
             _doneTick = _tick;
+            _peer.RefuseNewConnections = true;
             if (_linked) _link.CloseLater(ControlLinkPeer.ServerPeer);
         }
-        if (!_link.IsConnected(ControlLinkPeer.ServerPeer) || _tick - _doneTick >= FlushTicks) Exit(0, "every character is let go");
+        // The last goodbyes are only queued: the host stays up until they are through or the flush time passed.
+        if (DungeonExit.Due(_tick - _doneTick.Value, _link.IsConnected(ControlLinkPeer.ServerPeer), _connected.Count, FlushTicks))
+            Exit(0, _connected.Count == 0 ? "every character is let go" : $"every character is let go; {_connected.Count} game connections didn't close in time");
     }
 
     public override void _Notification(int what)
@@ -286,10 +296,10 @@ public partial class DungeonServer : Node
             Exit(1, "no roster");
             return;
         }
-        if (!_players.Done) Close("the control link to the town closed");
+        if (_players.Done) return;
+        Close("the control link to the town closed");
         // The town's store was reached only through the link: nothing more can be saved or reported, so waiting helps no one.
-        if (_linkStore is not null) Exit(_players.Done ? 0 : 1, _players.Done ? "every character is let go" : "the town's store can't be reached any more");
-        else _doneTick ??= _tick;
+        if (_linkStore is not null) Exit(1, "the town's store can't be reached any more");
     }
 
     private void SendLink()
@@ -358,8 +368,19 @@ public partial class DungeonServer : Node
         var outcome = _registry!.Receive(id, packet, channel, delivery, _tick);
         Apply(id, outcome);
         if (outcome.Message is JoinDungeonMessage join) _players!.Join(id, join, _tick);
+        else if (outcome.Message is PlayerRequestMessage request) Answer(id, request);
+        else if (outcome.Message is TradeRequestMessage or TradeAnswerMessage or TradeActionMessage && _requests!.Trade(id, outcome.Message) is { } refused) Send(id, refused);
         else if (outcome.Message is Disconnect) _players!.Leave(id, _tick);
         ApplyEvents();
+    }
+
+    /// <summary>A player's item or skill request: the result, then the new state when it changed something.</summary>
+    private void Answer(int id, PlayerRequestMessage request)
+    {
+        if (_requests!.Handle(id, request, _tick) is not { } answer) return;
+        Send(id, answer.Result);
+        if (answer.Items is { } items) Send(id, items);
+        if (answer.Skills is { } skills) Send(id, skills);
     }
 
     private void Apply(int id, PeerOutcome outcome)

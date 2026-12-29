@@ -125,6 +125,7 @@ public partial class TradeWindow : GatedPanel
         _connection.MessageReceived += OnMessage;
         // Cleared when a session begins, not at Enter world, as the chat is: a prompt can arrive before the town loads.
         _connection.SessionStarted += Clear;
+        _connection.Hopped += Clear;
     }
 
     public override void _ExitTree()
@@ -133,6 +134,7 @@ public partial class TradeWindow : GatedPanel
         {
             _connection.MessageReceived -= OnMessage;
             _connection.SessionStarted -= Clear;
+            _connection.Hopped -= Clear;
         }
         _connection = null;
         base._ExitTree();

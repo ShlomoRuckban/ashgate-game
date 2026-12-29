@@ -84,6 +84,13 @@ public partial class DungeonRun : Node3D
     /// <summary>The dungeon run in the current scene, if any.</summary>
     public static DungeonRun? Current { get; private set; }
 
+    /// <summary>
+    /// Set before the scene enters the tree when it is a networked dungeon's (<see cref="Ashgate.Online.WorldEntry.EnterDungeon"/>): the
+    /// server decides the run, so here no run starts, its rooms stay quiet (<see cref="Room.Quiet"/>: no seal, no enemies), and
+    /// nothing is granted (EXP, chests) until the server runs the dungeon's rooms (M8.6c).
+    /// </summary>
+    public bool Online { get; set; }
+
     public DungeonRunFlow Flow => _flow;
 
     public IReadOnlyList<Room> Rooms => _rooms;
@@ -185,6 +192,11 @@ public partial class DungeonRun : Node3D
         UseGrades(GradeData?.ToTuning() ?? new GradeTuning());
         if (GradeData is null) GD.PushWarning($"[dungeon] {Name}: no grade data; using the default grade limits");
 
+        if (Online)
+        {
+            foreach (var room in _rooms) room.Quiet = true;
+            return;
+        }
         for (var i = 0; i < _rooms.Count; i++)
         {
             var index = i;
@@ -199,6 +211,7 @@ public partial class DungeonRun : Node3D
 
     public override void _PhysicsProcess(double delta)
     {
+        if (Online) return;
         var tick = WorldClock.Tick;
         if (_start is not null && !_flow.Started)
             foreach (var body in _start.GetOverlappingBodies())

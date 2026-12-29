@@ -85,6 +85,7 @@ public partial class PartyHud : CanvasLayer
         if (_connection is null) return;
         _connection.MessageReceived += OnMessage;
         _connection.SessionStarted += OnSessionStarted;
+        _connection.Hopped += OnHopped;
     }
 
     public override void _ExitTree()
@@ -93,6 +94,7 @@ public partial class PartyHud : CanvasLayer
         {
             _connection.MessageReceived -= OnMessage;
             _connection.SessionStarted -= OnSessionStarted;
+            _connection.Hopped -= OnHopped;
         }
         _connection = null;
     }
@@ -146,12 +148,28 @@ public partial class PartyHud : CanvasLayer
     private void OnSessionStarted()
     {
         View.Clear();
+        View.Self = 0;
         _drawn = -1;
     }
 
+    // The frame stays into a dungeon; on the way back the town rebuilds it.
+    private void OnHopped()
+    {
+        View.Hopped(WorldTravel.In(GetTree())?.Leg ?? Online.Sessions.TravelLeg.ToTown);
+        _drawn = -1;
+    }
+
+    // The connection is on a dungeon, or on its way there.
+    private bool OnDungeonLink => WorldTravel.In(GetTree()) is { } travel ? travel.Leg == Online.Sessions.TravelLeg.ToDungeon : WorldEntry.InDungeon;
+
     private void OnMessage(IMessage message)
     {
-        View.Self = _connection?.JoinResult is { Joined: true } joined ? joined.PlayerId : 0;
+        // The party's ids are the town's: a dungeon's player id would make the player a row of their own frame.
+        if (_connection?.JoinResult is { Joined: true } joined && !OnDungeonLink && View.Self != joined.PlayerId)
+        {
+            View.Self = joined.PlayerId;
+            _drawn = -1;
+        }
         if (View.Apply(message) is { } line) ChatWindow.SystemLine(GetTree(), line);
     }
 

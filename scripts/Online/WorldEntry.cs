@@ -1,5 +1,6 @@
 using System;
 using Ashgate.Characters;
+using Ashgate.Dungeon;
 using Ashgate.Items;
 using Ashgate.Online.Protocol;
 using Ashgate.Online.Requests;
@@ -10,9 +11,11 @@ using Godot;
 namespace Ashgate.Online;
 
 /// <summary>
-/// The client's way into the town once the join went through, and back to the login screen. Entering puts the server's
-/// state of the player into the local session holders (<see cref="LootSession"/>, <see cref="SkillSession"/>) under the
-/// server's player id and loads <see cref="TownScene"/> with its player set to that id before it enters the tree.
+/// The client's way into the online world once a join went through, between the town and a networked dungeon
+/// (<see cref="WorldTravel"/>), and back to the login screen. Entering puts the server's state of the player into the local
+/// session holders (<see cref="LootSession"/>, <see cref="SkillSession"/>) under the server's player id and loads
+/// <see cref="TownScene"/> (or the dungeon, <see cref="DungeonRun.DungeonScene"/>, quiet: <see cref="DungeonRun.Online"/>) with
+/// its player set to that id before it enters the tree. The server picked at login (<see cref="Server"/>) stays across the hops.
 /// </summary>
 public static class WorldEntry
 {
@@ -21,15 +24,21 @@ public static class WorldEntry
     public const string ConnectionPath = "/root/OnlineConnection";
     private const string Tag = "[world]";
 
-    /// <summary>The server's id for the player this client plays in town; 0 outside it.</summary>
+    /// <summary>The id the server the player is on (the town or a dungeon) gave it; 0 outside the online world.</summary>
     public static long PlayerId { get; private set; }
 
-    public static bool InTown => PlayerId > 0;
+    /// <summary>In the online world: the town or a networked dungeon (also while travelling between them).</summary>
+    public static bool Online => PlayerId > 0;
 
-    /// <summary>The character played in town; null outside it.</summary>
+    /// <summary>In the online dungeon's scene, joined to a dungeon process.</summary>
+    public static bool InDungeon { get; private set; }
+
+    public static bool InTown => Online && !InDungeon;
+
+    /// <summary>The character played; null outside the online world.</summary>
     public static Guid? CharacterId { get; private set; }
 
-    /// <summary>The server the town is on; null outside it.</summary>
+    /// <summary>The server picked at login, whose town the player joins (also on the way back from a dungeon); null outside the online world.</summary>
     public static Hosting.ServerEntry? Server { get; private set; }
 
     /// <summary>
@@ -54,7 +63,25 @@ public static class WorldEntry
     /// place of the current one, on <paramref name="server"/>. False, with the reason, if the state can't be shown or the town
     /// can't be loaded.
     /// </summary>
-    public static bool Enter(SceneTree tree, Hosting.ServerEntry server, JoinResultMessage joined, ItemStateMessage items, SkillStateMessage skills, out string? problem)
+    public static bool Enter(SceneTree tree, Hosting.ServerEntry server, JoinResultMessage joined, ItemStateMessage items, SkillStateMessage skills, out string? problem) =>
+        EnterScene(tree, TownScene, server, joined, items, skills, dungeon: false, out problem);
+
+    /// <summary>
+    /// Loads the dungeon a dungeon process let the player into, as <see cref="Enter"/> loads the town, on the login's server
+    /// (<see cref="Server"/>). The scene is quiet: no run, no enemies, nothing decided on this client.
+    /// </summary>
+    public static bool EnterDungeon(SceneTree tree, JoinResultMessage joined, ItemStateMessage items, SkillStateMessage skills, out string? problem)
+    {
+        if (Server is not { } server)
+        {
+            problem = "no server: the world was left";
+            return false;
+        }
+        return EnterScene(tree, DungeonRun.DungeonScene, server, joined, items, skills, dungeon: true, out problem);
+    }
+
+    private static bool EnterScene(SceneTree tree, string path, Hosting.ServerEntry server, JoinResultMessage joined, ItemStateMessage items,
+        SkillStateMessage skills, bool dungeon, out string? problem)
     {
         var playerId = joined.PlayerId;
         void Log(string line) => GD.Print($"{Tag} {line}");
@@ -65,42 +92,51 @@ public static class WorldEntry
             return false;
         }
         foreach (var line in SkillSession.UseServerState(playerId, skills)) GD.PushWarning($"{Tag} {line}");
-        if (SceneCache.Load(TownScene)?.Instantiate() is not Node town)
+        if (SceneCache.Load(path)?.Instantiate() is not Node scene)
         {
-            problem = $"{TownScene} can't be loaded";
+            problem = $"{path} can't be loaded";
             Reset();
             return false;
         }
-        if (town.GetNodeOrNull<PlayerController>("Player") is not { } player)
+        if (scene.GetNodeOrNull<PlayerController>("Player") is not { } player || (dungeon && scene is not DungeonRun))
         {
-            town.Free();
-            problem = $"{TownScene} has no Player";
+            scene.Free();
+            problem = dungeon ? $"{path} is no dungeon with a Player" : $"{path} has no Player";
             Reset();
             return false;
         }
         player.PlayerId = playerId;
-        if (town.GetNodeOrNull<Node3D>("SpawnPoint") is { } spawn) player.Transform = spawn.Transform;
+        if (scene.GetNodeOrNull<Node3D>("SpawnPoint") is { } spawn) player.Transform = spawn.Transform;
+        if (scene is DungeonRun run)
+        {
+            // Set before it enters the tree: the run and its rooms stay quiet from their first tick.
+            run.Online = true;
+            run.AddChild(new OnlineDungeon { Name = OnlineDungeon.NodeName });
+        }
         PlayerId = playerId;
         CharacterId = joined.CharacterId;
         Server = server;
+        InDungeon = dungeon;
         if (Connection(tree) is { } connection) OwnRequests.Begin(connection, items, skills);
-        else GD.PushWarning($"{Tag} no connection at {ConnectionPath}: the windows' requests can't reach the town");
+        else GD.PushWarning($"{Tag} no connection at {ConnectionPath}: the windows' requests can't reach the server");
         SystemMenu.CloseIn(tree);
+        TradeWindow.ClearIn(tree);
         var old = tree.CurrentScene;
-        tree.Root.AddChild(town);
-        tree.CurrentScene = town;
+        tree.Root.AddChild(scene);
+        tree.CurrentScene = scene;
         old?.QueueFree();
-        GD.Print($"{Tag} entered the town as {joined.CharacterName} (player {playerId}, level {skills.Level}, {items.Bag.Count} bag items)");
+        GD.Print($"{Tag} entered the {(dungeon ? "dungeon" : "town")} as {joined.CharacterName} (player {playerId}, level {skills.Level}, {items.Bag.Count} bag items)");
         return true;
     }
 
     /// <summary>
-    /// Leaves the town for the login screen, which then shows <paramref name="message"/> (logging out first when
-    /// <paramref name="logout"/>): the connection says goodbye, and the session holders are emptied.
+    /// Leaves the online world for the login screen, which then shows <paramref name="message"/> (logging out first when
+    /// <paramref name="logout"/>): a travel under way stops, the connection says goodbye, and the session holders are emptied.
     /// </summary>
     public static void Leave(SceneTree tree, string message, bool logout)
     {
-        GD.Print($"{Tag} leaving the town{(logout ? " (log out)" : "")}: {message}");
+        GD.Print($"{Tag} leaving the {(InDungeon ? "dungeon" : "town")}{(logout ? " (log out)" : "")}: {message}");
+        WorldTravel.StopIn(tree);
         Connection(tree)?.Quit();
         var played = CharacterId;
         var server = Server;
@@ -117,6 +153,7 @@ public static class WorldEntry
     {
         OwnRequests.End();
         PlayerId = 0;
+        InDungeon = false;
         CharacterId = null;
         Server = null;
         LootSession.Reset();

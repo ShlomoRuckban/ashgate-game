@@ -33,6 +33,12 @@ public enum RequestRefusal : byte
     /// <summary>The floor is about to be cleared (the run ended or failed), so a drop would be lost.</summary>
     FloorClosing = 7,
 
+    /// <summary>The request would make a new item (a split, a chest opening), which a dungeon can't do yet (M8.5c's id ranges).</summary>
+    NewItemInDungeon = 8,
+
+    /// <summary>Nothing can be dropped in a networked dungeon yet (M8.6h's reserved slot).</summary>
+    DropInDungeon = 9,
+
     // Item rules (ItemRefusal).
     UnknownItem = 20,
     InvalidItem = 21,

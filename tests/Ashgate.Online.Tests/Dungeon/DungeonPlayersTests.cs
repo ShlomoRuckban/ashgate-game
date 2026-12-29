@@ -4,6 +4,7 @@ using Ashgate.Online.Dungeon;
 using Ashgate.Online.Instances;
 using Ashgate.Online.Protocol;
 using Ashgate.Online.Requests;
+using Ashgate.Online.Sessions;
 using Ashgate.Online.Storage;
 using Ashgate.Online.Tests.Instances;
 using Ashgate.Online.Tests.Storage;
@@ -270,12 +271,13 @@ public class DungeonPlayersTests
 
         Assert.Equal(JoinRefusal.ServerStopping, Assert.Single(w.Events.OfType<DungeonJoinRefused>()).Refusal);
         Assert.Equal(new[] { w.Heroes[0], w.Heroes[1] }.ToHashSet(), w.Link.OfType<PlayerSaved>().Select(s => s.CharacterId).ToHashSet());
-        Assert.Equal(new DungeonKick(5, DisconnectReason.ReturnedToTown), Assert.Single(w.Events.OfType<DungeonKick>()));
+        // The town is stopping, so joining it again at once would fail: the goodbye says the server is shutting down (#336).
+        Assert.Equal(new DungeonKick(5, DisconnectReason.ServerShutdown), Assert.Single(w.Events.OfType<DungeonKick>()));
         Assert.True(joined.Player.Leaving);
     }
 
     [Fact]
-    public void The_runs_end_timeout_closes_the_dungeon()
+    public void The_runs_end_timeout_closes_the_dungeon_and_sends_everyone_back_to_town()
     {
         var w = new World();
         var tokens = w.Ready();
@@ -287,5 +289,37 @@ public class DungeonPlayersTests
         w.Step(3);
         Assert.True(w.Players.Players.Count == 0 || w.Players.Players.First().Leaving);
         Assert.Contains(w.Log, l => l.Contains("the run's end timeout ran out", StringComparison.Ordinal));
+        w.StepUntil(() => w.Players.Done);
+        Assert.Equal(new DungeonKick(5, DisconnectReason.ReturnedToTown), Assert.Single(w.Events.OfType<DungeonKick>()));
     }
+
+    [Fact]
+    public void A_join_whose_read_fails_is_refused_back_to_town_and_the_character_is_let_go_unloaded()
+    {
+        var w = new World();
+        var tokens = w.Ready();
+        var hero = w.Heroes[0];
+        w.Store.Inject(hero, StoreCall.GetCharacter, StoreInjection.Fail(BackendFailure.Unreachable));
+        w.Link.Clear();
+
+        w.Players.Join(5, new JoinDungeonMessage(hero, tokens[hero]), w.Tick);
+        w.StepUntil(() => w.Events.OfType<DungeonJoinRefused>().Any());
+
+        // Not a reason the client retries: the token is used, so a retry could only be refused BadToken (#336).
+        var refused = Assert.Single(w.Events.OfType<DungeonJoinRefused>());
+        Assert.Equal((5, JoinRefusal.BackToTown), (refused.PeerId, refused.Refusal));
+        Assert.False(JoinRetry.IsTransient(JoinEnd.JoinRefused, DisconnectReason.Unknown, refused.Refusal));
+        Assert.Equal([new PlayerSaved(hero)], w.Link.OfType<PlayerSaved>());
+        Assert.Empty(w.Players.Players);
+        AssertOffTheRoster(w, hero, tokens[hero]);
+    }
+
+    [Theory]
+    [InlineData(0, true, 0, false)]
+    [InlineData(5, true, 0, false)]
+    [InlineData(5, false, 1, false)]
+    [InlineData(5, false, 0, true)]
+    [InlineData(60, true, 2, true)]
+    public void A_done_dungeon_exits_once_the_link_and_every_game_connection_closed_or_the_flush_time_passed(long since, bool linkOpen, int connections, bool due) =>
+        Assert.Equal(due, DungeonExit.Due(since, linkOpen, connections, 60));
 }

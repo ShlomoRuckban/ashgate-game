@@ -76,10 +76,10 @@ public sealed record ServerConfig
     public Parties.PartyLimits Parties { get; init; } = new();
 
     /// <summary>
-    /// Whether the town starts dungeon processes. Off by default until the game can follow a handoff (M8.5b2b); off, a settled
+    /// Whether the town starts dungeon processes (on by default since the game follows a handoff, M8.5b2b1); off, a settled
     /// launch ends with "no dungeon could be started".
     /// </summary>
-    public bool Dungeons { get; init; }
+    public bool Dungeons { get; init; } = true;
 
     /// <summary>The control link's port; it listens on localhost only, since dungeon processes run on the town's PC.</summary>
     public int LinkPort { get; init; } = OnlinePorts.DefaultLinkPort;
@@ -357,7 +357,7 @@ public static class ServerConfigReader
             Note(PartyStartSettleTicks, rawParties.StartSettleTicks, parties.StartSettleTicks);
             Note(PartyStartHandOffTicks, rawParties.StartHandOffTicks, parties.StartHandOffTicks);
 
-            if (!ReadBool(root, Dungeons, source, notes, out var dungeons, false, out error)) return Fail(error);
+            if (!ReadBool(root, Dungeons, source, notes, out var dungeons, true, out error)) return Fail(error);
             if (!ReadInt(root, LinkPort, source, notes, out var linkPort, OnlinePorts.DefaultLinkPort, out error)) return Fail(error);
             if (linkPort is < 1 or > 65535) return Fail($"{source}: {LinkPort} {linkPort} is not a port (1 to 65535)");
             var rawInstances = new Instances.InstanceLimits();

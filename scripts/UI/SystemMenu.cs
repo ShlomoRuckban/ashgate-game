@@ -21,7 +21,7 @@ public partial class SystemMenu : GatedPanel
 
     public Button QuitButton { get; } = new() { Name = "Quit", Text = "Quit" };
 
-    /// <summary>Back to the login screen, logged out; shown only while playing online (<see cref="Online.WorldEntry.InTown"/>).</summary>
+    /// <summary>Back to the login screen, logged out; shown only while playing online (<see cref="Online.WorldEntry.Online"/>).</summary>
     public Button LogoutButton { get; } = new() { Name = "Logout", Text = "Log out", Visible = false };
 
     /// <summary>What Quit does; scenarios replace it so the test process isn't ended by the game.</summary>
@@ -65,7 +65,7 @@ public partial class SystemMenu : GatedPanel
     protected override void ShowPanel(bool shown)
     {
         _root.Visible = shown;
-        LogoutButton.Visible = Online.WorldEntry.InTown;
+        LogoutButton.Visible = Online.WorldEntry.Online;
     }
 
     /// <summary>Closes the system menu in <paramref name="tree"/> if it is open (a scene change makes its buttons stale).</summary>
@@ -77,7 +77,7 @@ public partial class SystemMenu : GatedPanel
     private void OnLogoutPressed()
     {
         Close();
-        if (Online.WorldEntry.InTown) Online.WorldEntry.Leave(GetTree(), "Logged out.", logout: true);
+        if (Online.WorldEntry.Online) Online.WorldEntry.Leave(GetTree(), "Logged out.", logout: true);
     }
 
     protected override void OnClosed()

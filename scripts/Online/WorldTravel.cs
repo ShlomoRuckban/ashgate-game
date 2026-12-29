@@ -1,0 +1,192 @@
+using Ashgate.Online.Protocol;
+using Ashgate.Online.Sessions;
+using Godot;
+
+namespace Ashgate.Online;
+
+/// <summary>
+/// The game's hop between the town and a networked dungeon (M8.5b2b1), under the tree's root while it runs so it outlives the
+/// scene change: the town's handoff (<see cref="TownScene"/>) starts one to the dungeon, the dungeon's
+/// <see cref="DisconnectReason.ReturnedToTown"/> goodbye (<see cref="OnlineDungeon"/>) one back to the town. It drives the
+/// engine-free <see cref="Travel"/> on the <c>OnlineConnection</c> autoload: the town is left with a goodbye, the dungeon joined
+/// with the handoff's token, or the town joined again with the login's session token, on the server picked at login
+/// (<see cref="WorldEntry.Server"/>). The current scene stays up (the player was frozen by the start) until the next one is
+/// entered; requests wait meanwhile (<see cref="OwnRequests.Pause"/>). A hop that fails for good leaves for the login screen
+/// with the reason. Placeholder look and text (PROVENANCE.md).
+/// </summary>
+public partial class WorldTravel : CanvasLayer
+{
+    public const string NodeName = "WorldTravel";
+    public const string ToDungeonText = "Entering the dungeon...";
+    public const string ToTownText = "Returning to town...";
+    private const string Tag = "[world]";
+
+    private Travel _travel = new(TravelLeg.ToTown, 0);
+    private string _address = "";
+    private int _port;
+    private string _token = "";
+
+#if DEBUG
+    /// <summary>Test only: false keeps the game in town when the town hands it a dungeon (a scenario joins the dungeon itself).</summary>
+    public static bool FollowHandoffs { get; set; } = true;
+#endif
+
+    public Label Message { get; } = new() { Name = "Message", AutowrapMode = TextServer.AutowrapMode.WordSmart };
+
+    public TravelLeg Leg => _travel.Leg;
+
+    /// <summary>The travel under way, or null.</summary>
+    public static WorldTravel? In(SceneTree tree) => tree.Root.GetNodeOrNull<WorldTravel>(NodeName);
+
+    public static bool Active(SceneTree tree) => In(tree) is not null;
+
+    /// <summary>
+    /// The town handed the player a dungeon at <paramref name="address"/> (empty: the login server's address) and
+    /// <paramref name="port"/>: travel there with <paramref name="token"/>. Nothing happens outside the town or while a travel runs.
+    /// </summary>
+    public static void ToDungeon(SceneTree tree, string address, int port, string token)
+    {
+#if DEBUG
+        if (!FollowHandoffs)
+        {
+            GD.Print($"{Tag} the town handed over a dungeon; not followed (test)");
+            return;
+        }
+#endif
+        if (!WorldEntry.InTown || WorldEntry.Server is not { } server || Active(tree)) return;
+        Start(tree, TravelLeg.ToDungeon, address.Length > 0 ? address : server.Address, port, token);
+    }
+
+    /// <summary>The dungeon gave the player back: travel to the login server's town and join it again.</summary>
+    public static void ToTown(SceneTree tree)
+    {
+        if (!WorldEntry.Online || WorldEntry.Server is not { } server || Active(tree)) return;
+        Start(tree, TravelLeg.ToTown, server.Address, server.Port, "");
+    }
+
+    /// <summary>Ends the travel under way, if any (the world is left).</summary>
+    public static void StopIn(SceneTree tree)
+    {
+        if (In(tree) is not { } travel) return;
+        tree.Root.RemoveChild(travel);
+        travel.QueueFree();
+    }
+
+    private static void Start(SceneTree tree, TravelLeg leg, string address, int port, string token)
+    {
+        var budget = WorldEntry.Connection(tree)?.EnterWorldBudgetMs ?? Hosting.ClientConfig.DefaultEnterWorldBudgetMs;
+        var node = new WorldTravel { Name = NodeName, Layer = 20 };
+        node.Begin(leg, address, port, token, budget);
+        tree.Root.AddChild(node);
+    }
+
+    private void Begin(TravelLeg leg, string address, int port, string token, int budgetMs)
+    {
+        _travel = new Travel(leg, budgetMs, address, port);
+        _address = address;
+        _port = port;
+        _token = token;
+        Message.Text = leg == TravelLeg.ToDungeon ? ToDungeonText : ToTownText;
+        GD.Print($"{Tag} travelling {(leg == TravelLeg.ToDungeon ? "to the dungeon" : "back to town")} at {address}:{port}");
+    }
+
+    public override void _Ready()
+    {
+        ProcessMode = ProcessModeEnum.Always;
+        var panel = new PanelContainer { Name = "Panel", AnchorLeft = 0.5f, AnchorRight = 0.5f, AnchorTop = 0.8f, AnchorBottom = 0.8f };
+        panel.CustomMinimumSize = new Vector2(360, 0);
+        panel.Position = new Vector2(-180, 0);
+        panel.AddChild(Message);
+        AddChild(panel);
+    }
+
+    public override void _Process(double delta)
+    {
+        var tree = GetTree();
+        if (WorldEntry.Connection(tree) is not { } connection)
+        {
+            Finish(tree, ConnectionText.Lost);
+            return;
+        }
+        var action = _travel.Step(delta, View(connection));
+        switch (action.Kind)
+        {
+            case TravelActionKind.Connect:
+                if (_travel.Leg == TravelLeg.ToDungeon && _travel.Attempt == 1)
+                {
+                    // The town's late answers and the dungeon's first state must not reach the town's player.
+                    OwnRequests.Pause();
+                    connection.Hop(_address, _port);
+                }
+                else connection.HopTo(_address, _port);
+                return;
+            case TravelActionKind.SendJoin:
+                if (!SendJoin(connection)) Finish(tree, "The join couldn't be sent. Enter the world again.");
+                return;
+            case TravelActionKind.Retry:
+                GD.Print($"{Tag} travel attempt {_travel.Attempt - 1} failed ({action.Text}); trying again");
+                connection.Quit();
+                Message.Text = $"{action.Text} Trying again ({_travel.Attempt} of {JoinRetry.MaxAttempts})...";
+                return;
+            case TravelActionKind.Enter:
+                Enter(tree, connection);
+                return;
+            case TravelActionKind.BackToTown:
+                GD.Print($"{Tag} the dungeon gave the character back ({action.Text}); returning to town");
+                if (WorldEntry.Server is not { } server)
+                {
+                    Finish(tree, action.Text);
+                    return;
+                }
+                Begin(TravelLeg.ToTown, server.Address, server.Port, "", connection.EnterWorldBudgetMs);
+                return;
+            case TravelActionKind.Fail:
+                Finish(tree, action.Text);
+                return;
+        }
+    }
+
+    private bool SendJoin(ClientConnection connection)
+    {
+        if (WorldEntry.CharacterId is not { } character) return false;
+        if (_travel.Leg == TravelLeg.ToDungeon) return connection.SendJoinDungeon(character, _token);
+        return Login.AccountHost.Service.SessionToken is { } session && connection.SendJoin(session, character);
+    }
+
+    private void Enter(SceneTree tree, ClientConnection connection)
+    {
+        StopIn(tree);
+        var joined = connection.JoinResult!;
+        var entered = _travel.Leg == TravelLeg.ToDungeon
+            ? WorldEntry.EnterDungeon(tree, joined, connection.OwnItems!, connection.OwnSkills!, out var problem)
+            : WorldEntry.Enter(tree, WorldEntry.Server!, joined, connection.OwnItems!, connection.OwnSkills!, out problem);
+        if (entered) return;
+        GD.PushError($"{Tag} the {(_travel.Leg == TravelLeg.ToDungeon ? "dungeon" : "town")} can't be shown: {problem}");
+        WorldEntry.Leave(tree, "The world can't be shown. Enter the world again.", logout: false);
+    }
+
+    private void Finish(SceneTree tree, string text)
+    {
+        GD.Print($"{Tag} travel {(_travel.Leg == TravelLeg.ToDungeon ? "to the dungeon" : "back to town")} failed: {text}");
+        WorldEntry.Leave(tree, text, logout: false);
+    }
+
+    private static TravelView View(ClientConnection c)
+    {
+        var link = c.Status switch
+        {
+            ConnectionStatus.Connecting => TravelLink.Connecting,
+            ConnectionStatus.Connected => TravelLink.Connected,
+            _ => TravelLink.Ended,
+        };
+        var end = c switch
+        {
+            { Goodbye: not null } => JoinEnd.Goodbye,
+            { Refusal: not null } => JoinEnd.HelloRefused,
+            { Status: ConnectionStatus.Failed, StatusText: ConnectionText.JoinNoAnswer } => JoinEnd.JoinTimedOut,
+            { Status: ConnectionStatus.Failed } => JoinEnd.CouldNotConnect,
+            _ => JoinEnd.Lost,
+        };
+        return new TravelView(link, c.JoinResult, c.OwnItems is not null && c.OwnSkills is not null, end, c.Goodbye?.Reason ?? DisconnectReason.Unknown, c.StatusText);
+    }
+}

@@ -502,6 +502,36 @@ public class DungeonPlayersTests
         Assert.False(w.Players.Drop(hero, DropReason.SameAccountJoin));
     }
 
+    [Theory]
+    [InlineData(DropReason.Kicked)]
+    [InlineData(DropReason.SameAccountJoin)]
+    public void The_towns_drop_of_a_character_still_loading_ends_that_join_and_never_sends_it_back_to_town(DropReason reason)
+    {
+        var w = new World(gateReads: true);
+        var tokens = w.Ready();
+        var hero = w.Heroes[0];
+        w.Reads.HoldReads();
+        w.Players.Join(5, new JoinDungeonMessage(hero, tokens[hero]), w.Tick);
+        w.Take();
+        w.Link.Clear();
+
+        Assert.True(w.Players.Drop(hero, reason));
+        w.Take();
+        w.Reads.ReleaseReads();
+        w.Step(5);
+
+        // A kick says goodbye as a kick; a same-account drop refuses as replaced. Neither is BackToTown, which the client follows into the town.
+        if (reason == DropReason.Kicked)
+        {
+            Assert.Equal(new DungeonKick(5, DisconnectReason.Kicked), Assert.Single(w.Events.OfType<DungeonKick>()));
+            Assert.Empty(w.Events.OfType<DungeonJoinRefused>());
+        }
+        else Assert.Equal((5, JoinRefusal.Replaced), Assert.Single(w.Events.OfType<DungeonJoinRefused>()) is var r ? (r.PeerId, r.Refusal) : default);
+        Assert.Empty(w.Events.OfType<DungeonJoined>());
+        Assert.Equal([new PlayerSaved(hero)], w.Link.OfType<PlayerSaved>());
+        Assert.Empty(w.Players.Players);
+    }
+
     [Fact]
     public void A_join_with_more_stored_items_than_ids_left_is_refused_back_to_town_and_the_character_is_let_go_unloaded()
     {

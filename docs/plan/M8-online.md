@@ -922,6 +922,7 @@ Issue: #277
 - **Same-account joins:** a join for another character while one of the account's is in a dungeon makes the town send the dungeon "drop player (same-account join)"; the dungeon saves and releases the first character, then the town reads the second; no release in time refuses the join with the dungeon reason.
 - **Kick:** the dungeon's side of "drop player (kicked)" (the player told why and saved and released); M8.8b sends it.
 - **Client:** a login join answered with a dungeon address goes straight into the dungeon.
+- **Hand-off to M8.5d2** (#352; its plan section comes with M8.5d1's PR): until then a relogin takeover goes on at the dungeon's spawn (its items, skills and EXP as the dungeon holds them). M8.5d2 makes a takeover keep the server's pose and life and reaction state exactly like a reconnect after a drop (assumption 5: a disconnect is no escape), since both need the same new start-pose message to the client and the same off-floor fallback.
 
 Acceptance:
 - Online scenario `relogin_during_dungeon_window` (as above; the old client's connection is closed without a goodbye and a new client of the same account logs in from the login screen).

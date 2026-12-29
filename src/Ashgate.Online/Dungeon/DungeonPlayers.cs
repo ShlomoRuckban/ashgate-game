@@ -240,7 +240,13 @@ public sealed class DungeonPlayers
         foreach (var (loading, _) in _loading.Where(l => l.Value.Character == characterId).ToList())
         {
             _loading.Remove(loading);
-            Refuse(loading, reason == DropReason.Kicked ? JoinRefusal.BackToTown : JoinRefusal.Replaced, $"character {characterId}: dropped by the town ({why})");
+            // A kick is a goodbye, not a refusal: the client turns BackToTown into a town join and would play on.
+            if (reason == DropReason.Kicked)
+            {
+                Log($"peer {loading} is kicked while character {characterId} loads");
+                _events.Add(new DungeonKick(loading, DisconnectReason.Kicked));
+            }
+            else Refuse(loading, JoinRefusal.Replaced, $"character {characterId}: dropped by the town ({why})");
         }
         LetGoUnloaded(characterId, $"dropped by the town ({why})");
         return true;

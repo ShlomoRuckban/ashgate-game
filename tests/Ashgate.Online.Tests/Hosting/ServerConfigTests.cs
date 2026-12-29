@@ -58,7 +58,7 @@ public class ServerConfigTests
                      "trade_decline_cooldown_ticks", "trade_prompt_cooldown_ticks", "trade_actions_per_second", "party_max_members",
                      "party_invite_expiry_ticks", "party_ready_check_cooldown_ticks", "party_start_countdown_ticks", "party_start_settle_ticks",
                      "party_start_handoff_ticks", "dungeons", "link_port", "dungeon_first_port", "dungeon_last_port", "max_dungeons",
-                     "dungeon_start_timeout_ticks", "dungeon_token_expiry_ticks", "dungeon_exit_timeout_ticks", "dungeon_end_timeout_ticks", "dungeon_address",
+                     "dungeon_start_timeout_ticks", "dungeon_token_expiry_ticks", "dungeon_route_wait_ticks", "dungeon_exit_timeout_ticks", "dungeon_end_timeout_ticks", "dungeon_address",
                      "dungeon_id_range_size", "dungeon_id_refill_percent", "id_range_file" })
             Assert.Contains(result.Notes, n => n.Contains($"no {name}"));
         // The defaults' save timeout is longer than their close wait; that is only told when the file set one of them.
@@ -93,7 +93,7 @@ public class ServerConfigTests
               "party_max_members": 6, "party_invite_expiry_ticks": 900, "party_ready_check_cooldown_ticks": 120,
               "party_start_countdown_ticks": 90, "party_start_settle_ticks": 450, "party_start_handoff_ticks": 1200, "dungeons": true, "link_port": 25100,
               "dungeon_first_port": 25101, "dungeon_last_port": 25104, "max_dungeons": 2, "dungeon_start_timeout_ticks": 600,
-              "dungeon_token_expiry_ticks": 700, "dungeon_exit_timeout_ticks": 800, "dungeon_end_timeout_ticks": 900, "dungeon_address": "d.example.org",
+              "dungeon_token_expiry_ticks": 700, "dungeon_route_wait_ticks": 450, "dungeon_exit_timeout_ticks": 800, "dungeon_end_timeout_ticks": 900, "dungeon_address": "d.example.org",
               "dungeon_id_range_size": 5000, "dungeon_id_refill_percent": 20, "id_range_file": "user://ranges.json" }
             """);
         Assert.Null(result.Error);
@@ -127,7 +127,7 @@ public class ServerConfigTests
         Assert.Equal((true, 25100, "d.example.org", 900), (c.Dungeons, c.LinkPort, c.DungeonAddress, c.DungeonEndTimeoutTicks));
         Assert.Equal(new Ashgate.Online.Instances.InstanceLimits
         {
-            FirstPort = 25101, LastPort = 25104, MaxInstances = 2, StartTimeoutTicks = 600, TokenExpiryTicks = 700, ExitTimeoutTicks = 800,
+            FirstPort = 25101, LastPort = 25104, MaxInstances = 2, StartTimeoutTicks = 600, TokenExpiryTicks = 700, RouteWaitTicks = 450, ExitTimeoutTicks = 800,
             IdRangeSize = 5000, IdRefillPercent = 20,
         }, c.Instances);
         Assert.Equal("user://ranges.json", c.IdRangeFile);
@@ -209,7 +209,7 @@ public class ServerConfigTests
     public void Dungeon_limits_out_of_range_are_sanitized_with_a_note()
     {
         var result = Parse("""
-            { "max_dungeons": 0, "dungeon_start_timeout_ticks": -1, "dungeon_end_timeout_ticks": 99999999, "party_start_handoff_ticks": 0 }
+            { "max_dungeons": 0, "dungeon_start_timeout_ticks": -1, "dungeon_end_timeout_ticks": 99999999, "party_start_handoff_ticks": 0, "dungeon_route_wait_ticks": 0 }
             """);
         Assert.Null(result.Error);
         var config = result.Config!;
@@ -217,7 +217,8 @@ public class ServerConfigTests
         Assert.Equal(Ashgate.Online.Instances.InstanceLimits.DefaultStartTimeoutTicks, config.Instances.StartTimeoutTicks);
         Assert.Equal(Ashgate.Online.Instances.InstanceLimits.MaxTicks, config.DungeonEndTimeoutTicks);
         Assert.Equal(Ashgate.Online.Parties.PartyLimits.DefaultStartHandOffTicks, config.Parties.StartHandOffTicks);
-        foreach (var name in new[] { "max_dungeons", "dungeon_start_timeout_ticks", "dungeon_end_timeout_ticks", "party_start_handoff_ticks" })
+        Assert.Equal(Ashgate.Online.Instances.InstanceLimits.DefaultRouteWaitTicks, config.Instances.RouteWaitTicks);
+        foreach (var name in new[] { "max_dungeons", "dungeon_start_timeout_ticks", "dungeon_end_timeout_ticks", "party_start_handoff_ticks", "dungeon_route_wait_ticks" })
             Assert.Contains(result.Notes, n => n.Contains($"{name} ") && n.Contains("is out of range"));
     }
 

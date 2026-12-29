@@ -33,7 +33,10 @@ public interface IDungeonLauncher
 /// <see cref="InstanceState.Exited"/>. While a run lasts, party lines cross its link both ways (<see cref="RelayPartyLine"/>, a
 /// dungeon's <see cref="PartyChatLine"/>) and reach only its roster members still in the party, and each roster member that leaves
 /// the party is reported to the dungeon once (<see cref="PartyMemberLeft"/>) and stays out of that run's party lines on both sides
-/// until the run ends, even if invited back. Instances are keyed by id. Every handler catches and logs, so one fault can't leave a
+/// until the run ends, even if invited back. A town join for a character a handed-off run's dungeon holds is routed back to that
+/// dungeon with a fresh token (<see cref="RouteJoin"/>, the one place such joins are routed), and a join for another character of
+/// the same account makes the town ask that dungeon to save and let the first go (<see cref="Drop"/>,
+/// <see cref="DropReason.SameAccountJoin"/>) before the second is read. Instances are keyed by id. Every handler catches and logs, so one fault can't leave a
 /// character held. Driven from the town's main thread; the glue sends what <see cref="TakeLinkSends"/>, <see cref="TakeSends"/> and
 /// <see cref="TakeKicks"/> return. Cost: one pass over the live instances per tick (at most <see cref="InstanceLimits.MaxInstances"/>);
 /// a start's steps scan its roster (at most 8) (estimate, unmeasured).
@@ -66,6 +69,8 @@ public sealed class TownDungeons
     private readonly Dictionary<Guid, (long Player, long Until)> _returning = [];
     // Players whose connection left for a dungeon before their start was cancelled: they leave the town's parties next update.
     private readonly List<long> _departLater = [];
+    // Token requests sent per character and not answered yet: only the answer to the last one carries the token that works.
+    private readonly Dictionary<Guid, int> _tokenAsks = [];
     private long _tick;
     private long? _stoppingAt;
     private bool _stopGaveUp;
@@ -76,6 +81,8 @@ public sealed class TownDungeons
         public long PartyId { get; } = partyId;
         public DungeonInstance Instance { get; } = instance;
         public (long Player, Guid Character)[] Members { get; } = members;
+        /// <summary>Each member's account, as its lease had it at the launch: a dungeon-held character's account for same-account joins.</summary>
+        public Dictionary<Guid, Guid> Accounts { get; } = [];
         public Dictionary<Guid, string> Tokens { get; } = [];
         /// <summary>Members whose lease moved, with the connection to hand the dungeon to (null: it closed meanwhile).</summary>
         public Dictionary<Guid, int?> Moved { get; } = [];
@@ -105,6 +112,11 @@ public sealed class TownDungeons
         Manager.Released += r => Guarded("a character's release", () => OnReleased(r));
         _joins.HeldByDungeon = id => Manager.HolderOf(id) is not null;
         _joins.ReturningPlayerId = id => _returning.TryGetValue(id, out var r) ? r.Player : null;
+        _joins.RouteToDungeon = id => Guarded("a join routed to its dungeon", () => RouteJoin(id), false);
+        _joins.DungeonCharacterOf = (account, except) => Guarded("an account's dungeon character", () => DungeonCharacterOf(account, except), null);
+        _joins.DropFromDungeon = id => Guarded("a same-account drop", () => Drop(id, DropReason.SameAccountJoin));
+        _joins.RouteWaitTicks = Manager.Limits.RouteWaitTicks;
+        _joins.RoutedStayTicks = Manager.Limits.TokenExpiryTicks;
         _parties.Starts.Launch = (party, start, roster) => Guarded("a launch", () => Launch(party, start, roster), PartyReason.DungeonUnavailable);
         _parties.Starts.HandedOnCancelled = start => Guarded("a cancelled start", () => OnStartCancelled(start));
     }
@@ -294,6 +306,7 @@ public sealed class TownDungeons
     private PartyReason? Launch(long partyId, long startId, IReadOnlyList<long> roster)
     {
         var members = new List<(long Player, Guid Character)>(roster.Count);
+        var accounts = new Dictionary<Guid, Guid>(roster.Count);
         var rosterMembers = new List<RosterMember>(roster.Count);
         foreach (var player in roster)
         {
@@ -303,6 +316,7 @@ public sealed class TownDungeons
                 return PartyReason.DungeonUnavailable;
             }
             members.Add((player, lease.CharacterId));
+            accounts[lease.CharacterId] = lease.Account.AccountId;
             // Mutes are M8.8b's; until then nobody is muted.
             rosterMembers.Add(new RosterMember(lease.CharacterId, lease.Account.Role, false));
         }
@@ -314,6 +328,7 @@ public sealed class TownDungeons
             return PartyReason.DungeonUnavailable;
         }
         var run = new Run(startId, partyId, instance, [.. members]);
+        foreach (var (character, account) in accounts) run.Accounts[character] = account;
         _runs[instance.Id] = run;
         if (!_launcher.Start(instance, out var error))
         {
@@ -345,6 +360,9 @@ public sealed class TownDungeons
             case PlayerSaved saved:
                 Log($"{instance} saved and let go of character {saved.CharacterId}");
                 break;
+            case TokenIssued issued:
+                OnTokenIssued(instance, issued);
+                break;
             case StoreCallMessage call:
                 if (_store is null)
                 {
@@ -362,10 +380,68 @@ public sealed class TownDungeons
             case Disconnect:
                 break;
             default:
-                // Run ends, leaves and tokens aren't handled yet; the link already checked them.
+                // Run ends and leaves aren't handled yet; the link already checked them.
                 Log($"{instance}: {message.Kind} not handled yet");
                 break;
         }
+    }
+
+    /// <summary>
+    /// The one place a town join for a character a dungeon holds is routed (<see cref="TownJoins.RouteToDungeon"/>): its instance must
+    /// run a handed-off start, be linked, and not be failing or closing; it is then asked for a fresh token (<see cref="TokenRequest"/>),
+    /// which <see cref="OnTokenIssued"/> hands to the waiting join. False otherwise, so the join is refused as in a dungeon for now.
+    /// </summary>
+    private bool RouteJoin(Guid characterId)
+    {
+        if (Manager.HolderOf(characterId) is not { State: InstanceState.Running or InstanceState.Ended, ShutdownAnnounced: false } instance
+            || !_runs.TryGetValue(instance.Id, out var run) || run is not { HandedOff: true, Cancelled: false } || LinkOf(instance) is not { } link)
+            return false;
+        _tokenAsks[characterId] = _tokenAsks.GetValueOrDefault(characterId) + 1;
+        _linkSends.Add((link, new TokenRequest(characterId)));
+        Log($"{instance} is asked for a fresh token for character {characterId} (a join routed back to it)");
+        return true;
+    }
+
+    // Only the last request's answer is handed on: the older tokens stopped working when the newer ones were issued.
+    private void OnTokenIssued(DungeonInstance instance, TokenIssued issued)
+    {
+        var character = issued.CharacterId;
+        var left = _tokenAsks.GetValueOrDefault(character) - 1;
+        if (left > 0)
+        {
+            _tokenAsks[character] = left;
+            return;
+        }
+        _tokenAsks.Remove(character);
+        if (!_joins.TokenIssued(character, new DungeonHandoffMessage(Address, instance.Port, issued.Token!)))
+            Log($"{instance} issued a token for character {character}; no join waits for it any more");
+    }
+
+    // A handed-off run's member of the account still held by its dungeon (a start not handed off has loaded nobody there).
+    private Guid? DungeonCharacterOf(Guid accountId, Guid except)
+    {
+        foreach (var run in _runs.Values)
+        {
+            if (run is not { HandedOff: true, Cancelled: false } || run.Instance.ProcessGone) continue;
+            foreach (var (character, account) in run.Accounts)
+                if (account == accountId && character != except && run.Instance.Holds(character)) return character;
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Asks the dungeon holding <paramref name="characterId"/> to save and let it go (<see cref="DropPlayer"/>): a same-account join
+    /// here, a Moderator kick from M8.8b. Nothing is sent to a dungeon without a link; its failure lets the character go instead.
+    /// </summary>
+    public void Drop(Guid characterId, DropReason reason)
+    {
+        if (Manager.HolderOf(characterId) is not { } instance || LinkOf(instance) is not { } link)
+        {
+            Log($"character {characterId} can't be dropped ({reason}): no linked dungeon holds it");
+            return;
+        }
+        Log($"{instance} is asked to save and let go of character {characterId} ({reason})");
+        _linkSends.Add((link, new DropPlayer(characterId, reason)));
     }
 
     /// <summary>
@@ -502,6 +578,8 @@ public sealed class TownDungeons
         Log($"character {release.CharacterId} is the town's again ({(release.Saved ? "saved by the dungeon" : "not saved by the dungeon; the store holds its last save")})");
         // A connection that never left the town after its handoff would keep the moved lease, frozen, and refuse its own rejoins.
         _staying.Remove(release.CharacterId);
+        // A token still asked for can't come any more; a join waiting for it reads in town instead (TownJoins).
+        _tokenAsks.Remove(release.CharacterId);
         KickIfStaying(release.CharacterId, null);
         // The party keeps the player in the dungeon (out of ready checks) until its town join, under the same id, puts it in town,
         // or as disconnected once the window ends.

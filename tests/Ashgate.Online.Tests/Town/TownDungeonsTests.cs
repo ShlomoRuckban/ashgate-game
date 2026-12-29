@@ -43,8 +43,9 @@ public class TownDungeonsTests
             for (var i = 0; i < players; i++)
             {
                 Heroes.Add(Town.Character($"Hero{i}", level: 3 + i));
-                var (token, _) = Town.Account($"acc{i}", Heroes[i]);
+                var (token, account) = Town.Account($"acc{i}", Heroes[i]);
                 Tokens.Add(token);
+                Accounts.Add(account);
                 Town.Join(Peer(i), token, Heroes[i]);
             }
             Town.Run();
@@ -62,6 +63,30 @@ public class TownDungeonsTests
         public List<Guid> Heroes { get; } = [];
 
         public List<string> Tokens { get; } = [];
+
+        public List<JoinedAccount> Accounts { get; } = [];
+
+        /// <summary>A second character on hero <paramref name="index"/>'s account, and a session of that account that may join it.</summary>
+        public (Guid Character, string Token) Alt(int index)
+        {
+            var alt = Town.Character($"Alt{index}", level: 9);
+            var token = $"token_alt{index}_{Guid.NewGuid():N}";
+            Town.Check.Add(token, Accounts[index], [Heroes[index], alt]);
+            return (alt, token);
+        }
+
+        /// <summary>Hero <paramref name="index"/> handed off and its connection gone to the dungeon: the dungeon holds the character, the town no lease.</summary>
+        public Dictionary<Guid, string> InDungeon(int index = 0)
+        {
+            Launch();
+            var tokens = Ready();
+            StepUntil(() => Sends.Any(s => s.Message is DungeonHandoffMessage));
+            Town.Leave(Peer(index));
+            Observe();
+            Assert.Null(Lease(index));
+            LinkSends.Clear();
+            return tokens;
+        }
 
         public PartyRegistry Registry { get; }
 
@@ -598,15 +623,18 @@ public class TownDungeonsTests
         w.Observe();
         Assert.True(w.Town.Events.OfType<PlayerDeparted>().Last().ToDungeon);
 
+        // A join meanwhile is routed back to the dungeon; it lets the character go before its token comes, so it is read in town.
+        var from = w.Town.Events.Count;
         w.Town.Join(9, w.Tokens[0], w.Heroes[0]);
         w.Step();
-        Assert.Equal(JoinRefusal.InDungeon, w.Town.Events.OfType<JoinRefused>().Last().Result.Refusal);
+        Assert.Equal(new TokenRequest(w.Heroes[0]), Assert.Single(w.LinkSends, s => s.Message is TokenRequest).Message);
+        Assert.DoesNotContain(w.Town.Events.Skip(from), e => e is JoinRefused or PlayerJoined or JoinRouted);
 
         w.Packet(new PlayerSaved(w.Heroes[0]));
         Assert.Null(w.Dungeons.InstanceOf(w.Heroes[0]));
-        w.Town.Join(10, w.Tokens[0], w.Heroes[0]);
         w.Step();
-        Assert.Equal(10, w.Town.Events.OfType<PlayerJoined>().Last().PeerId);
+        Assert.Equal(9, w.Town.Events.OfType<PlayerJoined>().Last().PeerId);
+        Assert.DoesNotContain(w.Town.Events, e => e is JoinRouted);
         Assert.Contains(w.Log, l => l.Contains("is the town's again (saved by the dungeon)", StringComparison.Ordinal));
 
         w.Packet(new ShuttingDown(ShutdownReason.RunOver));
@@ -891,5 +919,180 @@ public class TownDungeonsTests
 
         Assert.Equal(new IMessage[] { new PartyMemberLeft(w.Heroes[0]) }, w.LinkSends.Select(s => s.Message));
         Assert.Empty(w.Errors);
+    }
+
+    private static string Fresh(char c) => new(c, Secrets.TextLength);
+
+    [Fact]
+    public void A_join_for_a_character_its_dungeon_holds_is_routed_back_there_with_a_fresh_token_and_never_read_in_town()
+    {
+        using var w = new World();
+        w.InDungeon();
+        var reads = w.Town.ReadsOf(w.Heroes[0]);
+        var writes = w.Town.Writes(w.Heroes[0]);
+
+        var from = w.Town.Events.Count;
+        w.Town.Join(9, w.Tokens[0], w.Heroes[0]);
+        w.Step();
+        Assert.Equal(new TokenRequest(w.Heroes[0]), Assert.Single(w.LinkSends).Message);
+        w.Packet(new TokenIssued(w.Heroes[0], Fresh('q')));
+        w.Step();
+
+        var routed = w.Town.Single<JoinRouted>();
+        Assert.Equal((9, w.Heroes[0]), (routed.PeerId, routed.CharacterId));
+        Assert.Equal(new DungeonHandoffMessage("", w.Instance.Port, Fresh('q')), routed.Handoff);
+        Assert.DoesNotContain(w.Town.Events.Skip(from), e => e is JoinRefused or PlayerJoined);
+        Assert.Equal((reads, writes), (w.Town.ReadsOf(w.Heroes[0]), w.Town.Writes(w.Heroes[0])));
+        Assert.Null(w.Lease(0));
+        Assert.Equal(1, w.Town.Joins.RoutedPeers);
+
+        // Another join on the routed connection is ignored; the connection leaves for the dungeon.
+        w.Town.Join(9, w.Tokens[0], w.Heroes[0]);
+        w.Step();
+        Assert.Single(w.LinkSends, s => s.Message is TokenRequest);
+        w.Town.Leave(9);
+        Assert.Equal(0, w.Town.Joins.RoutedPeers);
+        Assert.Empty(w.Errors);
+    }
+
+    [Fact]
+    public void A_routed_connection_still_in_town_once_its_token_ran_out_is_closed()
+    {
+        const int expiry = 120;
+        using var w = new World(limits: new InstanceLimits { StartTimeoutTicks = StartTimeout, TokenExpiryTicks = expiry });
+        w.InDungeon();
+        w.Town.Join(9, w.Tokens[0], w.Heroes[0]);
+        w.Step();
+        w.Packet(new TokenIssued(w.Heroes[0], Fresh('q')));
+        w.Step();
+        Assert.Single(w.Town.Events.OfType<JoinRouted>());
+
+        w.Step(expiry - 2);
+        Assert.DoesNotContain(w.Town.Events, e => e is PeerKicked { PeerId: 9 });
+        w.Step(2);
+
+        Assert.Equal(DisconnectReason.HandoffNotFollowed, Assert.Single(w.Town.Events.OfType<PeerKicked>(), k => k.PeerId == 9).Reason);
+    }
+
+    [Fact]
+    public void A_join_whose_old_connection_lost_the_handoff_ends_that_connection_and_is_routed()
+    {
+        using var w = new World();
+        w.Launch();
+        w.Ready();
+        w.StepUntil(() => w.Sends.Any(s => s.Message is DungeonHandoffMessage));
+        Assert.Equal(LeaseState.Moved, w.Lease(0)!.State);
+        w.LinkSends.Clear();
+
+        w.Town.Join(9, w.Tokens[0], w.Heroes[0]);
+        w.Step();
+
+        Assert.Equal(DisconnectReason.ReplacedByNewerJoin, Assert.Single(w.Town.Events.OfType<PeerKicked>(), k => k.PeerId == World.Peer(0)).Reason);
+        Assert.True(w.Town.Events.OfType<PlayerDeparted>().Last().ToDungeon);
+        Assert.Null(w.Lease(0));
+        Assert.Equal(new TokenRequest(w.Heroes[0]), Assert.Single(w.LinkSends).Message);
+        w.Packet(new TokenIssued(w.Heroes[0], Fresh('q')));
+        w.Step();
+        Assert.Equal(9, w.Town.Single<JoinRouted>().PeerId);
+        Assert.Empty(w.Errors);
+    }
+
+    [Fact]
+    public void Of_two_token_requests_for_one_character_only_the_last_answer_is_handed_on()
+    {
+        using var w = new World();
+        w.InDungeon();
+        w.Town.Join(9, w.Tokens[0], w.Heroes[0]);
+        w.Step();
+        w.Town.Join(10, w.Tokens[0], w.Heroes[0]);
+        w.Step();
+        Assert.Equal(2, w.LinkSends.Count(s => s.Message is TokenRequest));
+        Assert.Equal(JoinRefusal.Replaced, Assert.Single(w.Town.Events.OfType<JoinRefused>(), r => r.PeerId == 9).Result.Refusal);
+
+        w.Packet(new TokenIssued(w.Heroes[0], Fresh('p')));
+        w.Step();
+        Assert.Empty(w.Town.Events.OfType<JoinRouted>());
+        w.Packet(new TokenIssued(w.Heroes[0], Fresh('q')));
+        w.Step();
+
+        var routed = w.Town.Single<JoinRouted>();
+        Assert.Equal((10, Fresh('q')), (routed.PeerId, routed.Handoff.Token));
+    }
+
+    [Fact]
+    public void A_routed_join_with_no_token_in_time_is_refused_as_in_a_dungeon()
+    {
+        using var w = new World(limits: new InstanceLimits { StartTimeoutTicks = StartTimeout, RouteWaitTicks = 30 });
+        w.InDungeon();
+        w.Town.Join(9, w.Tokens[0], w.Heroes[0]);
+        w.Step(29);
+        Assert.DoesNotContain(w.Town.Events, e => e is JoinRefused);
+        w.Step(2);
+
+        Assert.Equal(JoinRefusal.InDungeon, Assert.Single(w.Town.Events.OfType<JoinRefused>()).Result.Refusal);
+        // Its late token goes to nobody.
+        w.Packet(new TokenIssued(w.Heroes[0], Fresh('q')));
+        w.Step();
+        Assert.Empty(w.Town.Events.OfType<JoinRouted>());
+        Assert.Contains(w.Log, l => l.Contains("no join waits for it", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_join_for_a_character_whose_start_isnt_handed_off_yet_is_refused_as_in_a_dungeon_and_asks_for_no_token()
+    {
+        using var w = new World(players: 2);
+        w.Launch();
+        // Hero 1's last save waits, so the run isn't handed off while hero 0's lease (nothing to write) already moved.
+        w.Town.Store.HoldWrites();
+        w.Lease(1)!.Player.AddExp(3);
+        w.Ready();
+        w.StepUntil(() => w.Lease(0)!.State == LeaseState.Moved);
+        Assert.Equal(LeaseState.Moving, w.Lease(1)!.State);
+        Assert.Equal(InstanceState.Ready, w.Instance.State);
+        w.LinkSends.Clear();
+
+        w.Town.Join(9, w.Tokens[0], w.Heroes[0]);
+        w.Step();
+
+        Assert.Equal(JoinRefusal.InDungeon, Assert.Single(w.Town.Events.OfType<JoinRefused>(), r => r.PeerId == 9).Result.Refusal);
+        Assert.DoesNotContain(w.LinkSends, s => s.Message is TokenRequest);
+        w.Town.Store.ReleaseHeld();
+    }
+
+    [Fact]
+    public void A_join_for_another_character_of_the_account_waits_until_the_dungeon_saved_and_let_the_first_go()
+    {
+        using var w = new World();
+        w.InDungeon();
+        var (alt, token) = w.Alt(0);
+
+        var from = w.Town.Events.Count;
+        w.Town.Join(9, token, alt);
+        w.Step(3);
+
+        Assert.Equal(new DropPlayer(w.Heroes[0], DropReason.SameAccountJoin), Assert.Single(w.LinkSends).Message);
+        Assert.Equal(0, w.Town.ReadsOf(alt));
+        Assert.DoesNotContain(w.Town.Events.Skip(from), e => e is JoinRefused or PlayerJoined);
+
+        w.Packet(new PlayerSaved(w.Heroes[0]));
+        w.Step();
+
+        var joined = Assert.Single(w.Town.Events.Skip(from).OfType<PlayerJoined>());
+        Assert.Equal(alt, joined.Lease.CharacterId);
+        Assert.Same(joined.Lease, w.Town.Joins.OnlineLeaseOf(w.Accounts[0].AccountId));
+        Assert.Empty(w.Errors);
+    }
+
+    [Fact]
+    public void A_same_account_join_whose_dungeon_never_lets_go_is_refused_as_in_a_dungeon()
+    {
+        using var w = new World(limits: new InstanceLimits { StartTimeoutTicks = StartTimeout, RouteWaitTicks = 30 });
+        w.InDungeon();
+        var (alt, token) = w.Alt(0);
+        w.Town.Join(9, token, alt);
+        w.Step(31);
+
+        Assert.Equal(JoinRefusal.InDungeon, Assert.Single(w.Town.Events.OfType<JoinRefused>()).Result.Refusal);
+        Assert.Equal(0, w.Town.ReadsOf(alt));
     }
 }

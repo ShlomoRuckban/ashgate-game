@@ -6,7 +6,8 @@ namespace Ashgate.Online;
 
 /// <summary>
 /// The game's hop between the town and a networked dungeon (M8.5b2b1), under the tree's root while it runs so it outlives the
-/// scene change: the town's handoff (<see cref="TownScene"/>) starts one to the dungeon, the dungeon's
+/// scene change: the town's handoff (<see cref="TownScene"/>), or its answer to Enter world's join for a character a dungeon holds
+/// (<see cref="FromLogin"/>), starts one to the dungeon, the dungeon's
 /// <see cref="DisconnectReason.ReturnedToTown"/> goodbye (<see cref="OnlineDungeon"/>) one back to the town. It drives the
 /// engine-free <see cref="Travel"/> on the <c>OnlineConnection</c> autoload: the town is left with a goodbye, the dungeon joined
 /// with the handoff's token, or the town joined again with the login's session token, on the server picked at login
@@ -55,6 +56,18 @@ public partial class WorldTravel : CanvasLayer
 #endif
         if (!WorldEntry.InTown || WorldEntry.Server is not { } server || Active(tree)) return;
         Start(tree, TravelLeg.ToDungeon, address.Length > 0 ? address : server.Address, port, token);
+    }
+
+    /// <summary>
+    /// Enter world's join for <paramref name="characterId"/> on <paramref name="server"/> was answered with the dungeon holding the
+    /// character (a relogin): travel there with the handoff's fresh token, as from the town. The login screen stays until the
+    /// dungeon is entered; a failed travel leaves for it with the reason.
+    /// </summary>
+    public static void FromLogin(SceneTree tree, Hosting.ServerEntry server, System.Guid characterId, DungeonHandoffMessage handoff)
+    {
+        if (WorldEntry.Online || Active(tree)) return;
+        WorldEntry.BeginRouted(server, characterId);
+        Start(tree, TravelLeg.ToDungeon, handoff.Address.Length > 0 ? handoff.Address : server.Address, handoff.Port, handoff.Token);
     }
 
     /// <summary>The dungeon gave the player back: travel to the login server's town and join it again.</summary>

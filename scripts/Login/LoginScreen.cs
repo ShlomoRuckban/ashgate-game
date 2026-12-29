@@ -604,6 +604,16 @@ public partial class LoginScreen : CanvasLayer
             EndJoin("The game can't connect to the town.");
             return;
         }
+        // A dungeon holds the character (the game was closed in it, or lost the town's handoff): the town routed the join back there.
+        if (connection.Handoff is { } handoff && connection.JoinResult is null)
+        {
+            GD.Print($"[login] the town routed the join to the dungeon holding character {character.Id}");
+            _join = null;
+            _joinToken = null;
+            SelectMessage.Text = $"{EnteringPrefix}{character.Name}: {Online.WorldTravel.ToDungeonText}";
+            Online.WorldTravel.FromLogin(GetTree(), server, character.Id, handoff);
+            return;
+        }
         // A join whose answer and state are all in this frame still enters.
         if (_joinBudget.Advance(delta) && !(connection is { Status: Online.ConnectionStatus.Connected, JoinResult.Joined: true, OwnItems: not null, OwnSkills: not null }))
         {

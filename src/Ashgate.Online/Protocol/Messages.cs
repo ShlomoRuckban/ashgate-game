@@ -3,7 +3,7 @@ namespace Ashgate.Online.Protocol;
 /// <summary>The protocol version. Bump it whenever any message's layout or meaning changes.</summary>
 public static class OnlineProtocol
 {
-    public const ushort Version = 19;
+    public const ushort Version = 20;
 
     /// <summary>A data version is a hash in text form (hex SHA-256 is 64 characters).</summary>
     public const int MaxDataVersionBytes = 64;
@@ -170,6 +170,8 @@ public enum DisconnectReason : byte
     DungeonFailed = 11,
     /// <summary>The town handed the player to a dungeon, but this connection stayed in town; the character is the dungeon's until it lets go.</summary>
     HandoffNotFollowed = 12,
+    /// <summary>A Moderator removed the player from the game (M8.8b's kick; a dungeon player is saved first).</summary>
+    Kicked = 13,
 }
 
 /// <summary>

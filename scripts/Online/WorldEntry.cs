@@ -67,6 +67,16 @@ public static class WorldEntry
         EnterScene(tree, TownScene, server, joined, items, skills, dungeon: false, out problem);
 
     /// <summary>
+    /// Enter world's join was answered with a dungeon's handoff (a relogin routed back to the dungeon holding the character): the server
+    /// picked at login and the character are kept for the travel there (<see cref="WorldTravel.FromLogin"/>), before any scene is entered.
+    /// </summary>
+    public static void BeginRouted(Hosting.ServerEntry server, Guid characterId)
+    {
+        Server = server;
+        CharacterId = characterId;
+    }
+
+    /// <summary>
     /// Loads the dungeon a dungeon process let the player into, as <see cref="Enter"/> loads the town, on the login's server
     /// (<see cref="Server"/>). The scene is quiet: no run, no enemies, nothing decided on this client.
     /// </summary>

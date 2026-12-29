@@ -104,6 +104,12 @@ public sealed record LeaseMoved(TownLease Lease) : TownEvent;
 public sealed record LeaseEnded(TownLease Lease, bool Saved, string? Problem) : TownEvent;
 
 /// <summary>
+/// A checked join for a character a dungeon holds is answered with that dungeon's address and a fresh token instead of a join
+/// result: send <see cref="Handoff"/> to <see cref="PeerId"/>, which leaves for the dungeon. Nothing was read or loaded in town.
+/// </summary>
+public sealed record JoinRouted(int PeerId, Guid CharacterId, DungeonHandoffMessage Handoff) : TownEvent;
+
+/// <summary>
 /// The town's joins and leases. A connection's join (<see cref="Join"/>) is checked (<see cref="IJoinCheck"/>), then the
 /// character is read through the store and loaded into the town's <see cref="ItemSession"/> under a new player id (one back
 /// from a dungeon gets the id it had, <see cref="ReturningPlayerId"/>) (<see cref="CharacterSaves.TryLoad"/>), and its one <see cref="ServerPlayer"/> is made from the record and the session's
@@ -112,7 +118,12 @@ public sealed record LeaseEnded(TownLease Lease, bool Saved, string? Problem) : 
 /// its leave save is out, and for another one the older character leaves first, so it is never read while its save is
 /// pending. A leave (<see cref="Leave"/>) freezes the player (<see cref="FreezeReason.Leaving"/>), saves it and ends the
 /// lease once that save settled; a character whose save can't go through stays held, frozen, and refuses joins until the
-/// server restarts, and one whose writes stop while online is removed with a notice. Item ids start from the store's next id
+/// server restarts, and one whose writes stop while online is removed with a notice. A join for a character a dungeon holds
+/// is routed back to that dungeon (<see cref="RouteToDungeon"/>, then <see cref="TokenIssued"/>: <see cref="JoinRouted"/>), never
+/// read in town; a join for another character of an account whose character a dungeon holds waits until the dungeon saved and
+/// let that one go (<see cref="DropFromDungeon"/>), so one character per account is online across the town and its dungeons.
+/// Either wait ends after <see cref="RouteWaitTicks"/> with <see cref="JoinRefusal.InDungeon"/>, or reads in town at once when the
+/// dungeon let the character go meanwhile. Item ids start from the store's next id
 /// before the first join is taken; a join before that is refused (<see cref="JoinRefusal.ServerStarting"/>). Driven by <see cref="Update"/>
 /// once per tick from the server's main thread; store and check calls may complete on any thread. Cost: one pass over the
 /// joins being checked per tick, plus the save queue's (estimate, unmeasured).
@@ -136,6 +147,8 @@ public sealed class TownJoins : IDisposable
     private readonly Dictionary<int, int> _extraJoins = [];
     // Closing peers whose ignored join was logged: one line per connection, however many it sends.
     private readonly HashSet<int> _ignoredLogged = [];
+    // Connections whose join was routed to a dungeon, with the tick they are closed at if they haven't left by then.
+    private readonly Dictionary<int, long> _routed = [];
     private readonly List<Pending> _stepping = [];
     private readonly JoinLimits _limits;
     // Joins per address in its current window; entries whose window passed are dropped once per window.
@@ -163,8 +176,22 @@ public sealed class TownJoins : IDisposable
         public JoinedAccount? Account { get; set; }
         public Task<CharacterReadOutcome>? Read { get; set; }
 
+        /// <summary>What the join waits for from a dungeon: its token for this character, or its release of <see cref="WaitFor"/>.</summary>
+        public DungeonWait Wait { get; set; }
+        public Guid WaitFor { get; set; }
+        public long WaitUntil { get; set; }
+
         /// <summary>The account its check found: kept once taken, or peeked from a check that finished and isn't taken yet.</summary>
         public Guid? AccountId => Account?.AccountId ?? (Check is { IsCompletedSuccessfully: true } done ? done.Result.Account?.AccountId : null);
+    }
+
+    private enum DungeonWait
+    {
+        None,
+        /// <summary>Routed: the dungeon holding the join's character was asked for a fresh token.</summary>
+        Token,
+        /// <summary>The dungeon holding another character of the account was asked to save and let it go.</summary>
+        Release,
     }
 
     private sealed class AddressWindow(long start)
@@ -197,6 +224,28 @@ public sealed class TownJoins : IDisposable
     /// players by id, still knows it; null for any other character, which gets a new id.
     /// </summary>
     public Func<Guid, long?>? ReturningPlayerId { get; set; }
+
+    /// <summary>
+    /// Asks the dungeon holding a character for a fresh join token (<see cref="TownDungeons"/>); <see cref="TokenIssued"/> brings it.
+    /// False when that dungeon can't take the character back now (its run not handed off, failing or closing): the join is then
+    /// refused <see cref="JoinRefusal.InDungeon"/>, which the client tries again.
+    /// </summary>
+    public Func<Guid, bool>? RouteToDungeon { get; set; }
+
+    /// <summary>A character of the account (the first argument) other than the second that a dungeon holds, or null.</summary>
+    public Func<Guid, Guid, Guid?>? DungeonCharacterOf { get; set; }
+
+    /// <summary>Asks the dungeon holding a character to save and let it go: the account joined with another character.</summary>
+    public Action<Guid>? DropFromDungeon { get; set; }
+
+    /// <summary>Ticks a join waits for a dungeon's token or release before it is refused <see cref="JoinRefusal.InDungeon"/>.</summary>
+    public int RouteWaitTicks { get; set; } = Instances.InstanceLimits.DefaultRouteWaitTicks;
+
+    /// <summary>Ticks a routed connection may stay in town before it is closed (<see cref="DisconnectReason.HandoffNotFollowed"/>): its token's life.</summary>
+    public int RoutedStayTicks { get; set; } = Instances.InstanceLimits.DefaultTokenExpiryTicks;
+
+    /// <summary>Connections whose join was routed to a dungeon and that haven't left the town yet.</summary>
+    public int RoutedPeers => _routed.Count;
 
     /// <summary>The caps on joins in force (sanitized).</summary>
     public JoinLimits Limits => _limits;
@@ -246,10 +295,10 @@ public sealed class TownJoins : IDisposable
         ArgumentNullException.ThrowIfNull(join);
         ObjectDisposedException.ThrowIf(_disposed, this);
         _tick = tick;
-        if (_closing.Contains(peerId))
+        if (_closing.Contains(peerId) || _routed.ContainsKey(peerId))
         {
-            // Its goodbye or refusal is out; a join from it could take the character back from the connection that replaced it.
-            if (_ignoredLogged.Add(peerId)) Log($"peer {peerId} join ignored: the connection was ended or refused and is closing");
+            // Its goodbye, refusal or dungeon is out; a join from it could take the character back from the connection that replaced it.
+            if (_ignoredLogged.Add(peerId)) Log($"peer {peerId} join ignored: the connection was ended, refused or routed to a dungeon");
             return;
         }
         if (_pending.ContainsKey(peerId) || _byPeer.ContainsKey(peerId))
@@ -297,6 +346,7 @@ public sealed class TownJoins : IDisposable
     {
         _tick = tick;
         _closing.Remove(peerId);
+        _routed.Remove(peerId);
         _ignoredLogged.Remove(peerId);
         _extraJoins.Remove(peerId);
         if (_pending.TryGetValue(peerId, out var pending))
@@ -319,10 +369,18 @@ public sealed class TownJoins : IDisposable
         _stepping.Sort(static (a, b) => a.Arrival.CompareTo(b.Arrival));
         foreach (var pending in _stepping)
             if (IsCurrent(pending) && pending.Check is { IsCompleted: true } check) Checked(pending, check);
+        foreach (var pending in _stepping)
+            if (IsCurrent(pending) && pending.Wait != DungeonWait.None) StepWait(pending);
         // A read that answered at once finishes the join in the same tick.
         foreach (var pending in _stepping)
             if (IsCurrent(pending) && pending.Read is { IsCompleted: true } read) Loaded(pending, read);
         _stepping.Clear();
+        foreach (var peer in _routed.Where(r => tick >= r.Value).Select(r => r.Key).ToList())
+        {
+            _routed.Remove(peer);
+            Log($"peer {peer} stayed in town {RoutedStayTicks} ticks after its join was routed to a dungeon; closing it");
+            Kick(peer, DisconnectReason.HandoffNotFollowed);
+        }
         Saves.Update(tick);
         if (_quietRefused > 0 && tick - _quietLoggedAt >= Sessions.OnlineLimits.TicksPerSecond)
         {
@@ -462,18 +520,21 @@ public sealed class TownJoins : IDisposable
 
         // Refused before anything is replaced, so a join for a held character can't take the account's online one away.
         _leases.TryGetValue(pending.CharacterId, out var held);
-        if (held is { State: LeaseState.Moving or LeaseState.Moved } || (held is null && HeldByDungeon?.Invoke(pending.CharacterId) == true))
+        // A moved lease's connection hasn't left yet (or lost its handoff): the dungeon holds the character either way.
+        var routed = held is { State: LeaseState.Moved } || (held is null && HeldByDungeon?.Invoke(pending.CharacterId) == true);
+        if (held is { State: LeaseState.Moving } || (routed && RouteToDungeon?.Invoke(pending.CharacterId) != true))
         {
             Drop(pending);
-            Refuse(pending.PeerId, JoinRefusal.InDungeon, $"character {pending.CharacterId} is held by a dungeon");
+            Refuse(pending.PeerId, JoinRefusal.InDungeon, $"character {pending.CharacterId} is held by a dungeon that can't take it back now");
             return;
         }
-        if (held is { State: LeaseState.Held } || (held is { State: LeaseState.Leaving } && !Saves.CanKeepHeld(held.CharacterId)))
+        if (!routed && (held is { State: LeaseState.Held } || (held is { State: LeaseState.Leaving } && !Saves.CanKeepHeld(held.CharacterId))))
         {
             Drop(pending);
-            Refuse(pending.PeerId, JoinRefusal.HeldUntilRestart, $"character {held.CharacterId} wasn't saved or its writes stopped; it stays held until the server restarts");
+            Refuse(pending.PeerId, JoinRefusal.HeldUntilRestart, $"character {held!.CharacterId} wasn't saved or its writes stopped; it stays held until the server restarts");
             return;
         }
+        var inDungeon = routed ? null : DungeonCharacterOf?.Invoke(account.AccountId, pending.CharacterId);
 
         // This is the account's newest join sent (checked above): an older one still being checked or read for it is refused.
         foreach (var other in _pending.Values.Where(p => p != pending && p.Account?.AccountId == account.AccountId).ToList())
@@ -489,7 +550,7 @@ public sealed class TownJoins : IDisposable
                 Log($"peer {old} replaced by peer {pending.PeerId}: account {account.AccountId} joined again");
             }
             // Depart takes the old connection off itself: a moving or moved lease departs only while it still has one.
-            if (current.CharacterId != pending.CharacterId) Depart(current);
+            if (current.CharacterId != pending.CharacterId || routed) Depart(current);
             else if (current.PeerId is { } same)
             {
                 _byPeer.Remove(same);
@@ -497,6 +558,19 @@ public sealed class TownJoins : IDisposable
             }
         }
 
+        if (routed)
+        {
+            Wait(pending, DungeonWait.Token, pending.CharacterId);
+            Log($"peer {pending.PeerId}: character {pending.CharacterId} is held by a dungeon; asked it for a fresh token");
+            return;
+        }
+        if (inDungeon is { } dungeonHeld)
+        {
+            Wait(pending, DungeonWait.Release, dungeonHeld);
+            Log($"peer {pending.PeerId}: account {account.AccountId}'s character {dungeonHeld} is in a dungeon; asked it to save and let go before reading {pending.CharacterId}");
+            DropFromDungeon?.Invoke(dungeonHeld);
+            return;
+        }
         if (held is not null)
         {
             Drop(pending);
@@ -505,6 +579,47 @@ public sealed class TownJoins : IDisposable
         }
         var id = pending.CharacterId;
         pending.Read = Run(() => _store.ReadAllAsync(id, ct: pending.Cts.Token));
+    }
+
+    /// <summary>
+    /// The dungeon holding <paramref name="characterId"/> issued the fresh token a routed join waits for: that join is answered with
+    /// <paramref name="handoff"/> (<see cref="JoinRouted"/>) and its connection may stay in town for <see cref="RoutedStayTicks"/> to
+    /// leave for the dungeon. False when no join waits for one (it left, was replaced, or read in town once the dungeon let go).
+    /// </summary>
+    public bool TokenIssued(Guid characterId, DungeonHandoffMessage handoff)
+    {
+        ArgumentNullException.ThrowIfNull(handoff);
+        if (_pending.Values.FirstOrDefault(p => p.Wait == DungeonWait.Token && p.CharacterId == characterId) is not { } pending) return false;
+        Drop(pending);
+        _routed[pending.PeerId] = _tick + RoutedStayTicks;
+        Log($"peer {pending.PeerId} is routed back to the dungeon holding character {characterId}");
+        Add(new JoinRouted(pending.PeerId, characterId, handoff));
+        return true;
+    }
+
+    private void Wait(Pending pending, DungeonWait wait, Guid characterId)
+    {
+        pending.Wait = wait;
+        pending.WaitFor = characterId;
+        pending.WaitUntil = _tick + RouteWaitTicks;
+    }
+
+    // A join waiting on a dungeon: read in town once the dungeon let the character go, refused once the wait ran out.
+    private void StepWait(Pending pending)
+    {
+        if (HeldByDungeon?.Invoke(pending.WaitFor) != true)
+        {
+            Log($"peer {pending.PeerId}: the dungeon let character {pending.WaitFor} go; reading character {pending.CharacterId} in town");
+            pending.Wait = DungeonWait.None;
+            var id = pending.CharacterId;
+            pending.Read = Run(() => _store.ReadAllAsync(id, ct: pending.Cts.Token));
+            return;
+        }
+        if (_tick < pending.WaitUntil) return;
+        Drop(pending);
+        Refuse(pending.PeerId, JoinRefusal.InDungeon, pending.Wait == DungeonWait.Token
+            ? $"the dungeon holding character {pending.WaitFor} sent no token within {RouteWaitTicks} ticks"
+            : $"the dungeon holding character {pending.WaitFor} didn't let it go within {RouteWaitTicks} ticks");
     }
 
     // The held lease goes on with the new connection: no read, no second ServerPlayer.

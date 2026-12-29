@@ -12,8 +12,12 @@ namespace Ashgate.Online.Dungeon;
 /// <summary>Something the dungeon's glue acts on, from <see cref="DungeonPlayers.TakeEvents"/> in order.</summary>
 public abstract record DungeonEvent;
 
-/// <summary>A join went through: send <see cref="Result"/>, <see cref="Items"/> and <see cref="Skills"/> to <see cref="PeerId"/>.</summary>
-public sealed record DungeonJoined(int PeerId, DungeonPlayer Player, JoinResultMessage Result, ItemStateMessage Items, SkillStateMessage Skills) : DungeonEvent;
+/// <summary>
+/// A join went through: send <see cref="Result"/>, <see cref="Items"/> and <see cref="Skills"/> to <see cref="PeerId"/>. <see cref="Resumed"/>:
+/// the player was in the dungeon already (a relogin with a fresh token), so nothing was read and its older connection is ended.
+/// </summary>
+public sealed record DungeonJoined(int PeerId, DungeonPlayer Player, JoinResultMessage Result, ItemStateMessage Items, SkillStateMessage Skills,
+    bool Resumed = false) : DungeonEvent;
 
 /// <summary>A join was refused: send the refusal to <see cref="PeerId"/> and close it.</summary>
 public sealed record DungeonJoinRefused(int PeerId, JoinRefusal Refusal, string Detail) : DungeonEvent;
@@ -44,7 +48,8 @@ public sealed class DungeonPlayer
     public bool Leaving { get; internal set; }
     /// <summary>
     /// Made to leave by the dungeon (not a drop): the goodbye its connection hears once it is saved, <see cref="DisconnectReason.ReturnedToTown"/>
-    /// for a send back or the run's end, <see cref="DisconnectReason.ServerShutdown"/> when the dungeon closes because the town stops or is gone.
+    /// for a send back or the run's end, <see cref="DisconnectReason.ServerShutdown"/> when the dungeon closes because the town stops or is gone,
+    /// <see cref="DisconnectReason.ReplacedByNewerJoin"/> or <see cref="DisconnectReason.Kicked"/> when the town drops it.
     /// </summary>
     internal DisconnectReason? Goodbye { get; set; }
 }
@@ -54,7 +59,10 @@ public sealed class DungeonPlayer
 /// ids started (from the store's next id) it issues one join token per roster character (<see cref="JoinTokens"/>) and reports
 /// ready. A join (<see cref="Join"/>) must carry the character's open token; the character is then read through the store and
 /// loaded under a new player id by the same rules as the town (<see cref="CharacterSaves.TryLoad"/>, one <see cref="ServerPlayer"/>
-/// from the record and the session's generator). A player leaves when the dungeon sends it back (<see cref="SendBack"/>), when its
+/// from the record and the session's generator). The town may ask for a fresh token for a roster character (<see cref="TokenRequested"/>,
+/// a relogin it routed here); a join with it for a player already in the dungeon takes it over from its older connection with no
+/// read (<see cref="DungeonJoined.Resumed"/>). A player leaves when the dungeon sends it back (<see cref="SendBack"/>), when the town
+/// drops it (<see cref="Drop"/>: a same-account join elsewhere, a kick), when its
 /// connection ends (a drop counts as leaving until M8.5d's reconnect window), when the run's end timeout ran out, or when the town
 /// stops: it is frozen and its last save goes out; once that settled the dungeon reports <see cref="PlayerSaved"/>, takes the
 /// character off its roster (<see cref="JoinTokens.Remove"/>) and only then ends a sent-back player's connection. A roster
@@ -162,7 +170,77 @@ public sealed class DungeonPlayers
             return;
         }
         var id = join.CharacterId;
+        if (_players.TryGetValue(id, out var held))
+        {
+            Resume(peerId, held);
+            return;
+        }
+        // The newest join wins: an older connection's read for the character is dropped, so the character is loaded once.
+        foreach (var (older, _) in _loading.Where(l => l.Value.Character == id).ToList())
+        {
+            _loading.Remove(older);
+            Refuse(older, JoinRefusal.Replaced, $"character {id}: a newer join with a fresh token came in");
+        }
         _loading[peerId] = (id, Run(() => _store.ReadAllAsync(id)));
+    }
+
+    // A relogin (the town routed it here with a fresh token): the player goes on with the new connection from its in-memory record,
+    // and the older connection, if any, is told why and ended. A leaving player's save is out: it goes back to the town as stored.
+    private void Resume(int peerId, DungeonPlayer player)
+    {
+        if (player.Leaving)
+        {
+            Refuse(peerId, JoinRefusal.BackToTown, $"character {player.CharacterId} is leaving the dungeon; its save is out");
+            return;
+        }
+        if (player.PeerId is { } old) Kick(player, old, DisconnectReason.ReplacedByNewerJoin);
+        player.PeerId = peerId;
+        _byPeer[peerId] = player;
+        Log($"peer {peerId} plays character {player.CharacterId} as player {player.PlayerId} again (resumed, nothing read)");
+        _events.Add(new DungeonJoined(peerId, player, new JoinResultMessage(JoinRefusal.None, player.PlayerId, player.CharacterId, player.Record.Name),
+            PlayerStateMessages.Items(player.Player), PlayerStateMessages.Skills(player.Player), Resumed: true));
+    }
+
+    /// <summary>
+    /// The town asks for a fresh join token for a roster character (a join routed back here, <see cref="TokenRequest"/>): it is issued
+    /// (any older open one stops working) and queued for the town. Nothing is answered for a character let go or leaving (its release
+    /// answers instead), or while the dungeon isn't taking joins. False when nothing was issued.
+    /// </summary>
+    public bool TokenRequested(Guid characterId, long tick)
+    {
+        _tick = tick;
+        if (!Ready || _tokens is null || _closing || _released.Contains(characterId)) return false;
+        if (_players.TryGetValue(characterId, out var player) && player.Leaving) return false;
+        if (_tokens.Issue(characterId, tick) is not { } token) return false;
+        _linkSends.Add(new TokenIssued(characterId, token));
+        Log($"a fresh join token issued for character {characterId}");
+        return true;
+    }
+
+    /// <summary>
+    /// The town asks the dungeon to save and let a player go (<see cref="DropPlayer"/>): its account joined with another character
+    /// (<see cref="DropReason.SameAccountJoin"/>), or a Moderator kicked it (<see cref="DropReason.Kicked"/>). Its connection hears why
+    /// once it is saved. A roster character not loaded here is let go at once. False when nothing was done (not held, or already leaving).
+    /// </summary>
+    public bool Drop(Guid characterId, DropReason reason)
+    {
+        if (reason is not (DropReason.SameAccountJoin or DropReason.Kicked) || _released.Contains(characterId) || _tokens?.OnRoster(characterId) != true) return false;
+        var why = reason == DropReason.Kicked ? "kicked" : "its account joined with another character";
+        if (_players.TryGetValue(characterId, out var player))
+        {
+            if (player.Leaving) return false;
+            player.Goodbye = reason == DropReason.Kicked ? DisconnectReason.Kicked : DisconnectReason.ReplacedByNewerJoin;
+            Log($"player {player.PlayerId} is dropped: {why}");
+            Depart(player);
+            return true;
+        }
+        foreach (var (loading, _) in _loading.Where(l => l.Value.Character == characterId).ToList())
+        {
+            _loading.Remove(loading);
+            Refuse(loading, reason == DropReason.Kicked ? JoinRefusal.BackToTown : JoinRefusal.Replaced, $"character {characterId}: dropped by the town ({why})");
+        }
+        LetGoUnloaded(characterId, $"dropped by the town ({why})");
+        return true;
     }
 
     /// <summary>

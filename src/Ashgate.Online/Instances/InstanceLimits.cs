@@ -24,6 +24,11 @@ public sealed record InstanceLimits
     /// chain, a thrower flush plus the thrower's save, each up to the 15 s save-settle limit.
     /// </summary>
     public const int DefaultExitTimeoutTicks = 45 * 60;
+    /// <summary>
+    /// 10 s (estimate): how long a town join waits for a dungeon's fresh token or for it to let another character of the account
+    /// go; a few link round trips plus the dungeon's last save, which settles well inside the 15 s save-settle limit on a working store.
+    /// </summary>
+    public const int DefaultRouteWaitTicks = 10 * 60;
     public const int MaxTicks = 10 * 60 * 60;
     /// <summary>The most characters one instance may hold (a full party is 4; room for a larger party size in data).</summary>
     public const int MaxRoster = 16;
@@ -46,6 +51,9 @@ public sealed record InstanceLimits
     /// <summary>Ticks an instance that announced its shutdown has to be confirmed gone before it counts as failed.</summary>
     public int ExitTimeoutTicks { get; init; } = DefaultExitTimeoutTicks;
 
+    /// <summary>Ticks a town join waits for a dungeon's token or release (<see cref="Town.TownJoins.RouteWaitTicks"/>); no configuration key yet.</summary>
+    public int RouteWaitTicks { get; init; } = DefaultRouteWaitTicks;
+
     public InstanceLimits Sanitized()
     {
         var rangeOk = FirstPort is >= 1 and <= 65535 && LastPort is >= 1 and <= 65535 && FirstPort <= LastPort;
@@ -59,6 +67,7 @@ public sealed record InstanceLimits
             StartTimeoutTicks = Clamp(StartTimeoutTicks, DefaultStartTimeoutTicks, MaxTicks),
             TokenExpiryTicks = Clamp(TokenExpiryTicks, DefaultTokenExpiryTicks, MaxTicks),
             ExitTimeoutTicks = Clamp(ExitTimeoutTicks, DefaultExitTimeoutTicks, MaxTicks),
+            RouteWaitTicks = Clamp(RouteWaitTicks, DefaultRouteWaitTicks, MaxTicks),
         };
     }
 

@@ -886,6 +886,38 @@ Acceptance:
 - Online scenario: killing the dungeon process mid-run returns both players to town with the notice; a dungeon process that stops answering (a server test routine hangs it) is killed before its characters are reloaded; a forged token is refused by the dungeon.
 - The instance maximum refuses a party with its reason when every slot is used.
 
+**Split** (M8.5e task chat, 2026-12-29): too big for one PR, so it runs as two, each with its own issue. Together they cover the list and acceptance above; a task that depends on M8.5e waits for both. Until M8.5d2's reconnect window, "the window" is the time until the dungeon notices the dead connection.
+
+### M8.5e1: Relogin and same-account joins
+
+Depends on: M8.5b  
+Gate: none  
+Issue: #277
+
+- **Relogin** (assumption 5): a join for a character a dungeon holds (its lease moved, or a held lease after a lost handoff) is routed back to that dungeon: the town asks it for a fresh token over the control link (`TokenRequest`/`TokenIssued`), answers the join with the dungeon's address and the token, and never reads the character in town; no token in time refuses the join with the dungeon reason. The dungeon takes the fresh token's join over from a connection it still has for that character (the old one is told why), and a newer join replaces an older one still loading.
+- **Same-account joins:** a join for another character while one of the account's is in a dungeon makes the town send the dungeon "drop player (same-account join)"; the dungeon saves and releases the first character, then the town reads the second; no release in time refuses the join with the dungeon reason.
+- **Kick:** the dungeon's side of "drop player (kicked)" (the player told why and saved and released); M8.8b sends it.
+- **Client:** a login join answered with a dungeon address goes straight into the dungeon.
+
+Acceptance:
+- Online scenario `relogin_during_dungeon_window` (as above; the old client's connection is closed without a goodbye and a new client of the same account logs in from the login screen).
+- Online scenario: the same-account join (as above).
+- Unit tests: routed joins (fresh token, lost handoff, only the last token answer delivered, no token in time), the same-account wait and its cap, and the dungeon's takeover, token and drop rules.
+
+### M8.5e2: Failed instances
+
+Depends on: M8.5e1  
+Gate: none  
+Issue: #358
+
+- **Failed instances** (as above): a dungeon that doesn't start in time, exits, crashes or stops answering on the control link (pings over the link, a data limit) is killed by the town (if still alive) and confirmed gone before the town reloads its characters; its party is sent back to town with a placeholder notice.
+- A forged token is refused by the dungeon; the instance maximum refuses a party with its own reason.
+- Client hand-offs from M8.5b2b1 (#342): a shorter connect timeout for a hop, a closing dungeon's join routed to town, and a join timeout that names the dungeon.
+
+Acceptance:
+- Online scenario: killing the dungeon process mid-run returns both players to town with the notice; a dungeon process that stops answering (a server test routine hangs it) is killed before its characters are reloaded; a forged token is refused by the dungeon.
+- The instance maximum refuses a party with its reason when every slot is used.
+
 ## M8.6b: Players in the dungeon
 
 Depends on: M8.6a, M8.5b, M8.5d, M8.5e, SR's answer to question 1  

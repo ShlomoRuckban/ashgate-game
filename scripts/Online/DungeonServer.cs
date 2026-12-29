@@ -317,6 +317,13 @@ public partial class DungeonServer : Node
             case PartyChatLine line:
                 foreach (var send in _chat!.FromTown(line)) Send(send.PeerId, send.Message);
                 break;
+            case TokenRequest request:
+                if (!_players!.TokenRequested(request.CharacterId, _tick)) GD.Print($"{Tag} no fresh token for character {request.CharacterId}: it isn't held here or is leaving");
+                break;
+            case DropPlayer drop:
+                if (!_players!.Drop(drop.CharacterId, drop.Reason)) GD.Print($"{Tag} the town's drop of character {drop.CharacterId} ({drop.Reason}) changed nothing");
+                ApplyEvents();
+                break;
             case StoreAnswerMessage answer:
                 if (_linkStore?.Receive(answer) != true) GD.Print($"{Tag} store answer {answer.RequestId} part {answer.Part} matched no call");
                 break;
@@ -382,7 +389,7 @@ public partial class DungeonServer : Node
                     Send(joined.PeerId, joined.Skills);
                     Send(joined.PeerId, _chat!.Setup);
                     Spawn(joined.Player.PlayerId, joined.Player.CharacterId, joined.PeerId, joined.Result.CharacterName);
-                    GD.Print($"{Tag} peer {joined.PeerId} joined the dungeon as player {joined.Player.PlayerId}");
+                    GD.Print($"{Tag} peer {joined.PeerId} joined the dungeon as player {joined.Player.PlayerId}{(joined.Resumed ? " (resumed)" : "")}");
                     break;
                 case DungeonJoinRefused refused:
                     Send(refused.PeerId, JoinResultMessage.Refused(refused.Refusal));
@@ -486,11 +493,15 @@ public partial class DungeonServer : Node
         }
     }
 
-    /// <summary>A player joined: its node at the spawn, its pose held from there.</summary>
+    /// <summary>A player joined: its node at the spawn, its pose held from there (a resumed player's too: its client starts at the spawn).</summary>
     private void Spawn(long playerId, Guid characterId, int peerId, string name)
     {
         _presence!.Join(playerId, peerId, name, _tick);
-        if (_nodes.ContainsKey(playerId)) return;
+        if (_nodes.TryGetValue(playerId, out var known))
+        {
+            if (_presence.PoseOf(playerId) is { } at) Place(known, at);
+            return;
+        }
         // The id is set before the node enters the tree, as every player node's is.
         var node = new TownPlayer { Name = TownPlayer.NodeName(playerId), PlayerId = playerId, CharacterId = characterId };
         if (_presence.PoseOf(playerId) is { } pose) Place(node, pose);

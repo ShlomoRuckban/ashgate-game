@@ -138,4 +138,59 @@ public class DungeonChatTests
         }
         Assert.Empty(w.Chat.Handle(99, new ChatSendMessage(ChatChannel.Party, "nobody"), w.Tick));
     }
+
+    [Fact]
+    public void Only_a_routed_party_line_goes_to_the_town_with_its_senders_character()
+    {
+        var w = new World(2, muted: 1);
+        w.Join(0);
+        w.Join(1);
+
+        w.Say(0, "/invite Tester");
+        w.Say(1, "muted");
+        w.Say(0, "  for everyone  ");
+        w.Players.SendBack(w.Id(0));
+        w.Say(0, "from the leaver");
+
+        Assert.Equal([new PartyChatLine(w.Heroes[0], "Tester", "for everyone")], w.Chat.TakeLinkSends());
+        Assert.Empty(w.Chat.TakeLinkSends());
+    }
+
+    [Fact]
+    public void A_line_from_a_roster_member_in_town_reaches_the_roster_players_here_and_any_other_line_reaches_nobody()
+    {
+        var w = new World(members: 3);
+        w.Join(0);
+        w.Join(1);
+
+        var sends = w.Chat.FromTown(new PartyChatLine(w.Heroes[2], "Tester", "from town"));
+
+        Assert.Equal([World.Peer(0), World.Peer(1)], PeersOf(sends, "from town"));
+        Assert.All(sends, s => Assert.Equal(new ChatLineMessage(ChatChannel.Party, "Tester", "from town"), s.Message));
+        // A sender on no roster (invited in town after the start), and one that plays here, reach nobody.
+        Assert.Empty(w.Chat.FromTown(new PartyChatLine(Guid.NewGuid(), "Late", "stranger")));
+        Assert.Empty(w.Chat.FromTown(new PartyChatLine(w.Heroes[0], "Tester", "from here")));
+    }
+
+    [Fact]
+    public void A_roster_member_the_town_reports_out_of_the_party_neither_gets_nor_sends_party_lines()
+    {
+        var w = new World(members: 3);
+        w.Join(0);
+        w.Join(1);
+
+        w.Chat.LeftParty(w.Heroes[1]);
+        // A character not on the roster changes nothing.
+        w.Chat.LeftParty(Guid.NewGuid());
+
+        Assert.Equal([World.Peer(0)], PeersOf(w.Say(0, "still a party"), "still a party"));
+        Assert.Equal([World.Peer(0)], PeersOf(w.Chat.FromTown(new PartyChatLine(w.Heroes[2], "Tester", "from town")), "from town"));
+        Assert.Equal(new ChatRefusedMessage(ChatRefusal.NotInParty), Assert.Single(w.Say(1, "out")).Message);
+        Assert.Equal([new PartyChatLine(w.Heroes[0], "Tester", "still a party")], w.Chat.TakeLinkSends());
+        // Commands still answer the one left out.
+        Assert.Equal(DungeonChat.TownOnlyText, Assert.IsType<ChatLineMessage>(Assert.Single(w.Say(1, "/leave")).Message).Text);
+
+        w.Chat.LeftParty(w.Heroes[2]);
+        Assert.Empty(w.Chat.FromTown(new PartyChatLine(w.Heroes[2], "Tester", "gone too")));
+    }
 }

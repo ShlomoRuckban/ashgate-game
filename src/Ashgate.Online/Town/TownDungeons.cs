@@ -30,7 +30,9 @@ public interface IDungeonLauncher
 /// as disconnected once <see cref="InstanceLimits.TokenExpiryTicks"/> passed without one arriving, or once it joined under another
 /// id (<see cref="TownParties.ReturnLapsed"/>). The instance's
 /// process is confirmed gone only once its link closed or <see cref="DrainTicks"/> passed after it exited, so a clean exit ends
-/// <see cref="InstanceState.Exited"/>. Instances are keyed by id. Every handler catches and logs, so one fault can't leave a
+/// <see cref="InstanceState.Exited"/>. While a run lasts, party lines cross its link both ways (<see cref="RelayPartyLine"/>, a
+/// dungeon's <see cref="PartyChatLine"/>) and reach only its roster members still in the party, and each roster member that leaves
+/// the party is reported to the dungeon once (<see cref="PartyMemberLeft"/>). Instances are keyed by id. Every handler catches and logs, so one fault can't leave a
 /// character held. Driven from the town's main thread; the glue sends what <see cref="TakeLinkSends"/>, <see cref="TakeSends"/> and
 /// <see cref="TakeKicks"/> return. Cost: one pass over the live instances per tick (at most <see cref="InstanceLimits.MaxInstances"/>);
 /// a start's steps scan its roster (at most 8) (estimate, unmeasured).
@@ -78,6 +80,8 @@ public sealed class TownDungeons
         public Dictionary<Guid, int?> Moved { get; } = [];
         /// <summary>Members whose connection left for the dungeon before the handoff; after a cancel nothing else tells the party.</summary>
         public HashSet<long> Departed { get; } = [];
+        /// <summary>Members reported to the dungeon as out of the party.</summary>
+        public HashSet<Guid> LeftParty { get; } = [];
         public bool MovingOut { get; set; }
         public bool HandedOff { get; set; }
         public bool Cancelled { get; set; }
@@ -257,6 +261,7 @@ public sealed class TownDungeons
             }
             foreach (var player in _departLater) _parties.Departed(player, tick);
             _departLater.Clear();
+            ReportPartyLeavers();
             // A player its dungeon let go whose town join didn't arrive within its window is treated as disconnected; a join that
             // arrived in time keeps the window open while it is checked and read (one arriving later finds the window gone).
             foreach (var (character, (player, _)) in _returning.Where(r => tick >= r.Value.Until && !_joins.IsJoining(r.Key)).ToList())
@@ -350,13 +355,76 @@ public sealed class TownDungeons
             case ShuttingDown down:
                 Log($"{instance} is shutting down ({down.Reason})");
                 break;
+            case PartyChatLine line:
+                FromDungeon(instance, line);
+                break;
             case Disconnect:
                 break;
             default:
-                // Run ends, leaves, tokens and party lines crossing to the town aren't handled yet; the link already checked them.
+                // Run ends, leaves and tokens aren't handled yet; the link already checked them.
                 Log($"{instance}: {message.Kind} not handled yet");
                 break;
         }
+    }
+
+    /// <summary>
+    /// A party line a player in town sent (<see cref="TownChat.PartyLineSent"/>): it goes over the link to each running dungeon of the
+    /// sender's party whose roster has the sender and that still holds another roster member in the party. A sender who joined the
+    /// party after the run started is on no roster, so its lines stay in town.
+    /// </summary>
+    public void RelayPartyLine(long playerId, Guid characterId, ChatLineMessage line)
+    {
+        ArgumentNullException.ThrowIfNull(line);
+        Guarded("a party line for the dungeons", () =>
+        {
+            var party = _parties.Registry.PartyIdOf(playerId);
+            if (party == 0) return;
+            // A removal made before this line reaches the dungeon before it.
+            ReportPartyLeavers();
+            foreach (var run in _runs.Values)
+            {
+                if (run is not { HandedOff: true, Cancelled: false } || run.PartyId != party || run.Instance.ProcessGone) continue;
+                if (!run.Members.Any(m => m.Player == playerId && m.Character == characterId)) continue;
+                if (!run.Members.Any(m => m.Player != playerId && run.Instance.Holds(m.Character) && InParty(run, m.Player))) continue;
+                if (LinkOf(run.Instance) is { } link) _linkSends.Add((link, new PartyChatLine(characterId, line.SenderName, line.Text)));
+            }
+        });
+    }
+
+    // A dungeon player's party line: to the run's roster members back in town (an online lease here) and still in the party.
+    private void FromDungeon(DungeonInstance instance, PartyChatLine line)
+    {
+        if (!_runs.TryGetValue(instance.Id, out var run) || run is not { HandedOff: true } || run.PartyId == 0) return;
+        if (run.Members.FirstOrDefault(m => m.Character == line.SenderCharacterId) is not { Player: not 0 } sender || !InParty(run, sender.Player)) return;
+        if (System.Text.Encoding.UTF8.GetByteCount(line.SenderName) > ChatWire.MaxNameBytes) return;
+        var message = new ChatLineMessage(Chat.ChatChannel.Party, line.SenderName, line.Text);
+        foreach (var (player, character) in run.Members)
+        {
+            if (character == sender.Character || !InParty(run, player)) continue;
+            if (_joins.Leases.FirstOrDefault(l => l.PlayerId == player) is { State: LeaseState.Online, PeerId: { } peer } lease && lease.CharacterId == character)
+                _sends.Add(new TownChatSend(peer, message));
+        }
+    }
+
+    // Each running dungeon hears once of every roster member no longer in its run's party, so its own routing leaves it out too.
+    private void ReportPartyLeavers()
+    {
+        foreach (var run in _runs.Values)
+        {
+            if (run is not { HandedOff: true, Cancelled: false } || run.PartyId == 0 || run.Instance.ProcessGone) continue;
+            if (LinkOf(run.Instance) is not { } link) continue;
+            foreach (var (player, character) in run.Members)
+                if (!InParty(run, player) && run.LeftParty.Add(character)) _linkSends.Add((link, new PartyMemberLeft(character)));
+        }
+    }
+
+    private bool InParty(Run run, long player) => _parties.Registry.PartyIdOf(player) == run.PartyId;
+
+    private int? LinkOf(DungeonInstance instance)
+    {
+        foreach (var (link, l) in _links)
+            if (l.State == LinkState.Linked && ReferenceEquals(l.Instance, instance)) return link;
+        return null;
     }
 
     private void HandOff(Run run)

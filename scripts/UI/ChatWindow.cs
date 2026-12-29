@@ -35,8 +35,17 @@ public partial class ChatWindow : GatedPanel
     /// <summary>About five lines: what stays on screen while the chat is closed.</summary>
     private const float ClosedLogHeight = 90f;
 
-    /// <summary>The input row and the box's margins, in the bottom margin under a run-end panel.</summary>
+    /// <summary>The input row and the box's margins, in the bottom margin under a run-end panel (the lines above it add their own height).</summary>
     private const float InputOnlyHeight = 44f;
+
+    /// <summary>About three lines: the newest lines kept above the input line while typing over a run-end or revive panel.</summary>
+    private const float InputOnlyLogHeight = 54f;
+
+    /// <summary>
+    /// Narrower while typing over a centred run-end panel (at least 360 px wide, so its left edge is at most 396 px in at 1152 px),
+    /// so the lines above the input never reach it.
+    /// </summary>
+    private const float InputOnlyWidth = 360f;
     private const float Margin = 24f;
 
     /// <summary>Above the HUD bars at the bottom left (HP, MP, level and Wrath reach about 180 px up).</summary>
@@ -61,7 +70,7 @@ public partial class ChatWindow : GatedPanel
     /// <summary>The input line, shown while the chat is open; it takes at most <see cref="MaxChars"/> characters.</summary>
     public LineEdit InputLine { get; } = new() { Name = "InputLine", MaxLength = ChatLimits.DefaultMaxMessageChars, ContextMenuEnabled = false };
 
-    /// <summary>The log and the input line; while <see cref="Covered"/>, hidden, or only the input line while open.</summary>
+    /// <summary>The log and the input line; while <see cref="Covered"/>, hidden, or the input line under the newest lines while open.</summary>
     public PanelContainer Panel { get; } = new() { Name = "Panel", MouseFilter = Control.MouseFilterEnum.Ignore };
 
     /// <summary>
@@ -72,7 +81,7 @@ public partial class ChatWindow : GatedPanel
 
     /// <summary>
     /// Another panel holds the input gate (a window or menu, or a run-end or revive panel): new lines show in <see cref="NoticeStrip"/>
-    /// instead of over it. The chat can still open over a panel that takes no keys, as the input line alone.
+    /// instead of over it. The chat can still open over a panel that takes no keys, as the input line under the newest lines.
     /// </summary>
     public bool Covered { get; private set; }
 
@@ -422,7 +431,7 @@ public partial class ChatWindow : GatedPanel
     /// Open: the box and the full log. Closed: no box, only the last few lines over the world, and nothing at all with no
     /// lines, so an idle chat never darkens the view in a fight.
     /// While <see cref="Covered"/>: closed, no panel at all (lines go to <see cref="NoticeStrip"/>); open (over a run-end panel,
-    /// which takes no keys), only the input line, in the bottom margin where the strip sits.
+    /// which takes no keys), the input line under the newest three lines or so, narrower, from the bottom margin where the strip sits.
     /// </summary>
     private void ApplyLook()
     {
@@ -444,15 +453,22 @@ public partial class ChatWindow : GatedPanel
         _look = look;
         Panel.Visible = look != Look.Hidden;
         Panel.AddThemeStyleboxOverride("panel", IsOpen ? _openBox : _closedBox);
-        Log.Visible = look is Look.Open or Look.Lines;
-        var height = look == Look.Open ? LogHeight : ClosedLogHeight;
+        Log.Visible = look is Look.Open or Look.Lines or Look.InputOnly;
+        var height = look switch
+        {
+            Look.Open => LogHeight,
+            Look.InputOnly => InputOnlyLogHeight,
+            _ => ClosedLogHeight,
+        };
         Log.CustomMinimumSize = new Vector2(0, height);
         if (look == Look.InputOnly)
         {
+            Panel.OffsetRight = Margin + InputOnlyWidth;
             Panel.OffsetBottom = -2f;
-            Panel.OffsetTop = -2f - InputOnlyHeight;
+            Panel.OffsetTop = -2f - InputOnlyHeight - height;
             return;
         }
+        Panel.OffsetRight = Margin + Width;
         Panel.OffsetBottom = -BottomOffset;
         Panel.OffsetTop = -BottomOffset - height - (IsOpen ? 34f : 12f);
     }

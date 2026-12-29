@@ -77,6 +77,24 @@ internal static class ChatBench
         return !(panelShown && panel.Intersects(rect)) && !(stripShown && (strip.Intersects(rect) || !ctx.Tree.Root.GetVisibleRect().Encloses(strip)));
     }
 
+    /// <summary>
+    /// Open over a panel that takes no keys: the log shows above the input line, scrolled to its newest line, with room for at
+    /// least two lines.
+    /// </summary>
+    public static bool ShowsNewestOverInput(ScenarioContext ctx)
+    {
+        var chat = Window(ctx);
+        Rect2 log = chat.Log.GetGlobalRect(), input = chat.InputLine.GetGlobalRect();
+        var bar = chat.Log.GetVScrollBar();
+        ctx.Log($"log {log} shown {chat.Log.IsVisibleInTree()}; input {input}; visible lines {chat.Log.GetVisibleLineCount()} of {chat.Log.GetLineCount()}; "
+            + $"scroll {bar.Value} page {bar.Page} max {bar.MaxValue}");
+        return chat is { IsOpen: true, Covered: true } && chat.Log.IsVisibleInTree() && chat.InputLine.IsVisibleInTree() && log.End.Y <= input.Position.Y
+            && log.Size.Y >= TwoLinesHeight && bar.Value + bar.Page >= bar.MaxValue - 1;
+    }
+
+    /// <summary>Two lines of the log's 13 px font with their spacing (estimate).</summary>
+    private const float TwoLinesHeight = 36f;
+
     /// <summary>Whether the chat's panel draws a background (anything but an empty style box).</summary>
     public static bool BoxDrawn(ChatWindow chat) => chat.Panel.IsVisibleInTree() && chat.Panel.GetThemeStylebox("panel") is not StyleBoxEmpty;
 
@@ -379,6 +397,7 @@ public sealed class ChestCapNoticeScenario : Scenario
             .Check(Last + 2, "Enter opened the chat over the results panel, its input line shown and clear of the panel", ctx =>
                 ChatBench.Window(ctx) is { IsOpen: true } chat && chat.InputLine.IsVisibleInTree() && chat.InputLine.HasFocus()
                 && ChatBench.ClearOf(ctx, ChestRun.Results(_r.Run!).Frame))
+            .Check(Last + 2, "the cap notice still shows above the input line while typing", ctx => ChatBench.ShowsNewestOverInput(ctx))
             .At(Last + 2, _ => ChatBench.Type("gg"), "type gg")
             .Check(Last + 3, "the input line holds gg", ctx => ChatBench.Window(ctx).InputLine.Text == "gg")
             .Screenshot(Last + 4, "typing_over_results")
@@ -390,5 +409,51 @@ public sealed class ChestCapNoticeScenario : Scenario
             .At(Last + 5, _ => RunState.Leave(), "leave the run")
             .End(Last + 5);
     }
+}
+
+/// <summary>
+/// Dead with the revive panel open and four lines in the chat: Enter opens the chat over the panel, and while typing the newest
+/// lines show above the input line, clear of the panel. Esc cancels; the player revives.
+/// </summary>
+public sealed class ChatOverRevivePanelScenario : Scenario
+{
+    private const int KillAt = 5;
+    private const int ReviveAt = 60;
+    private readonly LifeBench _b = new();
+    private Hits.Hitbox? _kill;
+
+    public override string Name => "chat_over_revive_panel";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    private static Control ReviveFrame(ScenarioContext ctx) =>
+        LifeBench.Panel(ctx).TitleLabel.GetParent()?.GetParent() as PanelContainer ?? throw new ScenarioSetupError("no revive panel frame");
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, ctx =>
+        {
+            ChatWindow.ClearIn(ctx.Tree);
+            DodgeSetup.Place(ctx, LifeBench.TestRoomSpot);
+            _b.Listen(ctx);
+            _kill = LifeBench.Strike(ctx, "scenario_chat_kill", 100_000);
+        }, "an empty chat, the player in the clear, a killing hit ready")
+        .At(KillAt, ctx => LifeBench.HitNow(_kill!, LifeBench.Player(ctx)), "kill the player")
+        .Check(KillAt + 1, "dead: the revive panel is open and covers the chat", ctx =>
+            LifeBench.Panel(ctx).IsOpen && ChatBench.Window(ctx).Covered)
+        .At(KillAt + 2, ctx =>
+        {
+            for (var i = 1; i <= 4; i++) ChatWindow.SystemLine(ctx.Tree, $"line {i}");
+        }, "four lines reach the chat")
+        .Tap(KillAt + 3, InputActions.Chat)
+        .At(KillAt + 5, ChatBench.RequireDefaultScreen, "the screen is the default 1152x648")
+        .Check(KillAt + 5, "Enter opened the chat over the revive panel", ctx =>
+            ChatBench.Window(ctx) is { IsOpen: true } chat && chat.InputLine.HasFocus() && LifeBench.Panel(ctx).IsOpen)
+        .Check(KillAt + 5, "the newest lines show above the input line", ctx => ChatBench.ShowsNewestOverInput(ctx))
+        .Check(KillAt + 5, "the chat covers none of the revive panel", ctx => ChatBench.ClearOf(ctx, ReviveFrame(ctx)))
+        .Tap(KillAt + 6, InputActions.SystemMenu)
+        .Check(KillAt + 7, "Esc closed the chat; the revive panel is still open", ctx =>
+            !ChatBench.Window(ctx).IsOpen && LifeBench.Panel(ctx).IsOpen)
+        .At(ReviveAt, LifeBench.PressRevive, "press Revive")
+        .Check(ReviveAt + 1, "revived", ctx => LifeBench.Player(ctx).IsLiving && !LifeBench.Panel(ctx).IsOpen)
+        .End(ReviveAt + 1);
 }
 #endif

@@ -47,6 +47,7 @@ public enum MessageKind : byte
     StoreCall = 53,
     StoreAnswer = 54,
     PartyMemberLeft = 60,
+    IdRangeRequest = 61,
     // Trading uses 70 to 79.
     TradeRequest = 70,
     TradeAsked = 71,

@@ -10,7 +10,8 @@ public sealed record DungeonRequestAnswer(RequestResultMessage Result, ItemState
 /// <summary>
 /// A dungeon process's item and skill requests and trade messages (M8.5b2b1), engine-free. Each player's request goes through
 /// <see cref="RequestHandler"/> against its one <see cref="ServerPlayer"/>, with the whole stay counted as a run (no rune board,
-/// enhancement or tree reset) and nothing that makes a new item or drops one (<see cref="RequestContext.InDungeon"/>). A changed
+/// enhancement or tree reset) and no drop (<see cref="RequestContext.InDungeon"/>); a split or chest opening takes its new ids
+/// from the dungeon's ranges, and is refused <see cref="RequestRefusal.NoItemIds"/> when too few are left. A changed
 /// character is saved at most once per <see cref="Storage.SaveTuning.ChangeSaveIntervalTicks"/>, as in town; its leave saves the
 /// rest. Trades are town only: every trade message from a player gets <see cref="TradeRefusal.NotInTown"/>. Driven by
 /// <see cref="Update"/> once per tick after <see cref="DungeonPlayers.Update"/>. Cost: one handler call per request (at most the

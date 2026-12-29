@@ -426,7 +426,7 @@ public sealed class Inventory
     {
         if (!Catalog.TryGet(item.DefinitionId, out definition)) return ItemRefusal.UnknownItem;
         // An id the authority hasn't issued yet would be issued again later, giving two items one id.
-        if (item.Problem(definition) is not null || item.Id >= Ids.Next) return ItemRefusal.InvalidItem;
+        if (item.Problem(definition) is not null || Ids.IsUnissued(item.Id)) return ItemRefusal.InvalidItem;
         if (item.Level > Catalog.Enhancement.MaxLevel) return ItemRefusal.InvalidItem;
         return Holds(item.Id) ? ItemRefusal.AlreadyHeld : ItemRefusal.None;
     }

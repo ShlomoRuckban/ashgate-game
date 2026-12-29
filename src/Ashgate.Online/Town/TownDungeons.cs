@@ -33,7 +33,9 @@ public interface IDungeonLauncher
 /// <see cref="InstanceState.Exited"/>. While a run lasts, party lines cross its link both ways (<see cref="RelayPartyLine"/>, a
 /// dungeon's <see cref="PartyChatLine"/>) and reach only its roster members still in the party, and each roster member that leaves
 /// the party is reported to the dungeon once (<see cref="PartyMemberLeft"/>) and stays out of that run's party lines on both sides
-/// until the run ends, even if invited back. Instances are keyed by id. Every handler catches and logs, so one fault can't leave a
+/// until the run ends, even if invited back. Each instance gets its item id range right after its roster and another whenever it
+/// asks (<see cref="IdRangeRequest"/>), each taken from the town's own counter and recorded in <see cref="Ranges"/> before it is
+/// sent; the instance's entry there follows the characters it holds and goes once its process is gone. Instances are keyed by id. Every handler catches and logs, so one fault can't leave a
 /// character held. Driven from the town's main thread; the glue sends what <see cref="TakeLinkSends"/>, <see cref="TakeSends"/> and
 /// <see cref="TakeKicks"/> return. Cost: one pass over the live instances per tick (at most <see cref="InstanceLimits.MaxInstances"/>);
 /// a start's steps scan its roster (at most 8) (estimate, unmeasured).
@@ -89,10 +91,12 @@ public sealed class TownDungeons
     }
 
     /// <param name="store">The town's store served to dungeons over the link (the memory store), or null when dungeons use the backend themselves.</param>
+    /// <param name="ranges">The file of live instances' id ranges, already read (<see cref="IdRangeFile.TryLoad"/>); null keeps none.</param>
     public TownDungeons(TownJoins joins, TownParties parties, IDungeonLauncher launcher, InstanceLimits? limits = null, StoreLinkServer? store = null,
-        string address = "", Action<string>? log = null, ISecretSource? secrets = null, Action<string>? error = null)
+        string address = "", Action<string>? log = null, ISecretSource? secrets = null, Action<string>? error = null, IdRangeFile? ranges = null)
     {
         _joins = joins ?? throw new ArgumentNullException(nameof(joins));
+        Ranges = ranges ?? new IdRangeFile(null);
         _parties = parties ?? throw new ArgumentNullException(nameof(parties));
         _launcher = launcher ?? throw new ArgumentNullException(nameof(launcher));
         _store = store;
@@ -110,6 +114,9 @@ public sealed class TownDungeons
     }
 
     public InstanceManager Manager { get; }
+
+    /// <summary>The live instances' item id ranges, as the town's file holds them.</summary>
+    public IdRangeFile Ranges { get; }
 
     /// <summary>The address players are told to reach a dungeon at; empty: the town's own address.</summary>
     public string Address { get; }
@@ -170,6 +177,8 @@ public sealed class TownDungeons
         {
             var outcome = l.Receive(packet, tick);
             if (outcome.Reply is { } reply) _linkSends.Add((link, reply));
+            // The first range follows the roster, so the dungeon holds ids before it loads anyone.
+            if (outcome.Reply is RosterMessage && l.Instance is { } linked) HandRange(link, linked, null);
             if (outcome.Message is { } message && l.Instance is { } instance) OnLinkMessage(link, instance, message);
             if (outcome.Close) _linkCloses.Add(link);
         });
@@ -359,6 +368,9 @@ public sealed class TownDungeons
             case PartyChatLine line:
                 FromDungeon(instance, line);
                 break;
+            case IdRangeRequest request:
+                HandRange(link, instance, request.Remaining);
+                break;
             case Disconnect:
                 break;
             default:
@@ -366,6 +378,37 @@ public sealed class TownDungeons
                 Log($"{instance}: {message.Kind} not handled yet");
                 break;
         }
+    }
+
+    /// <summary>
+    /// Hands the instance its next item id range: taken from the town's own counter (so the town never issues inside it), recorded
+    /// in the range file, and only then sent. A range that can't be recorded isn't sent; its ids stay unused. <paramref name="remaining"/>
+    /// is what the dungeon said it has left (null: its first range).
+    /// </summary>
+    private void HandRange(int link, DungeonInstance instance, long? remaining)
+    {
+        var size = Manager.Limits.IdRangeSize;
+        if (!_joins.Ids.Started || !_joins.Ids.TryReserve(size, out var first))
+        {
+            _error?.Invoke($"{instance}: no item id range handed out: the town's ids {(_joins.Ids.Started ? "are too few" : "aren't started")}");
+            return;
+        }
+        var span = new IdSpan(first, size);
+        var entry = new LiveInstanceRanges(instance.Id, instance.PartyId, instance.Port, [.. Ranges.Find(instance.Id)?.Ranges ?? [], span], [.. instance.Held]);
+        if (!Ranges.TryPut(entry, out var error))
+        {
+            _error?.Invoke($"{instance}: no item id range handed out: {error}");
+            return;
+        }
+        _linkSends.Add((link, new IdRange(span.First, span.Count)));
+        Log($"{instance} is handed item ids {span.First} to {span.End - 1}{(remaining is { } left ? $" ({left} left in its last range)" : "")}");
+    }
+
+    // The file keeps what each instance holds, for a restarted town to know which characters its dungeons still hold.
+    private void RecordHeld(DungeonInstance instance)
+    {
+        if (Ranges.Find(instance.Id) is not { } entry) return;
+        if (!Ranges.TryPut(entry with { Held = [.. instance.Held] }, out var error)) _error?.Invoke($"{instance}: {error}");
     }
 
     /// <summary>
@@ -484,6 +527,8 @@ public sealed class TownDungeons
     private void OnStateChanged(DungeonInstance instance)
     {
         if (instance.NeedsStop) _launcher.Stop(instance.Id);
+        // Gone, it issues no more ids, and the store holds every one it saved: the town's next start covers them.
+        if (instance.ProcessGone && !Ranges.TryRemove(instance.Id, out var error)) _error?.Invoke($"{instance}: {error}");
         if (!_runs.TryGetValue(instance.Id, out var run)) return;
         // A clean exit before the handoff (the dungeon let everyone go) ends the start too, not only a failure.
         if ((instance.State == InstanceState.Failed || instance.ProcessGone) && !run.HandedOff && !run.Cancelled)
@@ -498,6 +543,7 @@ public sealed class TownDungeons
     private void OnReleased(Instances.CharacterRelease release)
     {
         var run = _runs.GetValueOrDefault(release.InstanceId);
+        if (Manager.Find(release.InstanceId) is { } live) RecordHeld(live);
         var player = run?.Members.FirstOrDefault(m => m.Character == release.CharacterId).Player ?? 0;
         Log($"character {release.CharacterId} is the town's again ({(release.Saved ? "saved by the dungeon" : "not saved by the dungeon; the store holds its last save")})");
         // A connection that never left the town after its handoff would keep the moved lease, frozen, and refuse its own rejoins.

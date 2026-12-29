@@ -7,6 +7,7 @@ using Ashgate.Items;
 using Ashgate.Online.Characters;
 using Ashgate.Online.Diagnostics;
 using Ashgate.Online.Hosting;
+using Ashgate.Online.Instances;
 using Ashgate.Online.Parties;
 using Ashgate.Online.Presence;
 using Ashgate.Online.Protocol;
@@ -233,7 +234,12 @@ public partial class TownServer : Node
             GD.Print($"{Tag} store: memory (nothing is saved when the server stops)");
             if (config.StoreWarning(IsDebugBuild) is { } warning) GD.PushWarning($"{Tag} {warning}");
         }
-        _joins = new TownJoins(store, check, LootSession.Current, Rules(), config.Save, line => GD.Print($"{Tag} {line}"), config.Joins);
+        var rangePath = config.IdRangeFile is { } named && (named.StartsWith("user://") || named.StartsWith("res://")) ? ProjectSettings.GlobalizePath(named) : config.IdRangeFile;
+        var ranges = new IdRangeFile(rangePath);
+        if (!ranges.TryLoad(out var rangeError)) return rangeError;
+        GD.Print(ranges.Path is null ? $"{Tag} id ranges: no file (the memory store)"
+            : $"{Tag} id ranges: {ranges.Path}, {ranges.Inherited.Count} live instance(s) from the last town; ids start at {ranges.Above} or above");
+        _joins = new TownJoins(store, check, LootSession.Current, Rules(), config.Save, line => GD.Print($"{Tag} {line}"), config.Joins) { IdFloor = ranges.Above };
         _joins.Saves.Alerted += OnSaveAlert;
         var presence = TownPresenceData.Load(Tag);
         var spawn = TownSpawn();
@@ -267,7 +273,7 @@ public partial class TownServer : Node
             // With the memory store the dungeons read and save through this town, so there is one store and one log.
             var served = store is MemoryCharacterStore ? new StoreLinkServer(store) : null;
             _dungeons = new TownDungeons(_joins, _parties, _processes, instances, served, config.DungeonAddress, line => GD.Print($"{Tag} {line}"),
-                error: line => GD.PushError($"{Tag} {line}"));
+                error: line => GD.PushError($"{Tag} {line}"), ranges: ranges);
             _chat.PartyLineSent = _dungeons.RelayPartyLine;
             GD.Print($"{Tag} dungeons: ports {instances.FirstPort}..{instances.LastPort}, up to {instances.MaxInstances} at once, control link on "
                 + $"127.0.0.1:{config.LinkPort}, starts hand off within {registry.Limits.StartHandOffTicks} ticks");

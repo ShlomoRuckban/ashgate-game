@@ -1,6 +1,7 @@
 using Ashgate.Online.Diagnostics;
 using Ashgate.Online.Instances;
 using Ashgate.Online.Protocol;
+using Ashgate.Online.Storage;
 
 namespace Ashgate.Online.Tests.Instances;
 
@@ -212,17 +213,27 @@ public class InstanceLinkTests
         var (link, i) = Linked();
         link.Receive(Packet(ReadyFor(i)), 1);
         var a = i.Roster[0].CharacterId;
-        IMessage[] passed = [new TokenIssued(a, new string('d', Secrets.TextLength)), new PlayerLeft(a, LeaveReason.LeftRun), new PartyChatLine(a, "Rook", "hi")];
+        IMessage[] passed = [new TokenIssued(a, new string('d', Secrets.TextLength)), new PlayerLeft(a, LeaveReason.LeftRun), new PartyChatLine(a, "Rook", "hi"), new IdRangeRequest(3)];
         foreach (var m in passed) Assert.Equal(m, link.Receive(Packet(m), 1).Message);
         Assert.Equal(new Pong(4, 9, 12), link.Receive(Packet(new Ping(4, 9)), 12).Reply);
     }
 
     [Fact]
-    public void Before_ready_no_token_leave_or_chat_line_is_handed_on()
+    public void A_dungeon_asking_the_store_for_the_next_item_id_is_refused()
+    {
+        var (link, i) = Linked();
+        link.Receive(Packet(ReadyFor(i)), 1);
+        var outcome = link.Receive(Packet(new StoreCallMessage(1, 0, 1, StoreCall.NextItemId, i.Roster[0].CharacterId, "")), 2);
+        Assert.Equal(RefusalReason.UnexpectedMessage, outcome.Refusal);
+        Assert.Null(outcome.Message);
+    }
+
+    [Fact]
+    public void Before_ready_no_token_leave_chat_line_or_range_ask_is_handed_on()
     {
         var (link, i) = Linked();
         var a = i.Roster[0].CharacterId;
-        foreach (var m in new IMessage[] { new TokenIssued(a, new string('d', Secrets.TextLength)), new PlayerLeft(a, LeaveReason.LeftRun), new PartyChatLine(a, "Rook", "hi") })
+        foreach (var m in new IMessage[] { new TokenIssued(a, new string('d', Secrets.TextLength)), new PlayerLeft(a, LeaveReason.LeftRun), new PartyChatLine(a, "Rook", "hi"), new IdRangeRequest(0) })
         {
             var outcome = link.Receive(Packet(m), 1);
             Assert.Equal(RefusalReason.UnexpectedMessage, outcome.Refusal);

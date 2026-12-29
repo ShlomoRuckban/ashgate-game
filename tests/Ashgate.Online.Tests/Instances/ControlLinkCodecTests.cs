@@ -35,6 +35,8 @@ public class ControlLinkCodecTests
         new StoreAnswerMessage(7, 0, 1, BackendFailure.None, 200, "{\"version\":2}"),
         new StoreAnswerMessage(9, 1, 2, BackendFailure.Conflict, 409, "héllo ✓"),
         new PartyMemberLeft(C),
+        new IdRangeRequest(0),
+        new IdRangeRequest(9_000),
     ];
 
     public static TheoryData<IMessage> EveryMessage() => new(Messages);
@@ -57,6 +59,7 @@ public class ControlLinkCodecTests
         new StoreCallMessage(uint.MaxValue, 254, 255, StoreCall.SetSkills, C, new string('b', StoreLinkParts.MaxPartBytes)),
         new StoreAnswerMessage(uint.MaxValue, 254, 255, BackendFailure.Unreachable, 999, new string('b', StoreLinkParts.MaxPartBytes)),
         new PartyMemberLeft(C),
+        new IdRangeRequest(long.MaxValue),
     ];
 
     private static byte[] Encode(IMessage m)
@@ -129,6 +132,7 @@ public class ControlLinkCodecTests
         new IdRange(0, 1),
         new IdRange(1, 0),
         new IdRange(long.MaxValue, 2),
+        new IdRangeRequest(-1),
         new PartyChatLine(C, "", "x"),
         new PartyChatLine(C, "n", ""),
         new PartyChatLine(C, "n", new string('t', PartyChatLine.MaxTextBytes + 1)),

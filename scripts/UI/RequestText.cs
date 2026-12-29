@@ -16,8 +16,8 @@ public static class RequestText
     /// <summary>Why nothing drops once the floor is about to go: leaving the dungeon clears the floor (placeholder text).</summary>
     public const string FloorClearsText = "the floor clears when you leave";
 
-    /// <summary>Why a split or a chest opening waits for town in a networked dungeon (placeholder text).</summary>
-    public const string NewItemInDungeonText = "that can't be done in a dungeon yet";
+    /// <summary>Why a split or a chest opening is refused while the server has too few item ids left (placeholder text).</summary>
+    public const string NoItemIdsText = "no new item can be made right now, try again shortly";
 
     /// <summary>Why nothing drops in a networked dungeon yet (placeholder text).</summary>
     public const string DropInDungeonText = "nothing can be dropped in a dungeon yet";
@@ -38,7 +38,7 @@ public static class RequestText
         RequestRefusal.WrongPlace => "it is no longer where it was",
         RequestRefusal.DropInTown => DropInTownText,
         RequestRefusal.FloorClosing => FloorClearsText,
-        RequestRefusal.NewItemInDungeon => NewItemInDungeonText,
+        RequestRefusal.NoItemIds => NoItemIdsText,
         RequestRefusal.DropInDungeon => DropInDungeonText,
         RequestRefusal.Unusable => "it is a stored item the current game data can't use",
         RequestRefusal.ChestCap => "you hold the most unopened chests already",

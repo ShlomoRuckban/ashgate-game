@@ -58,7 +58,8 @@ public class ServerConfigTests
                      "trade_decline_cooldown_ticks", "trade_prompt_cooldown_ticks", "trade_actions_per_second", "party_max_members",
                      "party_invite_expiry_ticks", "party_ready_check_cooldown_ticks", "party_start_countdown_ticks", "party_start_settle_ticks",
                      "party_start_handoff_ticks", "dungeons", "link_port", "dungeon_first_port", "dungeon_last_port", "max_dungeons",
-                     "dungeon_start_timeout_ticks", "dungeon_token_expiry_ticks", "dungeon_exit_timeout_ticks", "dungeon_end_timeout_ticks", "dungeon_address" })
+                     "dungeon_start_timeout_ticks", "dungeon_token_expiry_ticks", "dungeon_exit_timeout_ticks", "dungeon_end_timeout_ticks", "dungeon_address",
+                     "dungeon_id_range_size", "dungeon_id_refill_percent", "id_range_file" })
             Assert.Contains(result.Notes, n => n.Contains($"no {name}"));
         // The defaults' save timeout is longer than their close wait; that is only told when the file set one of them.
         Assert.DoesNotContain(result.Notes, n => n.Contains("is longer than close_wait_ms"));
@@ -92,7 +93,8 @@ public class ServerConfigTests
               "party_max_members": 6, "party_invite_expiry_ticks": 900, "party_ready_check_cooldown_ticks": 120,
               "party_start_countdown_ticks": 90, "party_start_settle_ticks": 450, "party_start_handoff_ticks": 1200, "dungeons": true, "link_port": 25100,
               "dungeon_first_port": 25101, "dungeon_last_port": 25104, "max_dungeons": 2, "dungeon_start_timeout_ticks": 600,
-              "dungeon_token_expiry_ticks": 700, "dungeon_exit_timeout_ticks": 800, "dungeon_end_timeout_ticks": 900, "dungeon_address": "d.example.org" }
+              "dungeon_token_expiry_ticks": 700, "dungeon_exit_timeout_ticks": 800, "dungeon_end_timeout_ticks": 900, "dungeon_address": "d.example.org",
+              "dungeon_id_range_size": 5000, "dungeon_id_refill_percent": 20, "id_range_file": "user://ranges.json" }
             """);
         Assert.Null(result.Error);
         var c = result.Config!;
@@ -125,7 +127,9 @@ public class ServerConfigTests
         Assert.Equal(new Ashgate.Online.Instances.InstanceLimits
         {
             FirstPort = 25101, LastPort = 25104, MaxInstances = 2, StartTimeoutTicks = 600, TokenExpiryTicks = 700, ExitTimeoutTicks = 800,
+            IdRangeSize = 5000, IdRefillPercent = 20,
         }, c.Instances);
+        Assert.Equal("user://ranges.json", c.IdRangeFile);
         Assert.Empty(result.Notes);
     }
 
@@ -245,6 +249,36 @@ public class ServerConfigTests
         Assert.Equal(Ashgate.Online.Town.JoinLimits.DefaultJoinWindowTicks, joins.JoinWindowTicks);
         foreach (var name in new[] { "max_pending_joins", "joins_per_address", "join_window_ticks" })
             Assert.Contains(result.Notes, n => n.Contains($"{name} ") && n.Contains("is out of range"));
+    }
+
+    [Fact]
+    public void Id_range_settings_are_read_and_out_of_range_ones_sanitized_with_a_note()
+    {
+        var read = Parse("""{ "dungeon_id_range_size": 500, "dungeon_id_refill_percent": 25 }""").Config!.Instances;
+        Assert.Equal((500, 25), (read.IdRangeSize, read.IdRefillPercent));
+        Assert.Equal(125, read.RefillAt(500));
+        Assert.Equal(1, read.RefillAt(1));
+
+        var result = Parse("""{ "dungeon_id_range_size": 0, "dungeon_id_refill_percent": 95 }""");
+        Assert.Null(result.Error);
+        Assert.Equal(Ashgate.Online.Instances.InstanceLimits.DefaultIdRangeSize, result.Config!.Instances.IdRangeSize);
+        Assert.Equal(Ashgate.Online.Instances.InstanceLimits.MaxIdRefillPercent, result.Config.Instances.IdRefillPercent);
+        foreach (var name in new[] { "dungeon_id_range_size", "dungeon_id_refill_percent" })
+            Assert.Contains(result.Notes, n => n.Contains($"{name} ") && n.Contains("is out of range"));
+    }
+
+    [Fact]
+    public void The_id_range_file_falls_back_to_the_user_folder_with_the_backend_and_to_none_with_the_memory_store()
+    {
+        Assert.Null(Parse("{}").Config!.IdRangeFile);
+        var backend = Parse("""{ "backend_url": "http://127.0.0.1:5290", "key_file": "k" }""").Config!;
+        Assert.Equal(ServerConfig.DefaultIdRangeFile, backend.IdRangeFile);
+
+        var folder = Path.Combine(Path.GetTempPath(), "ashgate-config");
+        var relative = ServerConfigReader.Parse("""{ "id_range_file": "state/ranges.json" }""", Path.Combine(folder, "town.json")).Config!;
+        Assert.Equal(Path.Combine(folder, "state/ranges.json"), relative.IdRangeFile);
+        Assert.Equal("user://other.json", Parse("""{ "id_range_file": "user://other.json" }""").Config!.IdRangeFile);
+        Assert.Contains("id_range_file", Parse("""{ "id_range_file": "" }""").Error);
     }
 
     [Fact]

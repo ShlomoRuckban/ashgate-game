@@ -60,6 +60,8 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - The dungeon never asking fails `DungeonPlayersTests` and `dungeon_ids_side_by_side`; asking only when out, ready without a range, and loading past the ids left each fail `DungeonPlayersTests`.
   - No ids-left check on split or on chest opening fails `DungeonRequestsTests`; split and chest refused in the dungeon again fails `DungeonRequestsTests` and `dungeon_solo_handoff`.
   - In the first run the `NextItemId` tests stayed green: they called with `Guid.Empty`, which no instance holds, so the holder check refused it anyway. They now call with a held character and fail on the revert (`run2.log`). The first form of the re-added dungeon refusal didn't compile; it was redone (`run2.log`).
+- **Logs** (`build/m8.5c/`, each its own `tools/run-locked.sh` run on 4659b37, changed-files 0 at start and end; the commit after it only adds this line): `build.log` Debug and `build-release.log` Release, 0 warnings, 0 errors; `import.log` no errors; `unit.log` (CI's command and filter): Online 1533, BackendClient 380 (1 skipped, the live check), Combat 3169; `scenarios.log` 661 of 661, no rerun.
+- **Old freeze search** (the diff touches `src/Ashgate.Combat/`): `oldsearch-before-527df7b.log` and `oldsearch-after.log` (on 4659b37) both pass with the same fingerprint, CD6DB4376C760B3C.
 
 The twentieth M8 task chat hands over with context margin, before any automatic compaction. No worker and no reviewer is running.
 - **Merged:**

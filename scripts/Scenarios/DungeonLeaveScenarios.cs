@@ -18,6 +18,7 @@ public abstract class DungeonLeaveScenario : DungeonPartyScenario
     private protected static SystemMenu Menu(ScenarioContext ctx) => SystemMenuScenario.Menu(ctx);
 
     /// <summary>The dungeon process logged a line holding <paramref name="text"/> (its lines are copied into the town's log).</summary>
+    /// <remarks>Those lines pass two stdout pipes and can trail the network goodbye, so wait for them rather than check on a frame.</remarks>
     private protected bool DungeonLogged(string text) =>
         Server!.Lines.Any(l => l.Contains($"[dungeon {InstanceId}]", StringComparison.Ordinal) && l.Contains(text, StringComparison.Ordinal));
 
@@ -59,7 +60,7 @@ public sealed class DungeonLeaveRunScenario : DungeonLeaveScenario
             .Check(19, "the menu closed", ctx => !Menu(ctx).IsOpen)
             .WaitUntil(20, "Ana's game joined the town again on its own", BackInTown, NetSeconds)
             .Check(21, "under the id she had in town", _ => WorldEntry.PlayerId == _anaTownId)
-            .Check(21, "the dungeon logged her Leave run", _ => DungeonLogged("used Leave run"))
+            .WaitUntil(21, "the dungeon logged her Leave run", _ => DungeonLogged("used Leave run"), NetSeconds)
             .WaitUntil(21, "her frame shows her leading in town and Bo still in the dungeon", ctx =>
                 Hud(ctx).View.State.Leader == _anaTownId
                 && Hud(ctx).View.State.Members.Select(m => (m.Player, m.Place)).SequenceEqual([(_anaTownId, MemberPlace.Town), (_boTownId, MemberPlace.Dungeon)]), NetSeconds)
@@ -72,7 +73,7 @@ public sealed class DungeonLeaveRunScenario : DungeonLeaveScenario
         WaitPlayersIn(s, 23, players: 1);
         s.At(24, ctx => ChatBench.Say(ctx, "/remove Bo"), "Ana removes Bo from the party in town")
             .WaitUntil(24, "the dungeon sent Bo back: returned to town", _ => _bo.Connection!.Goodbye is { Reason: DisconnectReason.ReturnedToTown }, NetSeconds)
-            .Check(25, "the dungeon logged it", _ => DungeonLogged("left the party during the run"))
+            .WaitUntil(25, "the dungeon logged it", _ => DungeonLogged("left the party during the run"), NetSeconds)
             .WaitUntil(25, "Ana's frame shows no party any more", ctx => Hud(ctx).View.State.PartyId == 0, NetSeconds);
         WaitInstanceEnded(s, 26);
         s.At(27, _ => _bo.Connection?.QueueFree(), "close Bo")
@@ -96,7 +97,7 @@ public sealed class DungeonPartyLeaveInRunScenario : DungeonLeaveScenario
         s.At(17, _ => _bo.Say("/leave"), "Bo types /leave in the dungeon")
             .WaitUntil(17, "Bo is told he left the party", _ => BoGot(ChatChannel.System, "", "You left the party."), NetSeconds)
             .WaitUntil(17, "the dungeon sent Bo back: returned to town", _ => _bo.Connection!.Goodbye is { Reason: DisconnectReason.ReturnedToTown }, NetSeconds)
-            .Check(18, "the dungeon logged why", _ => DungeonLogged("left the party during the run"))
+            .WaitUntil(18, "the dungeon logged why", _ => DungeonLogged("left the party during the run"), NetSeconds)
             .Check(18, "Ana is still in the dungeon", InDungeonScene);
         WaitPlayersIn(s, 18, players: 1);
         s.At(19, ctx => ChatBench.Say(ctx, "/leave"), "Ana types /leave in the dungeon")

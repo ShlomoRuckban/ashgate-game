@@ -110,6 +110,38 @@ public class TravelTests
     }
 
     [Fact]
+    public void A_dungeon_that_cant_be_reached_is_named_with_its_address_and_port_in_the_retries_and_the_failure()
+    {
+        const string text = "Could not reach the dungeon at 203.0.113.5:7810. The server's host may need to open the dungeon ports.";
+        Assert.Equal(text, ConnectionText.CouldNotReachDungeon("203.0.113.5", 7810));
+
+        var t = new Travel(TravelLeg.ToDungeon, 60_000, "203.0.113.5", 7810);
+        Assert.Equal(TravelActionKind.Connect, Kind(t, Connecting));
+        for (var attempt = 1; attempt < JoinRetry.MaxAttempts; attempt++)
+        {
+            var retry = t.Step(Frame, Ended(JoinEnd.CouldNotConnect));
+            Assert.Equal((TravelActionKind.Retry, text), (retry.Kind, retry.Text));
+            Assert.Equal(TravelActionKind.Connect, Kind(t, Ended(JoinEnd.CouldNotConnect), 10));
+        }
+        var fail = t.Step(Frame, Ended(JoinEnd.CouldNotConnect));
+        Assert.Equal((TravelActionKind.Fail, text), (fail.Kind, fail.Text));
+
+        var slow = new Travel(TravelLeg.ToDungeon, 1000, "203.0.113.5", 7810);
+        Assert.Equal(TravelActionKind.Connect, Kind(slow, Connecting));
+        Assert.Equal(TravelActionKind.Retry, Kind(slow, Ended(JoinEnd.CouldNotConnect)));
+        var gaveUp = slow.Step(2, Connecting);
+        Assert.Equal((TravelActionKind.Fail, ConnectionText.GaveUp(text, 1)), (gaveUp.Kind, gaveUp.Text));
+    }
+
+    [Fact]
+    public void To_the_town_an_unreachable_server_keeps_the_connections_own_text()
+    {
+        var t = new Travel(TravelLeg.ToTown, 60_000, "203.0.113.5", 7800);
+        Assert.Equal(TravelActionKind.Connect, Kind(t, Connecting));
+        Assert.Equal("why", t.Step(Frame, Ended(JoinEnd.CouldNotConnect)).Text);
+    }
+
+    [Fact]
     public void To_a_dungeon_one_not_taking_joins_yet_is_tried_again_since_it_read_no_token()
     {
         var t = JoinOut(TravelLeg.ToDungeon);

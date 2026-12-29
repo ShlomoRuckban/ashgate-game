@@ -73,12 +73,17 @@ public sealed class Travel
     private bool _started;
     private double _retryIn;
     private string? _lastFailure;
+    private readonly string _address;
+    private readonly int _port;
 
     /// <param name="budgetMs">The hop's time budget, its retries included (the client's Enter world budget).</param>
-    public Travel(TravelLeg leg, int budgetMs)
+    /// <param name="address">The server the leg connects to, named in the player's text when a dungeon can't be reached.</param>
+    public Travel(TravelLeg leg, int budgetMs, string address = "", int port = 0)
     {
         Leg = leg;
         _budget = new JoinBudget(budgetMs);
+        _address = address;
+        _port = port;
     }
 
     public TravelLeg Leg { get; }
@@ -133,7 +138,8 @@ public sealed class Travel
                 _lastFailure = ConnectionText.JoinNoAnswer;
                 return new(TravelActionKind.SendJoin);
             default:
-                var why = view.Text.Length > 0 ? view.Text : ConnectionText.Lost;
+                var why = Leg == TravelLeg.ToDungeon && view.End == JoinEnd.CouldNotConnect ? ConnectionText.CouldNotReachDungeon(_address, _port)
+                    : view.Text.Length > 0 ? view.Text : ConnectionText.Lost;
                 if (Leg == TravelLeg.ToDungeon && view is { End: JoinEnd.Goodbye, Goodbye: DisconnectReason.ReturnedToTown }) return End(TravelActionKind.BackToTown, why);
                 if (RetriesEnd(view.End, view.Goodbye)) return Retry(why);
                 return End(TravelActionKind.Fail, why);

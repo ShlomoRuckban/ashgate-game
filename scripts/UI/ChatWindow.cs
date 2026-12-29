@@ -136,6 +136,7 @@ public partial class ChatWindow : GatedPanel
         if (_connection is null) return;
         _connection.MessageReceived += OnMessage;
         // Cleared when a session begins, not at Enter world: chat has its own channel, so a line can arrive before the join's state.
+        // A hop between the town and a dungeon keeps the log.
         _connection.SessionStarted += Clear;
     }
 

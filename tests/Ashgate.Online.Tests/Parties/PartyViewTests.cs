@@ -109,6 +109,24 @@ public class PartyViewTests
         Assert.Equal(0, view.Applied);
     }
 
+    [Fact]
+    public void A_hop_keeps_the_party_and_forgets_the_invites_and_the_start()
+    {
+        var view = new PartyView { Self = Me };
+        view.Apply(new PartyStateMessage(2, Rook, PartyPhase.ReadyCheck, 9,
+            [new PartyMemberEntry(Rook, "Rook", MemberPlace.Town, false, false), new PartyMemberEntry(Me, "Me", MemberPlace.Town, false, false)]));
+        view.Apply(new PartyInviteMessage(Vale, "Vale", 100));
+        Assert.Equal(StartView.ReadyCheck, view.Start);
+
+        view.Hopped();
+
+        Assert.True(view.InParty);
+        Assert.Equal(["Rook"], view.Others.Select(m => m.Name));
+        Assert.Empty(view.Invites);
+        Assert.Equal((0L, StartView.None), (view.StartId, view.Start));
+        Assert.Equal(2, view.Applied);
+    }
+
     private static PartyNoticeMessage StartNotice(PartyEventKind kind, long player, string name, long start, PartyReason reason = PartyReason.None) =>
         new(kind, reason, player, name, 0, "", start);
 

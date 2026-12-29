@@ -82,7 +82,7 @@ public partial class WorldTravel : CanvasLayer
 
     private void Begin(TravelLeg leg, string address, int port, string token, int budgetMs)
     {
-        _travel = new Travel(leg, budgetMs);
+        _travel = new Travel(leg, budgetMs, address, port);
         _address = address;
         _port = port;
         _token = token;
@@ -118,7 +118,7 @@ public partial class WorldTravel : CanvasLayer
                     OwnRequests.Pause();
                     connection.Hop(_address, _port);
                 }
-                else connection.ConnectTo(_address, _port);
+                else connection.HopTo(_address, _port);
                 return;
             case TravelActionKind.SendJoin:
                 if (!SendJoin(connection)) Finish(tree, "The join couldn't be sent. Enter the world again.");

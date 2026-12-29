@@ -172,6 +172,7 @@ public abstract class DungeonHandoffScenario : EnterWorldScenario
 public sealed class DungeonSoloHandoffScenario : DungeonHandoffScenario
 {
     private const int DungeonExp = 3;
+    private const string TownLine = "a line from before the archway";
     private ClientConnection? _early;
     private Online.Hosting.ServerEntry? _picked;
     private OwnRequests.Answer? _split, _drop;
@@ -184,8 +185,12 @@ public sealed class DungeonSoloHandoffScenario : DungeonHandoffScenario
         ctx.Tree.CurrentScene is DungeonRun { Online: true } && WorldEntry.InDungeon && PlayerController.Local is { } p && p.IsNodeReady()
         && !WorldTravel.Active(ctx.Tree);
 
+    private static bool ChatKeptTownLine(ScenarioContext ctx) => ChatWindow.In(ctx.Tree) is { } chat && chat.Lines.Any(l => l.Text == TownLine);
+
     public override void Build(ScenarioScript s)
     {
+        s.At(5, ctx => ChatWindow.SystemLine(ctx.Tree, TownLine), "a chat line in town before the archway")
+            .Check(5, "the chat shows it", ChatKeptTownLine);
         SetUpToHandoff(s);
         s.At(12, _ => _picked = WorldEntry.Server, "note the server Ana picked")
             .WaitUntil(13, "Ana's game followed the handoff into the dungeon", InDungeonScene, NetSeconds)
@@ -201,7 +206,8 @@ public sealed class DungeonSoloHandoffScenario : DungeonHandoffScenario
                 ReferenceEquals(WorldEntry.Server, _picked) && OwnRequests.Online && OwnRequests.Pending == 0)
             .Check(14, "the rooms are quiet: no run started and none of them sealed or spawned", ctx =>
                 ctx.Tree.CurrentScene is DungeonRun run && run.Run is null && run.Rooms.Count > 0
-                && run.Rooms.All(room => room.Quiet && !room.SpawnedEnemies.Any()));
+                && run.Rooms.All(room => room.Quiet && !room.SpawnedEnemies.Any()))
+            .Check(14, "the hop kept the chat log: the town's line is still there", ChatKeptTownLine);
         ConnectToTown(s, 15, "AnaEarly", c => _early = c);
         Join(s, 16, () => _early!, FakeAccountService.TokenOf("ana"), () => Hero);
         s.Check(17, "a join of her account while she is in the dungeon is refused as in a dungeon", _ => _early!.JoinResult is { Refusal: JoinRefusal.InDungeon })
@@ -245,7 +251,8 @@ public sealed class DungeonSoloHandoffScenario : DungeonHandoffScenario
             .Check(26, $"back in town on the server she picked, level 5 with {Exp + DungeonExp} EXP and the 5 stones", ctx =>
                 ReferenceEquals(WorldEntry.Server, _picked) && WorldEntry.CharacterId == Hero
                 && Connection(ctx).OwnSkills is { Level: 5 } skills && skills.Exp == Exp + DungeonExp
-                && Connection(ctx).OwnItems!.Bag.Where(b => b.Item.DefinitionId == TownWindowBench.Stone).Sum(b => b.Item.Count) == 5);
+                && Connection(ctx).OwnItems!.Bag.Where(b => b.Item.DefinitionId == TownWindowBench.Stone).Sum(b => b.Item.Count) == 5)
+            .Check(26, "the way back kept the chat log too", ChatKeptTownLine);
         WaitRoutine(s, 27, () => $"store_log {Hero}", r => Regex.IsMatch(Calls(r), "^RRRW+RRRW+RRR$"),
             "the store log: the town's reads, its saves, the dungeon's reads, its saves, the town's reads; every write stored");
         WaitInstanceEnded(s, 28);

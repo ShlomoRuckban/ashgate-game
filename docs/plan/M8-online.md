@@ -777,7 +777,7 @@ Issues: #336 (M8.5b2b1), #341 (M8.5b2b2)
 
 Acceptance: the acceptance list above (`dungeon_handoff_solo` with the game's own client, the split refused during the countdown and in the dungeon, the dungeon's trade refusal).
 
-**Split** (M8.5b2b task chat, 2026-12-29): still too big for one PR, so it runs as two, the game's client first. Together they cover the bullets and acceptance above; M8.5b3 and every task that depends on M8.5b2 wait for both. #336's comments (the dungeon's goodbye waiting for its game peers, `ServerShutdown` on the town's stop, a failed dungeon read refused with a reason the client retries) go to M8.5b2b1.
+**Split** (M8.5b2b task chat, 2026-12-29): still too big for one PR, so it runs as two, the game's client first. Together they cover the bullets and acceptance above; M8.5b3 and every task that depends on M8.5b2 wait for both. #336's comments (the dungeon's goodbye waiting for its game peers, `ServerShutdown` on the town's stop, a failed dungeon read no longer refused with a reason the client retries) go to M8.5b2b1.
 
 ##### M8.5b2b1: The game follows the handoff
 

@@ -53,6 +53,10 @@ public static class ConnectionText
     public const string JoinNoAnswer = "The town didn't answer. Try again.";
     public const string EnterWorldTooLong = "Entering the world took too long. Try again later.";
 
+    /// <summary>The dungeon the town handed the player to couldn't be reached at <paramref name="address"/>:<paramref name="port"/>.</summary>
+    public static string CouldNotReachDungeon(string address, int port) =>
+        $"Could not reach the dungeon at {address}:{port}. The server's host may need to open the dungeon ports.";
+
     /// <summary>
     /// Enter world ran out of its time budget of <paramref name="seconds"/>: the last failed attempt's text with a note, or
     /// <see cref="EnterWorldTooLong"/> when no attempt had failed yet.

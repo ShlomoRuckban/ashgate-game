@@ -96,6 +96,17 @@ public sealed class PartyView
         Applied = 0;
     }
 
+    /// <summary>
+    /// The player moved between the town and a dungeon: the invites, the answers awaited and the start belonged to the server left,
+    /// so they go; the party's last state stays.
+    /// </summary>
+    public void Hopped()
+    {
+        _invites.Clear();
+        _answering.Clear();
+        EndStart();
+    }
+
     /// <summary>The accept or decline of <paramref name="inviter"/>'s invite went out as command <paramref name="sequence"/>.</summary>
     public void Answering(uint sequence, long inviter)
     {

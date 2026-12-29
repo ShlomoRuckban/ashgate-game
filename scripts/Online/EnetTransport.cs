@@ -23,6 +23,16 @@ public static class EnetTransport
         _ => MultiplayerPeer.TransferModeEnum.Unreliable,
     };
 
+    // ENet's defaults (ENET_PEER_PACKET_THROTTLE_INTERVAL, ENET_PEER_PACKET_THROTTLE_ACCELERATION); only the deceleration is 0.
+    private const int ThrottleIntervalMs = 5000;
+    private const int ThrottleAcceleration = 2;
+
+    /// <summary>
+    /// For a server's new connection: ENet's packet throttle drops unreliable packets for a while when the round trip rises (a
+    /// busy client): up to a quarter of the snapshots with 16 players. With no deceleration it stays at "send all", at both ends of the link.
+    /// </summary>
+    public static void KeepSendingAll(ENetPacketPeer? peer) => peer?.ThrottleConfigure(ThrottleIntervalMs, ThrottleAcceleration, 0);
+
     /// <summary>Encodes <paramref name="message"/> and finds its kind (for the delivery and channel), or refuses it.</summary>
     public static bool TryEncode(IMessage message, out byte[] packet, out MessageType type, out RefusalReason? refusal)
     {

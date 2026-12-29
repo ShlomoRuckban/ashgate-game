@@ -161,9 +161,11 @@ public abstract class DungeonHandoffScenario : EnterWorldScenario
 /// Ana walks into the archway alone and presses Ready; during the countdown her split is refused and the town grants her 5 EXP.
 /// At its end the town saves her, starts a dungeon process and, once it is ready, saves and lets her character go and hands her
 /// connection the dungeon's port and a token. Her own game follows it: it leaves the town, joins the dungeon with the token and
-/// loads the dungeon with her as the town held her (level 5, the EXP, the 5 stones), its rooms quiet (no run, nothing spawned).
-/// A join of her account meanwhile is refused as in a dungeon. In the dungeon her split (through the windows' request path) is
-/// refused, as is a drop; a trade request, a trade answer and a trade action each get a "not in town" refusal. She gains 3 EXP in
+/// loads the dungeon with her as the town held her (level 5, the EXP, the 5 stones), its rooms quiet (no run, nothing spawned, no
+/// boss prepared). A join of her account meanwhile is refused as in a dungeon. In the dungeon her split (through the windows' request path) is
+/// refused, as is a drop; a trade request, a trade answer and a trade action each get a "not in town" refusal. She walks and stops:
+/// the dungeon process holds her pose where her game has her, her reports numbered again from the dungeon join with none stale, and
+/// the town and the dungeon process keep every loaded data file through a full garbage collection. She gains 3 EXP in
 /// the dungeon, which sends her back: it saves her and reports it, then says goodbye (returned to town), and her game joins the
 /// town again on its own with the dungeon's state, on the server she picked. The one store log holds the town's reads, its saves,
 /// the dungeon's reads, its saves, then the town's reads again. The dungeon process exits cleanly and the instance ends with
@@ -178,6 +180,8 @@ public sealed class DungeonSoloHandoffScenario : DungeonHandoffScenario
     private OwnRequests.Answer? _split, _drop;
     private readonly System.Collections.Generic.List<TradeRefusedMessage> _tradeRefusals = [];
     private Action<IMessage>? _tradeWatch;
+    private uint _townReports;
+    private Vector3 _stoppedAt;
 
     public override string Name => "dungeon_solo_handoff";
 
@@ -192,7 +196,11 @@ public sealed class DungeonSoloHandoffScenario : DungeonHandoffScenario
         s.At(5, ctx => ChatWindow.SystemLine(ctx.Tree, TownLine), "a chat line in town before the archway")
             .Check(5, "the chat shows it", ChatKeptTownLine);
         SetUpToHandoff(s);
-        s.At(12, _ => _picked = WorldEntry.Server, "note the server Ana picked")
+        s.At(12, ctx =>
+            {
+                _picked = WorldEntry.Server;
+                _townReports = Connection(ctx).Reports.Last;
+            }, "note the server Ana picked and the town's last report number")
             .WaitUntil(13, "Ana's game followed the handoff into the dungeon", InDungeonScene, NetSeconds)
             .Screenshot(14, "in_dungeon")
             .At(14, ctx => ctx.Log($"in the dungeon as player {WorldEntry.PlayerId}; level {Connection(ctx).OwnSkills?.Level} exp {Connection(ctx).OwnSkills?.Exp}"), "log the dungeon's answer")
@@ -204,9 +212,9 @@ public sealed class DungeonSoloHandoffScenario : DungeonHandoffScenario
                 && TownWindowBench.Items.Inventory.Slots.Where(i => i?.DefinitionId == TownWindowBench.Stone).Sum(i => i!.Count) == 5)
             .Check(14, "the server she picked is kept, and the dungeon's requests go to the dungeon", _ =>
                 ReferenceEquals(WorldEntry.Server, _picked) && OwnRequests.Online && OwnRequests.Pending == 0)
-            .Check(14, "the rooms are quiet: no run started and none of them sealed or spawned", ctx =>
+            .Check(14, "the rooms are quiet: no run started, none of them sealed or spawned, and no boss was prepared", ctx =>
                 ctx.Tree.CurrentScene is DungeonRun run && run.Run is null && run.Rooms.Count > 0
-                && run.Rooms.All(room => room.Quiet && !room.SpawnedEnemies.Any()))
+                && run.Rooms.All(room => room.Quiet && !room.SpawnedEnemies.Any() && !room.BossesPrepared))
             .Check(14, "the hop kept the chat log: the town's line is still there", ChatKeptTownLine);
         ConnectToTown(s, 15, "AnaEarly", c => _early = c);
         Join(s, 16, () => _early!, FakeAccountService.TokenOf("ana"), () => Hero);
@@ -240,23 +248,168 @@ public sealed class DungeonSoloHandoffScenario : DungeonHandoffScenario
             .Check(21, "each is refused as not in town, the action named", _ =>
                 _tradeRefusals.Count == 3 && _tradeRefusals.All(r => r.Reason == TradeRefusal.NotInTown)
                 && _tradeRefusals.Select(r => r.Action).SequenceEqual([TradeAction.None, TradeAction.None, TradeAction.Lock]));
-        WaitRoutine(s, 22, () => $"dungeon_routine {InstanceId} add_exp {Hero} {DungeonExp}", r => r == "ok sent", $"Ana gains {DungeonExp} EXP in the dungeon");
-        s.WaitUntil(22, "the dungeon granted it", _ => Server!.LineWith($"{DungeonRoutines.ReplyPrefix} add_exp ok 5 {Exp + DungeonExp}") is not null, NetSeconds);
-        WaitRoutine(s, 23, () => $"dungeon_routine {InstanceId} send_back {Hero}", r => r == "ok sent", "ask the dungeon to send Ana back");
-        s.WaitUntil(24, "the dungeon said goodbye: returned to town", ctx => Connection(ctx).Goodbye is { Reason: DisconnectReason.ReturnedToTown }
+        BuildPresence(s);
+        WaitRoutine(s, 50, () => $"dungeon_routine {InstanceId} add_exp {Hero} {DungeonExp}", r => r == "ok sent", $"Ana gains {DungeonExp} EXP in the dungeon");
+        s.WaitUntil(50, "the dungeon granted it", _ => Server!.LineWith($"{DungeonRoutines.ReplyPrefix} add_exp ok 5 {Exp + DungeonExp}") is not null, NetSeconds);
+        WaitRoutine(s, 51, () => $"dungeon_routine {InstanceId} send_back {Hero}", r => r == "ok sent", "ask the dungeon to send Ana back");
+        s.WaitUntil(52, "the dungeon said goodbye: returned to town", ctx => Connection(ctx).Goodbye is { Reason: DisconnectReason.ReturnedToTown }
                 || WorldTravel.In(ctx.Tree) is { Leg: Online.Sessions.TravelLeg.ToTown } || InTown(ctx), NetSeconds)
-            .WaitUntil(24, "the town has her back, saved by the dungeon", _ => Server!.LineWith($"character {Hero} is the town's again (saved by the dungeon)") is not null, NetSeconds)
-            .WaitUntil(25, "her game joined the town again on its own", ctx => InTown(ctx) && WorldEntry.InTown && !WorldTravel.Active(ctx.Tree), NetSeconds)
-            .Screenshot(26, "back_in_town")
-            .Check(26, $"back in town on the server she picked, level 5 with {Exp + DungeonExp} EXP and the 5 stones", ctx =>
+            .WaitUntil(52, "the town has her back, saved by the dungeon", _ => Server!.LineWith($"character {Hero} is the town's again (saved by the dungeon)") is not null, NetSeconds)
+            .WaitUntil(53, "her game joined the town again on its own", ctx => InTown(ctx) && WorldEntry.InTown && !WorldTravel.Active(ctx.Tree), NetSeconds)
+            .Screenshot(54, "back_in_town")
+            .Check(54, $"back in town on the server she picked, level 5 with {Exp + DungeonExp} EXP and the 5 stones", ctx =>
                 ReferenceEquals(WorldEntry.Server, _picked) && WorldEntry.CharacterId == Hero
                 && Connection(ctx).OwnSkills is { Level: 5 } skills && skills.Exp == Exp + DungeonExp
                 && Connection(ctx).OwnItems!.Bag.Where(b => b.Item.DefinitionId == TownWindowBench.Stone).Sum(b => b.Item.Count) == 5)
-            .Check(26, "the way back kept the chat log too", ChatKeptTownLine);
-        WaitRoutine(s, 27, () => $"store_log {Hero}", r => Regex.IsMatch(Calls(r), "^RRRW+RRRW+RRR$"),
+            .Check(54, "the way back kept the chat log too", ChatKeptTownLine);
+        WaitRoutine(s, 55, () => $"store_log {Hero}", r => Regex.IsMatch(Calls(r), "^RRRW+RRRW+RRR$"),
             "the store log: the town's reads, its saves, the dungeon's reads, its saves, the town's reads; every write stored");
-        WaitInstanceEnded(s, 28);
-        s.End(29);
+        WaitInstanceEnded(s, 56);
+        s.End(57);
+    }
+
+    /// <summary>The dungeon's own reply line to a routine relayed by the town (the latest one), or null.</summary>
+    private string? DungeonReply(string routine) =>
+        Server!.Lines.LastOrDefault(l => l.Contains($"[dungeon {InstanceId}]", StringComparison.Ordinal) && l.Contains($"{DungeonRoutines.ReplyPrefix} {routine} ", StringComparison.Ordinal));
+
+    /// <summary>The ten fields of the dungeon's <c>presence</c> reply line.</summary>
+    private static string[] PresenceParts(string? line)
+    {
+        const string ok = " presence ok ";
+        var at = line?.IndexOf(ok, StringComparison.Ordinal) ?? -1;
+        var parts = at < 0 ? [] : line![(at + ok.Length)..].Split(' ');
+        return parts.Length == 10 ? parts : throw new ScenarioFailure($"unexpected presence reply: {line}");
+    }
+
+    /// <summary>The pose a <c>presence</c> reply says the dungeon holds.</summary>
+    private static Vector3 Held(string? line)
+    {
+        var parts = PresenceParts(line);
+        float F(int i) => float.Parse(parts[i], System.Globalization.CultureInfo.InvariantCulture);
+        return new Vector3(F(0), F(1), F(2));
+    }
+
+    private static TownPresenceClient? DungeonPresence(ScenarioContext ctx) => ctx.Tree.CurrentScene?.GetNodeOrNull<TownPresenceClient>(TownPresenceClient.NodeName);
+
+    /// <summary>
+    /// Frames 22 to 49: Ana walks in the dungeon and stops; the dungeon holds her pose where her game has her (and its node for her
+    /// stands there), her reports numbered again from the dungeon join (no more than the dungeon scene sent, none stale, none from a
+    /// connection with no player); then the town and the dungeon process each keep every loaded data file through a full collection.
+    /// </summary>
+    private void BuildPresence(ScenarioScript s)
+    {
+        string? presence = null, townGc = null;
+        s.Check(22, "the dungeon scene reports Ana's pose to the dungeon", ctx => DungeonPresence(ctx) is { ReportsSent: > 0 })
+            .Check(22, "the town scene had numbered its own reports", _ => _townReports > 0)
+            .Press(22, InputActions.MoveForward)
+            .Release(40, InputActions.MoveForward)
+            .WaitUntil(41, "Ana stopped", _ => PlayerController.Local is { } p && p.Motor.Velocity.Length() < 0.001f && p.IsOnFloor(), NetSeconds)
+            .At(42, ctx => _stoppedAt = PlayerController.Local!.GlobalPosition, "note where she stands");
+        // The scenario's game steps much faster than the real-time dungeon, which lets each report move only as far as its own
+        // ticks allow (clamping the rest), so its pose catches up a little each tick: asked again until it holds her where she stopped.
+        var replies = -1;
+        s.WaitUntil(43, "the dungeon holds Ana where her game has her", _ =>
+            {
+                var routine = $"{ServerRoutines.Command} dungeon_routine {InstanceId} presence {Hero}";
+                var count = Server!.CountLinesWith($"{DungeonRoutines.ReplyPrefix} presence ");
+                if (replies >= 0 && count == replies) return false;
+                if (replies >= 0 && Held(presence = DungeonReply("presence")).DistanceTo(_stoppedAt) < 0.01f) return true;
+                replies = count;
+                Server.Send(routine);
+                return false;
+            }, NetSeconds)
+            .At(44, ctx => ctx.Log($"dungeon presence: {presence}; she stopped at {_stoppedAt}; the dungeon scene sent {DungeonPresence(ctx)!.ReportsSent} reports, "
+                + $"the town scene's last number was {_townReports}"), "log the dungeon's presence")
+            .Check(44, "away from the spawn, and her node in the dungeon's scene stands there", _ =>
+            {
+                var parts = PresenceParts(presence);
+                float F(int i) => float.Parse(parts[i], System.Globalization.CultureInfo.InvariantCulture);
+                var node = new Vector3(F(7), F(8), F(9));
+                return node.DistanceTo(Held(presence)) < 0.01f && Held(presence).DistanceTo(new Vector3(0, 0, 22)) > 0.5f;
+            })
+            .Check(44, "her reports were numbered again from the dungeon join (no more than the dungeon scene sent), none stale and none from no player", ctx =>
+            {
+                var parts = PresenceParts(presence);
+                var last = long.Parse(parts[3], System.Globalization.CultureInfo.InvariantCulture);
+                return last >= 1 && last <= DungeonPresence(ctx)!.ReportsSent && parts[4] == "0" && parts[6] == "0";
+            });
+        if (double.TryParse(System.Environment.GetEnvironmentVariable(HoldVariable), System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out var hold) && hold > 0)
+        {
+            s.WaitUntil(44, $"hold {hold} s idle in the dungeon", HoldWindow("idle", hold, walk: false), hold + NetSeconds)
+                .WaitUntil(44, $"hold {hold} s walking in the dungeon", HoldWindow("walking", hold, walk: true), hold + NetSeconds);
+        }
+        WaitRoutine(s, 45, () => "gc_check", r =>
+        {
+            townGc = r;
+            return true;
+        }, "the town's data files through a full collection");
+        s.Check(45, "the town lost none", ctx =>
+        {
+            ctx.Log($"town gc_check: {townGc}");
+            return townGc!.StartsWith("ok ", StringComparison.Ordinal);
+        });
+        WaitRoutine(s, 46, () => $"dungeon_routine {InstanceId} gc_check", r => r == "ok sent", "the dungeon's data files through a full collection");
+        s.WaitUntil(46, "the dungeon answered", _ => DungeonReply("gc_check") is not null, NetSeconds)
+            .Check(47, "the dungeon lost none", ctx =>
+            {
+                ctx.Log($"dungeon gc_check: {DungeonReply("gc_check")}");
+                return DungeonReply("gc_check")!.Contains(" gc_check ok ", StringComparison.Ordinal);
+            });
+    }
+
+    /// <summary>
+    /// Cost measurement only (unset in test runs, which then skip the holds): seconds to hold Ana in the dungeon idle, then
+    /// walking, logging the town's and the dungeon process's CPU and memory over each hold. Run with <c>--max-fps 60</c> so the
+    /// game reports at a real client's rate.
+    /// </summary>
+    public const string HoldVariable = "ASHGATE_DUNGEON_HOLD_SECONDS";
+
+    private int DungeonPid()
+    {
+        var booted = new Regex($@"dungeon process (\d+) \(instance {InstanceId}\) booted in");
+        var line = Server!.Lines.LastOrDefault(l => booted.IsMatch(l)) ?? throw new ScenarioFailure($"no boot line for instance {InstanceId}");
+        return int.Parse(booted.Match(line).Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>A wait that holds for <paramref name="seconds"/> of real time (walking forward and back every 2 s), then logs each server's CPU and memory over it.</summary>
+    private Func<ScenarioContext, bool> HoldWindow(string name, double seconds, bool walk)
+    {
+        System.Diagnostics.Stopwatch? watch = null;
+        (string Kind, System.Diagnostics.Process Process, TimeSpan Cpu)[] start = [];
+        var leg = 0;
+        return ctx =>
+        {
+            if (watch is null)
+            {
+                start = [.. new[] { ("dungeon", DungeonPid()), ("town", Server!.Pid) }.Select(k =>
+                {
+                    var p = System.Diagnostics.Process.GetProcessById(k.Item2);
+                    return (k.Item1, p, p.TotalProcessorTime);
+                })];
+                watch = System.Diagnostics.Stopwatch.StartNew();
+                if (walk) ctx.SendNextFrame(InputActions.MoveForward, true);
+                return false;
+            }
+            var elapsed = watch.Elapsed.TotalSeconds;
+            if (walk && (int)(elapsed / 2) != leg && elapsed < seconds)
+            {
+                ctx.SendNextFrame(leg % 2 == 0 ? InputActions.MoveForward : InputActions.MoveBack, false);
+                leg = (int)(elapsed / 2);
+                ctx.SendNextFrame(leg % 2 == 0 ? InputActions.MoveForward : InputActions.MoveBack, true);
+            }
+            if (elapsed < seconds) return false;
+            if (walk) ctx.SendNextFrame(leg % 2 == 0 ? InputActions.MoveForward : InputActions.MoveBack, false);
+            foreach (var (kind, process, cpu) in start)
+            {
+                process.Refresh();
+                var used = (process.TotalProcessorTime - cpu).TotalSeconds;
+                ctx.Measured(FormattableString.Invariant($"hold {name} {elapsed:0.0} s: {kind} process {process.Id}: cpu {used:0.00} s ({100 * used / elapsed:0.0} % of one core), ")
+                    + FormattableString.Invariant($"working set {process.WorkingSet64 / 1048576} MB (peak {process.PeakWorkingSet64 / 1048576} MB), private {process.PrivateMemorySize64 / 1048576} MB"));
+                process.Dispose();
+            }
+            return true;
+        };
     }
 }
 

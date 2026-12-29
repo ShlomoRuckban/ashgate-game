@@ -14,8 +14,8 @@ namespace Ashgate.Online;
 /// The client's way into the online world once a join went through, between the town and a networked dungeon
 /// (<see cref="WorldTravel"/>), and back to the login screen. Entering puts the server's state of the player into the local
 /// session holders (<see cref="LootSession"/>, <see cref="SkillSession"/>) under the server's player id and loads
-/// <see cref="TownScene"/> (or the dungeon, <see cref="DungeonRun.DungeonScene"/>, quiet: <see cref="DungeonRun.Online"/>) with
-/// its player set to that id before it enters the tree. The server picked at login (<see cref="Server"/>) stays across the hops.
+/// <see cref="TownScene"/> (or the dungeon, <see cref="DungeonRun.DungeonScene"/>, quiet: <see cref="DungeonRun.Online"/>, reporting the
+/// player's pose and showing the others through a <see cref="TownPresenceClient"/>) with its player set to that id before it enters the tree. The server picked at login (<see cref="Server"/>) stays across the hops.
 /// </summary>
 public static class WorldEntry
 {
@@ -112,6 +112,7 @@ public static class WorldEntry
             // Set before it enters the tree: the run and its rooms stay quiet from their first tick.
             run.Online = true;
             run.AddChild(new OnlineDungeon { Name = OnlineDungeon.NodeName });
+            run.AddChild(new TownPresenceClient { Name = TownPresenceClient.NodeName });
         }
         PlayerId = playerId;
         CharacterId = joined.CharacterId;

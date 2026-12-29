@@ -43,6 +43,23 @@ public static class DungeonRoutines
                 players.RunEnded(server.Tick);
                 return $"{players.EndTimeoutTicks}";
             },
+            // "presence <character id>": "<x> <y> <z> <last sequence> <stale> <clamps> <not in dungeon> <node x> <node y> <node z>", the pose the
+            // dungeon holds for the player, the number of its last report taken, the reports ignored as stale and clamped (all players), the
+            // reports from connections with no player here, and where the player's node stands.
+            ["presence"] = (server, args) =>
+            {
+                var players = server.Players ?? throw new InvalidOperationException("the dungeon has no players yet");
+                var presence = server.Presence ?? throw new InvalidOperationException("the dungeon has no presence yet");
+                if (args.Length != 1 || !Guid.TryParse(args[0], out var id)) throw new ArgumentException("expected one character id");
+                var player = players.Players.FirstOrDefault(p => p.CharacterId == id) ?? throw new InvalidOperationException($"character {id} isn't in the dungeon");
+                var pose = presence.PoseOf(player.PlayerId) ?? throw new InvalidOperationException($"player {player.PlayerId} has no pose");
+                var node = server.NodeOf(player.PlayerId) ?? throw new InvalidOperationException($"player {player.PlayerId} has no node");
+                var at = node.GlobalPosition;
+                return FormattableString.Invariant($"{pose.X:0.###} {pose.Y:0.###} {pose.Z:0.###} {presence.LastSequenceOf(player.PlayerId)} {presence.StaleReports} {presence.Clamps} ")
+                    + FormattableString.Invariant($"{server.ReportsNotInDungeon} {at.X:0.###} {at.Y:0.###} {at.Z:0.###}");
+            },
+            // "<files checked>": every data file the dungeon loaded (and the cache holds) stays loaded through a full collection; fails naming any lost.
+            ["gc_check"] = (_, _) => DataFileCheck.Routine(TownPresenceData.Path),
             // "<ready> <players> <leaving>": joins taken, players in, and those leaving.
             ["players"] = (server, _) =>
             {

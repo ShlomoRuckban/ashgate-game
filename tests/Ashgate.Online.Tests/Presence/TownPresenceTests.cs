@@ -1,3 +1,4 @@
+using Ashgate.Combat.Input;
 using Ashgate.Combat.Movement;
 using Ashgate.Online.Presence;
 using Ashgate.Online.Protocol;
@@ -28,6 +29,8 @@ public class PresenceRulesTests
         var move = new MovementTuning();
         var dodge = new DodgeTuning();
         Assert.True(Tuning.GroundSpeedCap >= move.SprintSpeed && Tuning.GroundSpeedCap >= move.RunSpeed);
+        // A plain air move carries at most the sprint; a dodge off a ledge carries the dodge's speed, held to the dodge cap
+        // (TownPresenceTests.A_motor_dodging_off_a_ledge_reports_through_the_fall_and_the_landing_with_no_clamp).
         Assert.True(Tuning.AirSpeedCap >= move.SprintSpeed);
         Assert.True(Tuning.DodgeSpeedCap >= dodge.Distance / dodge.InvulnerableTicks * PresenceRules.TicksPerSecond);
         Assert.True(Tuning.VerticalSpeedCap >= move.MaxFallSpeed && Tuning.VerticalSpeedCap >= MoveMath.JumpSpeed(move.Gravity, move.JumpHeight));
@@ -96,6 +99,7 @@ public class PresenceRulesTests
 public class TownPresenceTests
 {
     private static readonly PresencePose Spawn = new(0, 0, 8, MathF.PI, PoseState.Idle, PoseFlags.None);
+    private static readonly PresenceTuning Tuning = new();
     private readonly List<string> _lines = [];
 
     private TownPresence Town(PresenceTuning? tuning = null) => new(tuning ?? new PresenceTuning(), Spawn, _lines.Add);
@@ -329,6 +333,164 @@ public class TownPresenceTests
         town.Join(1, 11, "Ann", 0);
         Assert.Empty(town.Update(3));
     }
+
+    [Fact]
+    public void A_player_who_joins_again_within_one_snapshot_interval_is_hidden_and_shown_afresh_to_the_others()
+    {
+        var town = Town();
+        town.Join(1, 11, "Ann", 0);
+        town.Join(2, 12, "Bram", 0);
+        town.Report(1, Report(1, 0, 8), 1);
+        town.Report(2, Report(1, 2, 8), 1);
+        Assert.Equal([new PlayerShownMessage(2, "Bram")], To(town.Update(3), 11).OfType<PlayerShownMessage>());
+        town.Report(2, Report(2, 2.1f, 8), 4);
+        // Bram's connection is taken over before the next snapshot: his new client starts at the spawn.
+        town.Join(2, 13, "Bram", 5);
+        var sends = To(town.Update(6), 11).ToList();
+        Assert.Equal([new PlayerHiddenMessage(2), new PlayerShownMessage(2, "Bram")], sends.Where(m => m is PlayerHiddenMessage or PlayerShownMessage));
+        // Hidden before shown, both before the snapshot, which has his pose at the spawn.
+        Assert.IsType<PlayerHiddenMessage>(sends[0]);
+        Assert.Equal(Spawn, Assert.Single(sends.OfType<TownSnapshotMessage>().Single().Players).Pose);
+        // Once only.
+        Assert.DoesNotContain(To(town.Update(9), 11), m => m is PlayerHiddenMessage or PlayerShownMessage);
+    }
+
+    [Fact]
+    public void A_player_who_joins_again_and_leaves_before_the_next_snapshot_is_only_hidden()
+    {
+        var town = Town();
+        town.Join(1, 11, "Ann", 0);
+        town.Join(2, 12, "Bram", 0);
+        town.Report(1, Report(1, 0, 8), 1);
+        town.Report(2, Report(1, 2, 8), 1);
+        town.Update(3);
+        town.Join(2, 13, "Bram", 4);
+        town.Leave(2);
+        Assert.Equal([new PlayerHiddenMessage(2)], To(town.Update(6), 11));
+    }
+
+    /// <summary>
+    /// The shipped motor (and its dodge) on a floor at y 0 that ends at z = -1, over a lower floor 3 m down: the client's body as a
+    /// stand-in for the engine's physics move, its pose reported to the presence every tick as <c>TownPresenceClient</c> does.
+    /// </summary>
+    private sealed class LedgeRun : IMotorActions
+    {
+        private const float Dt = 1f / PresenceRules.TicksPerSecond;
+        private const float LowerFloorY = -3f;
+        private const float EdgeZ = -1f;
+        private readonly Queue<InputCommand> _dodges = new();
+        private System.Numerics.Vector3 _position;
+        private bool _onFloor;
+        private uint _sequence;
+
+        public CharacterMotor Motor { get; } = new(new MovementTuning(), 0f, new DodgeTuning());
+        public float PeakHorizontalSpeed { get; private set; }
+        public bool Landed { get; private set; }
+        public int AirTicks { get; private set; }
+
+        public bool TryTakeDodge(out InputCommand press) => _dodges.TryDequeue(out press);
+
+        public bool TryTakeJump() => false;
+
+        /// <summary>A dodge press with no direction of its own: the dodge goes where the move held on the next step points.</summary>
+        public void Dodge() => _dodges.Enqueue(new InputCommand(0, CommandKind.Dodge, Direction.None, 0, 0));
+
+        public PresencePose Step(System.Numerics.Vector2 move, bool holstered = false)
+        {
+            Motor.Step(new MotorInput(move, 0f, false), _onFloor, this, Dt);
+            var wasAbove = _position.Y >= 0f;
+            _position += Motor.Velocity * Dt;
+            // Below the upper floor, its edge is a wall.
+            if (!wasAbove && _position.Z > EdgeZ - 0.01f)
+            {
+                _position.Z = EdgeZ - 0.01f;
+                if (Motor.Velocity.Z > 0) Motor.SyncVelocity(Motor.Velocity with { Z = 0 });
+            }
+            var floor = wasAbove && _position.Z >= EdgeZ ? 0f : LowerFloorY;
+            if (_position.Y <= floor && Motor.Velocity.Y <= 0)
+            {
+                Landed |= floor == LowerFloorY;
+                _position.Y = floor;
+                _onFloor = true;
+                Motor.SyncVelocity(Motor.Velocity with { Y = 0 });
+            }
+            else _onFloor = false;
+            if (!_onFloor) AirTicks++;
+            var speed = new System.Numerics.Vector2(Motor.Velocity.X, Motor.Velocity.Z).Length();
+            PeakHorizontalSpeed = Math.Max(PeakHorizontalSpeed, speed);
+            return new PresencePose(_position.X, _position.Y, _position.Z, Motor.Yaw, PresenceRules.StateOf(Motor.State, speed), PresenceRules.FlagsOf(holstered));
+        }
+
+        public PoseReportMessage Report(PresencePose pose) => new(++_sequence, pose, PresenceSamples.Input(_sequence));
+    }
+
+    [Theory]
+    [InlineData(0f, 0f)]
+    [InlineData(0f, -1f)]
+    [InlineData(1f, 0f)]
+    [InlineData(0f, 1f)]
+    public void A_motor_dodging_off_a_ledge_reports_through_the_fall_and_the_landing_with_no_clamp(float moveX, float moveY)
+    {
+        var run = new LedgeRun();
+        var move = new System.Numerics.Vector2(moveX, moveY);
+        var town = new TownPresence(new PresenceTuning(), run.Step(default), _lines.Add);
+        town.Join(1, 11, "Ann", 0);
+        long tick = 0;
+        for (var i = 0; i < 10; i++) Assert.NotEqual(ReportOutcome.Clamped, town.Report(1, run.Report(run.Step(default)), ++tick));
+        // Forward (-z) toward the edge 1 m away, then the dodge carries it over and down.
+        run.Dodge();
+        for (var i = 0; i < 180; i++) town.Report(1, run.Report(run.Step(i < 2 ? new System.Numerics.Vector2(0, 1) : move)), ++tick);
+        Assert.True(run.Landed, "the run reached the lower floor");
+        Assert.True(run.AirTicks > 10, $"in the air for {run.AirTicks} ticks");
+        Assert.True(run.PeakHorizontalSpeed > Tuning.AirSpeedCap * Tuning.SpeedSlack,
+            $"the dodge carried {run.PeakHorizontalSpeed:0.0} m/s, more than the plain air cap allows");
+        Assert.True(town.Clamps == 0, $"{town.Clamps} clamps: {string.Join(" / ", _lines)}");
+    }
+
+    [Fact]
+    public void Running_off_the_ledge_without_a_dodge_is_still_held_to_the_air_cap()
+    {
+        var town = Town();
+        town.Join(1, 11, "Ann", 0);
+        town.Report(1, Report(1, 0, 8, PoseState.Moving), 1);
+        var step = Tuning.DodgeSpeedCap / PresenceRules.TicksPerSecond;
+        Assert.Equal(ReportOutcome.Clamped, town.Report(1, Report(2, 0, 8 - step, PoseState.Airborne), 2));
+    }
+
+    [Fact]
+    public void A_dodge_carried_into_the_air_lasts_only_the_landing_carry_ticks_counting_the_landing()
+    {
+        var t = new PresenceTuning { LandingCarryTicks = 4 };
+        var town = Town(t);
+        town.Join(1, 11, "Ann", 0);
+        var step = t.DodgeSpeedCap / PresenceRules.TicksPerSecond;
+        var z = 8f;
+        uint seq = 0;
+        long tick = 0;
+        ReportOutcome Move(PoseState state)
+        {
+            z -= step;
+            return town.Report(1, Report(++seq, 0, z, state), ++tick);
+        }
+        Assert.Equal(ReportOutcome.Taken, Move(PoseState.Dodging));
+        Assert.Equal(ReportOutcome.Taken, Move(PoseState.Dodging));
+        Assert.Equal(ReportOutcome.Taken, Move(PoseState.Airborne));
+        Assert.Equal(ReportOutcome.Taken, Move(PoseState.Airborne));
+        // 4 ticks counting the landing's own (the landing and the 3 after it) keep the dodge's cap, then the ground cap holds again.
+        for (var i = 0; i < 4; i++) Assert.Equal(ReportOutcome.Taken, Move(PoseState.Moving));
+        Assert.Equal(ReportOutcome.Clamped, Move(PoseState.Moving));
+    }
+
+    [Fact]
+    public void A_dodge_on_the_ground_carries_nothing_past_its_end()
+    {
+        var town = Town();
+        town.Join(1, 11, "Ann", 0);
+        var step = Tuning.DodgeSpeedCap / PresenceRules.TicksPerSecond;
+        town.Report(1, Report(1, 0, 8 - step, PoseState.Dodging), 1);
+        town.Report(1, Report(2, 0, 8 - 2 * step, PoseState.Idle), 2);
+        Assert.Equal(ReportOutcome.Clamped, town.Report(1, Report(3, 0, 8 - 3 * step, PoseState.Moving), 3));
+    }
 }
 
 public class SnapshotTimelineTests
@@ -389,6 +551,44 @@ public class SnapshotTimelineTests
         timeline.Arrive(400);
         timeline.Advance();
         Assert.Equal(395, timeline.RenderTick);
+    }
+
+    [Fact]
+    public void A_dungeon_scenes_new_timeline_starts_the_delay_behind_its_first_snapshot_where_the_towns_would_hold_it()
+    {
+        // The town's ticks ran far ahead of a dungeon process started later; each scene builds its own timeline.
+        var town = new SnapshotTimeline(6);
+        town.Arrive(90_000);
+        var dungeon = new SnapshotTimeline(6);
+        Assert.True(dungeon.Arrive(120));
+        Assert.Equal(114, dungeon.RenderTick);
+        for (var tick = 121; tick <= 150; tick++)
+        {
+            dungeon.Advance();
+            if (tick % 3 == 0) dungeon.Arrive(tick);
+            Assert.Equal(tick - 6, dungeon.RenderTick);
+        }
+        // Kept across the hop, the town's timeline would take none of the dungeon's snapshots.
+        Assert.False(town.Arrive(123));
+    }
+
+    [Fact]
+    public void A_lag_under_the_jump_is_caught_up_at_a_tenth_of_a_tick_per_tick()
+    {
+        var timeline = new SnapshotTimeline(6);
+        timeline.Arrive(300);
+        // No snapshot for 26 server ticks: the render tick holds at the newest, 20 ticks behind its aim (the jump is at 28).
+        for (var tick = 301; tick <= 326; tick++) timeline.Advance();
+        Assert.Equal(300, timeline.RenderTick);
+        var caughtUp = 0;
+        for (var tick = 327; tick <= 900 && caughtUp == 0; tick++)
+        {
+            timeline.Advance();
+            timeline.Arrive(tick);
+            if (tick - 6 - timeline.RenderTick < 0.5) caughtUp = tick - 326;
+        }
+        // 208 ticks, about 3.5 s at 60 ticks a second, with the others shown up to 20 ticks (333 ms) later than the delay.
+        Assert.Equal(208, caughtUp);
     }
 
     [Fact]

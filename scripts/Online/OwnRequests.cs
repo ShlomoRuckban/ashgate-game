@@ -12,10 +12,11 @@ namespace Ashgate.Online;
 
 /// <summary>
 /// The local player's item and skill requests, the one way the inventory and skill windows change anything. In the online
-/// world (<see cref="WorldEntry.InTown"/>) a request goes to the town, and its answer comes once the server's new item and
-/// skill state is in and applied to the session holders (<see cref="LootSession"/>, <see cref="SkillSession"/>); nothing
-/// local changes before. Offline (the debug test room and the dungeon) the same request goes through a local
-/// <see cref="RequestHandler"/> on the player's own holders and is answered at once. Either way the window shows the answer;
+/// world (<see cref="WorldEntry.Online"/>: the town or a networked dungeon) a request goes to the server the player is on, and
+/// its answer comes once the server's new item and skill state is in and applied to the session holders (<see cref="LootSession"/>,
+/// <see cref="SkillSession"/>); nothing local changes before. While the player travels between them (<see cref="Pause"/>) a
+/// request isn't sent at all, and the online world never falls back to the local handler. Offline (the debug test room and its
+/// dungeon) the same request goes through a local <see cref="RequestHandler"/> on the player's own holders and is answered at once. Either way the window shows the answer;
 /// the player takes the state up (<see cref="PlayerController.SyncItems"/>) only when it changed.
 /// </summary>
 public static class OwnRequests
@@ -51,8 +52,10 @@ public static class OwnRequests
     private static readonly RequestHandler LocalHandler = new(new RequestLimits { MaxPerSecond = RequestLimits.MaxMaxPerSecond });
     private static ServerPlayer? _local;
 
-    /// <summary>True between <see cref="Begin"/> and <see cref="End"/>: requests go to the town.</summary>
-    public static bool Online => _connection is not null;
+    private static bool _paused;
+
+    /// <summary>True between <see cref="Begin"/> and <see cref="End"/>: requests go to the server (none go anywhere while paused).</summary>
+    public static bool Online => _connection is not null || _paused;
 
     /// <summary>The waiting reward chests the town last said the player has (online only; their contents never reach a client).</summary>
     public static int ChestCount => _items?.ChestCount ?? 0;
@@ -79,9 +82,21 @@ public static class OwnRequests
         connection.MessageReceived += OnMessage;
     }
 
+    /// <summary>
+    /// The player leaves its server for another (a dungeon handoff or the way back): requests not answered yet are dropped, and
+    /// none is sent until <see cref="Begin"/> on the next server, so neither the old server's late answers nor the new one's first
+    /// state are taken for the old player.
+    /// </summary>
+    public static void Pause()
+    {
+        End();
+        _paused = true;
+    }
+
     /// <summary>Back out of the online world: requests not answered yet are dropped.</summary>
     public static void End()
     {
+        _paused = false;
         if (_connection is { } old && GodotObject.IsInstanceValid(old)) old.MessageReceived -= OnMessage;
         _connection = null;
         _items = null;
@@ -108,6 +123,7 @@ public static class OwnRequests
             Out[sequence] = new Waiting(request, before, answered);
             return true;
         }
+        if (_paused || WorldEntry.Online) return false;
         answered(HandleLocally(player, request, facts));
         return true;
     }

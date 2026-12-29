@@ -36,6 +36,8 @@ public sealed class RequestHandler
         var before = Stamp(player);
         var result = request switch
         {
+            SplitRequest or OpenChestRequest when context.InDungeon => Refused(player, request, RequestRefusal.NewItemInDungeon),
+            DropRequest when context.InDungeon => Refused(player, request, RequestRefusal.DropInDungeon),
             EquipRequest r => Equip(player, r),
             UnequipRequest r => Unequip(player, r),
             SplitRequest r => Split(player, r),

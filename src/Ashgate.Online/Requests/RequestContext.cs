@@ -17,6 +17,9 @@ public sealed record RequestContext(long Tick)
     /// <summary>The player is in town, where nothing can be dropped.</summary>
     public bool InTown { get; init; }
 
+    /// <summary>The player is in a networked dungeon: nothing that makes a new item (split, chest opening) and no drop until their tasks.</summary>
+    public bool InDungeon { get; init; }
+
     /// <summary>The floor is about to be cleared (the run's end panel is open or the run failed), so a drop would be lost.</summary>
     public bool FloorClosing { get; init; }
 

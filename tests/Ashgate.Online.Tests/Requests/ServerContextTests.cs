@@ -51,6 +51,28 @@ public class ServerContextTests
     }
 
     [Fact]
+    public void In_a_dungeon_a_split_a_chest_opening_and_a_drop_are_refused_and_change_nothing_while_equipping_works()
+    {
+        var w = new RequestWorld();
+        var helm = w.Give(Helm);
+        var ore = w.Give(Ore, 20);
+        w.AddChest(new LootDrop(Cap.Id, Rarity.Common, 1));
+        var before = w.State;
+        var ids = w.Player.Items.Inventory.Slots.Where(i => i is not null).Select(i => i!.Id).ToHashSet();
+
+        Assert.Equal(RequestRefusal.NewItemInDungeon, w.Send(new SplitRequest(ore.Id, 2), w.Context(inDungeon: true)).Refusal);
+        Assert.Equal(RequestRefusal.NewItemInDungeon, w.Send(new OpenChestRequest(null), w.Context(inDungeon: true)).Refusal);
+        Assert.Equal(RequestRefusal.NewItemInDungeon, w.Send(new OpenChestRequest(0), w.Context(inDungeon: true)).Refusal);
+        Assert.Equal(RequestRefusal.DropInDungeon, w.Send(new DropRequest(ore.Id, 1), w.Context(inDungeon: true)).Refusal);
+        Assert.Equal(before, w.State);
+        Assert.Equal(ids, w.Player.Items.Inventory.Slots.Where(i => i is not null).Select(i => i!.Id).ToHashSet());
+        Assert.Empty(w.Floor.Drops);
+        Assert.Single(w.Items.PendingChests.Chests);
+
+        Assert.True(w.Send(new EquipRequest(helm.Id), w.Context(inDungeon: true)).Done);
+    }
+
+    [Fact]
     public void A_drop_is_refused_in_town_and_while_the_floor_closes_and_where_there_is_no_floor()
     {
         var w = new RequestWorld();

@@ -71,4 +71,12 @@ public class DungeonMessageTests
         Assert.NotEmpty(ConnectionText.JoinRefused(JoinRefusal.InDungeon));
         Assert.NotEqual(ConnectionText.JoinRefused(JoinRefusal.InDungeon), ConnectionText.JoinRefused(JoinRefusal.BadToken));
     }
+
+    [Fact]
+    public void A_character_the_dungeon_gave_back_is_never_retried_and_has_its_own_text()
+    {
+        Assert.False(JoinRetry.IsTransient(JoinEnd.JoinRefused, DisconnectReason.Unknown, JoinRefusal.BackToTown));
+        Assert.DoesNotContain(ConnectionText.JoinRefused(JoinRefusal.BackToTown), Enum.GetValues<JoinRefusal>()
+            .Where(r => r != JoinRefusal.BackToTown).Select(ConnectionText.JoinRefused));
+    }
 }

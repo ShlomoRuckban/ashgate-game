@@ -678,9 +678,9 @@ public partial class InventoryWindow : GatedPanel
         EquipButton.TooltipText = bag is null ? "Select an item in the inventory" : bag.Equip == ItemRefusal.None ? "Wear it" : Refusal(bag.Equip);
         UnequipButton.Disabled = worn is null || worn.Unequip != ItemRefusal.None;
         UnequipButton.TooltipText = worn is null ? "Select a worn item" : worn.Unequip == ItemRefusal.None ? "Back into the inventory" : Refusal(worn.Unequip);
-        DropButton.Disabled = bag is null || FloorClosing || WorldEntry.InTown;
+        DropButton.Disabled = bag is null || FloorClosing || WorldEntry.Online;
         DropButton.TooltipText = worn is not null ? "Take it off first" : bag is null ? "Select an item in the inventory"
-            : WorldEntry.InTown ? Capitalized(RequestText.DropInTownText) : FloorClosing ? RequestText.FloorClearsText : "To the floor at your feet";
+            : WorldEntry.InTown ? Capitalized(RequestText.DropInTownText) : WorldEntry.InDungeon ? Capitalized(RequestText.DropInDungeonText) : FloorClosing ? RequestText.FloorClearsText : "To the floor at your feet";
         if (bag?.Item is { } selected) FollowStack(selected.Count);
         var stack = bag?.Item is { Count: > 1 } s ? s.Count : 0;
         SplitButton.Disabled = stack == 0 || TypedCount() >= stack;

@@ -368,6 +368,36 @@ public partial class ClientConnection : Node
         return true;
     }
 
+    /// <summary>
+    /// Asks a dungeon to join as <paramref name="characterId"/> with the token the town handed over (never logged: the message's
+    /// text hides it). Once per connection, as <see cref="SendJoin"/>; false unless connected and not asked yet.
+    /// </summary>
+    public bool SendJoinDungeon(Guid characterId, string token)
+    {
+        if (Status != ConnectionStatus.Connected || _joinSent) return false;
+        if (characterId == Guid.Empty || string.IsNullOrEmpty(token))
+        {
+            GD.Print($"{Tag} dungeon join not sent: the character id or the token can't be sent");
+            return false;
+        }
+        _joinSent = true;
+        _joinSentMs = Time.GetTicksMsec();
+        Send(new JoinDungeonMessage(characterId, token));
+        GD.Print($"{Tag} asked the dungeon to join as character {characterId}");
+        return true;
+    }
+
+    /// <summary>
+    /// Leaves this server for another (the dungeon's handoff): says goodbye, sends it out at once, and connects to
+    /// <paramref name="address"/> with the timeouts as set.
+    /// </summary>
+    public void Hop(string address, int port)
+    {
+        Quit();
+        _peer?.Host?.Flush();
+        ConnectTo(address, port);
+    }
+
     /// <summary>Sends the player's pose report (unreliable, its own channel); false unless connected and joined to the town.</summary>
     public bool SendPoseReport(PoseReportMessage report)
     {
@@ -470,7 +500,7 @@ public partial class ClientConnection : Node
     /// </summary>
     public void Service()
     {
-        if (_peer is null || _session is null || _serverGone) return;
+        if (_peer is null || _session is null || _serverGone || HoldForTest) return;
         _servicing = true;
         try
         {
@@ -485,15 +515,11 @@ public partial class ClientConnection : Node
     /// <summary>Test only: sends a join even when one was sent (the town refuses a second join on a joined connection).</summary>
     public void SendJoinAgainForTest(string sessionToken, Guid characterId) => Send(new JoinTownMessage(sessionToken, characterId));
 
-    /// <summary>Test only, until the game follows a handoff: asks a dungeon to join as <paramref name="characterId"/> with its token. Once per connection.</summary>
-    public bool SendJoinDungeonForTest(Guid characterId, string token)
-    {
-        if (Status != ConnectionStatus.Connected || _joinSent) return false;
-        _joinSent = true;
-        _joinSentMs = Time.GetTicksMsec();
-        Send(new JoinDungeonMessage(characterId, token));
-        return true;
-    }
+    /// <summary>
+    /// Test only: while true the connection neither polls nor hands on anything, as a client whose reads stall (ENet acknowledges
+    /// nothing meanwhile); what arrived is read once it is false again.
+    /// </summary>
+    public bool HoldForTest { get; set; }
 
     /// <summary>Test only: closes the transport under the client, as a socket error does (no disconnect signal).</summary>
     public void CloseTransportForTest() => _peer?.Close();
@@ -517,6 +543,9 @@ public partial class ClientConnection : Node
             return;
         }
         if (_peer is null || _session is null) return;
+#if DEBUG
+        if (HoldForTest) return;
+#endif
         _tick++;
 #if DEBUG
         HandOnArrived();
@@ -665,7 +694,7 @@ public partial class ClientConnection : Node
             case JoinResultMessage result:
                 JoinResult = result;
                 GD.Print(result.Joined
-                    ? $"{Tag} joined the town as player {result.PlayerId} (character {result.CharacterId})"
+                    ? $"{Tag} joined as player {result.PlayerId} (character {result.CharacterId})"
                     : $"{Tag} join refused: {result.Refusal}");
                 break;
             case ItemStateMessage items:

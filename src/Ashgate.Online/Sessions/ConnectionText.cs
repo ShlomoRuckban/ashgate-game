@@ -44,6 +44,7 @@ public static class ConnectionText
         JoinRefusal.CantBeSaved => "The server can't save this character's data. Ask an admin for help.",
         JoinRefusal.InDungeon => "Your character is still in a dungeon. Try again shortly.",
         JoinRefusal.BadToken => "The dungeon didn't accept the join. Enter the world again.",
+        JoinRefusal.BackToTown => "Your character couldn't be loaded in the dungeon, so it went back to town.",
         _ => "The town refused the join.",
     };
 

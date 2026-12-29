@@ -47,6 +47,9 @@ public enum JoinRefusal : byte
 
     /// <summary>A dungeon join's token is wrong, used already, out of time, or for a character not on that dungeon's roster.</summary>
     BadToken = 13,
+
+    /// <summary>The dungeon couldn't load the character and gave it back to the town as stored: join the town again (never retried at the dungeon, whose token is used).</summary>
+    BackToTown = 14,
 }
 
 /// <summary>

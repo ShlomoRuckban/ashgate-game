@@ -269,7 +269,7 @@ M8.2e3                         ──► M8.2g
 M8.2e (all five parts)         ──► M8.3a, M8.10b (+ M8.10a), M8.8a (+ M8.3c), M8.2f (+ BE-1)
 M8.3a + M8.3b + M8.10b         ──► M8.3c
 M8.4a + M8.3c                  ──► M8.4b
-M8.5a + M8.4b + M8.2c          ──► M8.5b ──► M8.5c, M8.5d, M8.5e (M8.5b1 needs only M8.4b and M8.2c; M8.5b1 ──► M8.5b2a ──► M8.5b2b ──► M8.5b3)
+M8.5a + M8.4b + M8.2c          ──► M8.5b ──► M8.5c, M8.5d, M8.5e (M8.5b1 needs only M8.4b and M8.2c; M8.5b1 ──► M8.5b2a ──► M8.5b2b1 ──► M8.5b2b2 ──► M8.5b3)
 M8.6a + M8.5b + M8.5d + M8.5e  ──► M8.6b (+ question 1)
 M8.6b + M8.5d                  ──► M8.6c ──► M8.6d ──► M8.6e ──► M8.6j, M8.6i
 M8.6e + M8.6j                  ──► M8.6f (gate)
@@ -729,7 +729,7 @@ Acceptance:
 
 Depends on: M8.5b1, M8.5a  
 Gate: none  
-Issues: #330 (M8.5b2a), #336 (M8.5b2b)
+Issues: #330 (M8.5b2a), #336 (M8.5b2b1), #341 (M8.5b2b2)
 
 - **Start:** after M8.5b1's saves settled: the town's `InstanceManager` (limits from the server configuration; the dungeon port range checked against the town's game and control-link ports), the control link (the town listens; the dungeon connects with its secret, M8.5a), the leases moved (freeze, `Save`, settled, move the lease, `Release`, and the tokens handed out only after `Released` with `Saved`; #258), the dungeon process started (`-- --server dungeon` with the port, the instance id, the secret and the link address; the roster comes over the link, M8.5a's working assumption 2; the secret never logged), its ready report, then each member's address and join token, and `HandOff`. A `Released` with `Saved = false` leaves that member in town frozen with writes stopped and an alert (#258).
 - **In the dungeon:** a dungeon server process (`--server dungeon`) checks each join's token (`JoinTokens`), loads each character through the store and builds its one `ServerPlayer` by M8.2e1's rules, and spawns the players into the dungeon scene, owner-simulated with presence as in town; the rooms' enemies don't spawn in a dungeon process until M8.6c. The dungeon refuses every request that would issue an item id (split, chest opening) with a reason, drops no loot, and refuses Drop until M8.6h. A trade request in the networked dungeon is refused, and the dungeon server answers or ignores every trade message (M8.7b review). Scenarios and CI have no backend, so this task decides how a dungeon process reaches the in-memory store (one store log for the town's and the dungeon's reads and writes).
@@ -768,7 +768,7 @@ Acceptance:
 
 Depends on: M8.5b2a  
 Gate: none  
-Issue: #336
+Issues: #336 (M8.5b2b1), #341 (M8.5b2b2)
 
 - **Client:** the "Client" bullet above: follow the handoff message (disconnect from the town, connect to the dungeon with the token, load the dungeon scene) and the way back; `WorldEntry.Server` carried across both (#258, M8.2g); the online dungeon never falls back to the local request handler (#272). Dungeons on by default.
 - **In the dungeon:** the players spawn into the dungeon scene, owner-simulated with presence as in town; the rooms' enemies don't spawn in a dungeon process until M8.6c. Requests that would issue an item id (split, chest opening) are refused with a reason, no loot drops, Drop is refused until M8.6h, and a trade request is refused with every trade message answered or ignored (M8.7b review).
@@ -776,6 +776,33 @@ Issue: #336
 - **Cost:** the dungeon process measured again with its scene; the instance maximum checked against it.
 
 Acceptance: the acceptance list above (`dungeon_handoff_solo` with the game's own client, the split refused during the countdown and in the dungeon, the dungeon's trade refusal).
+
+**Split** (M8.5b2b task chat, 2026-12-29): still too big for one PR, so it runs as two, the game's client first. Together they cover the bullets and acceptance above; M8.5b3 and every task that depends on M8.5b2 wait for both. #336's comments (the dungeon's goodbye waiting for its game peers, `ServerShutdown` on the town's stop, a failed dungeon read refused with a reason the client retries) go to M8.5b2b1.
+
+##### M8.5b2b1: The game follows the handoff
+
+Depends on: M8.5b2a  
+Gate: none  
+Issue: #336
+
+- **Client:** the "Client" bullet above. Dungeons on by default.
+- **In the dungeon (the client's scene):** the rooms stay quiet (no enemies, no run, and nothing the client would decide: no EXP, chests or loot). The dungeon server answers requests (split and chest opening refused with a reason, Drop refused until M8.6h, the rest by the rules), and refuses a trade request, answering every trade message.
+- **#336's comments:** the dungeon's goodbye waits for its game peers or a flush deadline; the town's stop gives `ServerShutdown`, not `ReturnedToTown`; a failed dungeon read isn't refused with a reason the client retries.
+- **Cost:** the town and one dungeon process measured again with the game's client following the handoff; the instance maximum checked against it.
+
+Acceptance: `dungeon_solo_handoff` (the name merged in M8.5b2a for the plan's `dungeon_handoff_solo`) with the game's own client; the split refused during the countdown and in the dungeon; the dungeon's trade refusal; a connection that reads nothing for a while after `send_back` still gets `Disconnect(ReturnedToTown)`.
+
+##### M8.5b2b2: The dungeon scene on the server and presence
+
+Depends on: M8.5b2b1  
+Gate: none  
+Issue: #341
+
+- **The dungeon scene on the server:** the dungeon process loads the dungeon scene (the rooms; their enemies don't spawn in a dungeon process until M8.6c), and the players spawn into it, owner-simulated with presence as in town.
+- **Presence reuse** and the GC check: the "Presence reuse" bullet above (#318).
+- **Cost:** the dungeon process measured again with its scene; the instance maximum checked against it.
+
+Acceptance: unit tests for the sequence reset on a new server, the rejoin re-shown and a motor's dodge off a ledge with 0 clamps; an online scenario where the game's player reports its pose in the dungeon and the dungeon holds it, with the sequence started again and no report stale; the GC check on the town and the dungeon process.
 
 ### M8.5b3: Parties in the dungeon
 

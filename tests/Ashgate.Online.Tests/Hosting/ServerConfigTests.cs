@@ -151,10 +151,11 @@ public class ServerConfigTests
     }
 
     [Fact]
-    public void Dungeons_are_off_by_default_and_their_settings_are_read()
+    public void Dungeons_are_on_by_default_and_their_settings_are_read()
     {
         var off = Parse("{}").Config!;
-        Assert.False(off.Dungeons);
+        Assert.True(off.Dungeons);
+        Assert.False(Parse("""{ "dungeons": false }""").Config!.Dungeons);
         Assert.Equal(OnlinePorts.DefaultLinkPort, off.LinkPort);
         Assert.Equal(new Ashgate.Online.Instances.InstanceLimits(), off.Instances);
         Assert.Equal("", off.DungeonAddress);

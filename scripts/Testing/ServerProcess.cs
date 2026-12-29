@@ -255,9 +255,10 @@ public sealed class ServerProcess : ChildProcess
 
     /// <summary>
     /// Starts a town server with <paramref name="configJson"/> as its configuration (<c>{port}</c> is replaced by
-    /// the port). <paramref name="port"/> null picks a free one. The server stops when <paramref name="parentPid"/>
-    /// exits (default: this run). Returns null with <paramref name="error"/> when the process can't be started (a
-    /// setup error).
+    /// the port). <paramref name="port"/> null picks a free one. A configuration that doesn't name <c>dungeons</c> gets
+    /// <c>"dungeons": false</c>, so a scenario's town starts no dungeon process (nor listens on the default link port) unless
+    /// the scenario asks. The server stops when <paramref name="parentPid"/> exits (default: this run). Returns null with
+    /// <paramref name="error"/> when the process can't be started (a setup error).
     /// </summary>
     public static ServerProcess? StartTown(string configJson, out string? error, int? port = null, int? parentPid = null)
     {
@@ -265,7 +266,10 @@ public sealed class ServerProcess : ChildProcess
         var dir = "user://scenario_servers";
         DirAccess.MakeDirRecursiveAbsolute(dir);
         var configFile = ProjectSettings.GlobalizePath($"{dir}/town_{chosen}_{Time.GetTicksUsec()}.json");
-        System.IO.File.WriteAllText(configFile, configJson.Replace("{port}", chosen.ToString()));
+        var json = configJson.Replace("{port}", chosen.ToString());
+        var open = json.IndexOf('{');
+        if (!json.Contains("\"dungeons\"", StringComparison.Ordinal) && open >= 0) json = json.Insert(open + 1, " \"dungeons\": false,");
+        System.IO.File.WriteAllText(configFile, json);
 
         var launched = Launch("server", [],
             ["--server", "town", "--config", configFile, "--exit-with-parent", (parentPid ?? OS.GetProcessId()).ToString()], out error);

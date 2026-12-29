@@ -283,6 +283,15 @@ public static class ServerRoutines
                 var live = dungeons.Manager.Live.OrderBy(i => i.Id).ToList();
                 return string.Join(' ', live.Select(i => $"{i.Id}:{i.State}:{i.Failure}:{i.Port}").Prepend($"{live.Count}"));
             },
+            // "<town next id> <entries> [<instance id>:<first>+<count>[,<first>+<count>...]:<held> ...]": the town's next item id and its
+            // live instances' id ranges and held characters, as its range file holds them.
+            ["id_ranges"] = (server, _) =>
+            {
+                var dungeons = server.Dungeons ?? throw new InvalidOperationException("dungeons are off");
+                var live = dungeons.Ranges.Live.OrderBy(e => e.InstanceId).ToList();
+                return string.Join(' ', live.Select(e => $"{e.InstanceId}:{string.Join(',', e.Ranges.Select(r => $"{r.First}+{r.Count}"))}:{e.Held.Count}")
+                    .Prepend($"{live.Count}").Prepend($"{server.Joins!.Ids.Next}"));
+            },
             // "dungeon_routine <instance id> <routine> [args]": writes the routine to that instance's process; its answer appears in
             // the town's output as "[dungeon <id>] [dungeon] routine ...". Answers "sent".
             ["dungeon_routine"] = (server, args) =>

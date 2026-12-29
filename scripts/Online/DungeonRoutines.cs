@@ -60,6 +60,13 @@ public static class DungeonRoutines
             },
             // "<files checked>": every data file the dungeon loaded (and the cache holds) stays loaded through a full collection; fails naming any lost.
             ["gc_check"] = (_, _) => DataFileCheck.Routine(TownPresenceData.Path),
+            // "<next> <remaining> <asked>": the next item id the dungeon issues, the ids left in its ranges, and whether it waits for a refill (1).
+            ["item_ids"] = (server, _) =>
+            {
+                var players = server.Players ?? throw new InvalidOperationException("the dungeon has no players yet");
+                var ids = global::Ashgate.Items.LootSession.Current.Ids;
+                return $"{ids.Next} {ids.Remaining} {(players.RefillAsked ? 1 : 0)}";
+            },
             // "<ready> <players> <leaving>": joins taken, players in, and those leaving.
             ["players"] = (server, _) =>
             {

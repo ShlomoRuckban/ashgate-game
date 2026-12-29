@@ -18,7 +18,9 @@ public class DungeonRequestsTests
 
     private sealed class World
     {
-        public World()
+        public const long RangeFirst = 1000;
+
+        public World(long rangeSize = 100_000)
         {
             Hero = new SaveWorld(Store).Seed(level: 5, itemId: 10);
             ulong seed = 70;
@@ -27,6 +29,7 @@ public class DungeonRequestsTests
                 secrets: new SeededSecrets());
             Requests = new DungeonRequests(Players);
             Assert.True(Players.Linked(new RosterMessage(4, 9, [new RosterMember(Hero, AccountRole.Player, false)])));
+            Assert.True(Players.IdsGranted(new IdRange(RangeFirst, rangeSize)));
             var link = new List<IMessage>();
             StepUntil(() => Players.Ready, link);
             var token = Assert.Single(link.OfType<InstanceReady>()).Tokens.Single().Token;
@@ -91,21 +94,45 @@ public class DungeonRequestsTests
     }
 
     [Fact]
-    public void A_split_a_chest_opening_and_a_drop_are_refused_with_their_reasons_and_change_nothing()
+    public void A_split_takes_its_new_id_from_the_dungeons_range_and_a_drop_is_refused()
     {
         var w = new World();
-        var revision = w.Player.Player.Revision;
 
         var split = w.Send(new SplitRequest(w.Ore, 2))!;
-        var chest = w.Send(new OpenChestRequest(null))!;
+        var revision = w.Player.Player.Revision;
         var drop = w.Send(new DropRequest(w.Ore, 1))!;
 
-        Assert.Equal(RequestRefusal.NewItemInDungeon, split.Result.Refusal);
-        Assert.Equal(RequestRefusal.NewItemInDungeon, chest.Result.Refusal);
+        Assert.Equal(RequestRefusal.None, split.Result.Refusal);
+        var made = Assert.Single(split.Items!.Bag, b => b.Item.Id != w.Ore && b.Item.DefinitionId == SaveWorld.Ore.Id).Item;
+        Assert.Equal(World.RangeFirst + 1, made.Id);
         Assert.Equal(RequestRefusal.DropInDungeon, drop.Result.Refusal);
-        Assert.All(new[] { split, chest, drop }, a => Assert.Null(a.Items));
+        Assert.Null(drop.Items);
         Assert.Equal(revision, w.Player.Player.Revision);
-        Assert.Equal(0, w.Requests.Waiting);
+    }
+
+    [Fact]
+    public void With_too_few_ids_left_a_chest_opening_and_then_a_split_are_refused_with_their_reason_and_change_nothing()
+    {
+        // The world's ore takes one of the range's 2 ids: one left, enough for a split, one short of a two-item chest.
+        var w = new World(rangeSize: 2);
+        var ore = new Ashgate.Combat.Loot.LootDrop(SaveWorld.Ore.Id, Rarity.Uncommon, 1);
+        Assert.Equal(ItemRefusal.None, w.Player.Player.Items.PendingChests.TryAdd(new Ashgate.Combat.Loot.RewardChest([ore, ore])));
+        var revision = w.Player.Player.Revision;
+
+        var chest = w.Send(new OpenChestRequest(0))!;
+        var oldest = w.Send(new OpenChestRequest(null))!;
+        Assert.Equal(RequestRefusal.NoItemIds, chest.Result.Refusal);
+        Assert.Equal(RequestRefusal.NoItemIds, oldest.Result.Refusal);
+        Assert.Equal(revision, w.Player.Player.Revision);
+        Assert.Single(w.Player.Player.Items.PendingChests.Chests);
+
+        Assert.Equal(RequestRefusal.None, w.Send(new SplitRequest(w.Ore, 2))!.Result.Refusal);
+        Assert.True(w.Session.Ids.IsExhausted);
+        revision = w.Player.Player.Revision;
+        var split = w.Send(new SplitRequest(w.Ore, 1))!;
+        Assert.Equal(RequestRefusal.NoItemIds, split.Result.Refusal);
+        Assert.Null(split.Items);
+        Assert.Equal(revision, w.Player.Player.Revision);
     }
 
     [Fact]

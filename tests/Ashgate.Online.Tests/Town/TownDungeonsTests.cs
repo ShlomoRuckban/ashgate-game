@@ -38,7 +38,7 @@ public class TownDungeonsTests
     {
         private int _observed;
 
-        public World(int players = 1, InstanceLimits? limits = null)
+        public World(int players = 1, InstanceLimits? limits = null, IdRangeFile? ranges = null)
         {
             for (var i = 0; i < players; i++)
             {
@@ -51,7 +51,7 @@ public class TownDungeonsTests
             Registry = new PartyRegistry(new PartyLimits { ReadyCheckCooldownTicks = 1, StartCountdownTicks = Countdown, StartSettleTicks = Settle });
             Parties = new TownParties(Town.Joins, Registry, log: Log.Add);
             Dungeons = new TownDungeons(Town.Joins, Parties, Launcher, limits ?? new InstanceLimits { StartTimeoutTicks = StartTimeout }, new StoreLinkServer(Town.Store),
-                "", Log.Add, new SeededSecrets(), Errors.Add);
+                "", Log.Add, new SeededSecrets(), Errors.Add, ranges);
             foreach (var joined in Town.Events.OfType<PlayerJoined>()) Parties.Joined(joined.Lease, joined.Resumed, Town.Tick);
             _observed = Town.Events.Count;
             Step();
@@ -891,5 +891,120 @@ public class TownDungeonsTests
 
         Assert.Equal(new IMessage[] { new PartyMemberLeft(w.Heroes[0]) }, w.LinkSends.Select(s => s.Message));
         Assert.Empty(w.Errors);
+    }
+
+    private static string TempRangeFile() => Path.Combine(Path.GetTempPath(), $"ashgate_ranges_{Guid.NewGuid():N}.json");
+
+    [Fact]
+    public void The_instance_gets_its_range_right_after_its_roster_and_another_when_it_asks_and_the_town_never_issues_inside_either()
+    {
+        const int size = 50;
+        var path = TempRangeFile();
+        try
+        {
+            using var w = new World(players: 2, limits: new InstanceLimits { StartTimeoutTicks = StartTimeout, IdRangeSize = size }, ranges: new IdRangeFile(path));
+            w.Launch();
+            var townNext = w.Town.Session.Ids.Next;
+            w.Ready();
+            var sends = w.LinkSends.Select(s => s.Message).ToList();
+            var roster = sends.FindIndex(m => m is RosterMessage);
+            Assert.Equal(new IdRange(townNext, size), sends[roster + 1]);
+
+            w.StepUntil(() => w.Sends.Any(s => s.Message is DungeonHandoffMessage));
+            w.LinkSends.Clear();
+            w.Packet(new IdRangeRequest(4));
+            var refill = Assert.IsType<IdRange>(Assert.Single(w.LinkSends).Message);
+            Assert.Equal(new IdRange(townNext + size, size), refill);
+
+            var issued = Enumerable.Range(0, 20).Select(_ => w.Town.Session.Ids.Issue()).ToList();
+            Assert.All(issued, id => Assert.True(id >= townNext + 2 * size));
+
+            // The file holds both ranges and the held characters before they are handed out, and follows each release.
+            var file = new IdRangeFile(path);
+            Assert.True(file.TryLoad(out var error), error);
+            var entry = Assert.Single(file.Inherited);
+            Assert.Equal((w.Instance.Id, w.Instance.Port), (entry.InstanceId, entry.Port));
+            Assert.Equal(new[] { new IdSpan(townNext, size), new IdSpan(townNext + size, size) }, entry.Ranges);
+            Assert.Equal(w.Heroes.ToHashSet(), entry.Held.ToHashSet());
+            Assert.Equal(townNext + 2 * size, file.Above);
+
+            w.Packet(new PlayerSaved(w.Heroes[0]));
+            file = new IdRangeFile(path);
+            Assert.True(file.TryLoad(out _));
+            Assert.Equal(new[] { w.Heroes[1] }, Assert.Single(file.Inherited).Held);
+
+            w.Packet(new PlayerSaved(w.Heroes[1]));
+            w.Packet(new ShuttingDown(ShutdownReason.RunOver));
+            w.Dungeons.ProcessExited(w.Instance.Id, w.Town.Tick);
+            w.Dungeons.LinkClosed(Link);
+            Assert.True(w.Instance.ProcessGone);
+            file = new IdRangeFile(path);
+            Assert.True(file.TryLoad(out _));
+            Assert.Empty(file.Inherited);
+            Assert.Empty(w.Dungeons.Ranges.Live);
+            Assert.Empty(w.Errors);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void A_range_that_cant_be_recorded_is_never_handed_out_so_the_dungeon_never_gets_ready()
+    {
+        // A directory where the file should be: every write fails.
+        var path = TempRangeFile();
+        Directory.CreateDirectory(path);
+        try
+        {
+            using var w = new World(ranges: new IdRangeFile(path));
+            w.Launch();
+            w.Dungeons.LinkConnected(Link);
+            w.Packet(new LinkHello(w.Instance.Id, w.Instance.Secret));
+
+            Assert.Contains(w.LinkSends, s => s.Message is RosterMessage);
+            Assert.DoesNotContain(w.LinkSends, s => s.Message is IdRange);
+            Assert.Contains(w.Errors, e => e.Contains("no item id range handed out", StringComparison.Ordinal));
+            Assert.Empty(w.Dungeons.Ranges.Live);
+        }
+        finally
+        {
+            Directory.Delete(path, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void A_range_ask_before_ready_or_from_a_failed_instance_gets_no_range()
+    {
+        using var w = new World();
+        w.Launch();
+        w.Dungeons.LinkConnected(Link);
+        w.Packet(new LinkHello(w.Instance.Id, w.Instance.Secret));
+        w.LinkSends.Clear();
+
+        w.Packet(new IdRangeRequest(0));
+        Assert.Empty(w.LinkSends);
+
+        w.Dungeons.Manager.Fail(w.Instance.Id, InstanceFailure.NotAnswering);
+        w.Packet(new IdRangeRequest(0));
+        Assert.DoesNotContain(w.LinkSends, s => s.Message is IdRange);
+    }
+
+    [Fact]
+    public void A_dungeon_asking_the_store_for_the_next_item_id_is_refused()
+    {
+        using var w = new World();
+        w.Launch();
+        w.Ready();
+        w.StepUntil(() => w.Sends.Any(s => s.Message is DungeonHandoffMessage));
+        var calls = w.Town.Store.Log.Count(e => e.Call == StoreCall.NextItemId);
+
+        w.Packet(new StoreCallMessage(1, 0, 1, StoreCall.NextItemId, w.Heroes[0], ""));
+        Thread.Sleep(20);
+        w.Take();
+
+        Assert.DoesNotContain(w.LinkSends, s => s.Message is StoreAnswerMessage);
+        Assert.Equal(calls, w.Town.Store.Log.Count(e => e.Call == StoreCall.NextItemId));
     }
 }

@@ -446,6 +446,7 @@ public sealed class ChatOverResultsWithChestsScenario : Scenario
             .Check(Last + 3, "Enter opened the chat over the results panel", ctx => ChatBench.Window(ctx) is { IsOpen: true } chat && chat.InputLine.HasFocus())
             .Check(Last + 3, "the chat covers none of the results panel", ctx => ChatBench.ClearOf(ctx, ChestRun.Results(_r.Run!).Frame))
             .Check(Last + 3, "the newest lines show above the input line", ctx => ChatBench.ShowsNewestOverInput(ctx))
+            .Screenshot(Last + 4, "typing_over_results")
             .Tap(Last + 4, InputActions.SystemMenu)
             .Check(Last + 5, "Esc closed the chat", ctx => !ChatBench.Window(ctx).IsOpen)
             .Check(Last + 5, "the notice strip shows line 4, clear of the results panel", ctx =>
@@ -455,8 +456,9 @@ public sealed class ChatOverResultsWithChestsScenario : Scenario
                 return strip.Text.EndsWith("line 4", System.StringComparison.Ordinal) && strip.IsVisibleInTree()
                     && ChatBench.ClearOf(ctx, ChestRun.Results(_r.Run!).Frame);
             })
-            .At(Last + 5, _ => RunState.Leave(), "leave the run")
-            .End(Last + 5);
+            .Screenshot(Last + 6, "strip_beside_results")
+            .At(Last + 6, _ => RunState.Leave(), "leave the run")
+            .End(Last + 6);
     }
 }
 
@@ -498,6 +500,7 @@ public sealed class ChatOverRevivePanelScenario : Scenario
             ChatBench.Window(ctx) is { IsOpen: true } chat && chat.InputLine.HasFocus() && LifeBench.Panel(ctx).IsOpen)
         .Check(KillAt + 5, "the newest lines show above the input line", ctx => ChatBench.ShowsNewestOverInput(ctx))
         .Check(KillAt + 5, "the chat covers none of the revive panel", ctx => ChatBench.ClearOf(ctx, ReviveFrame(ctx)))
+        .Screenshot(KillAt + 6, "typing_over_revive")
         .Tap(KillAt + 6, InputActions.SystemMenu)
         .Check(KillAt + 7, "Esc closed the chat; the revive panel is still open", ctx =>
             !ChatBench.Window(ctx).IsOpen && LifeBench.Panel(ctx).IsOpen)

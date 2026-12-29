@@ -35,6 +35,20 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - The M4 working assumptions and designer questions are on #52, each phrased so "yes" accepts what was built. A "no" becomes a follow-up task.
   - Left for later (from the task entries): the two per-call physics queries at `scripts/Dev/DevCheats.cs:206` and `scripts/Rooms/Room.cs:473` still rely on the GC (fixed in M5.9). The wall check for the final boss's escape attacks treats the boss room as an empty square. `boss_phases_no_skip` takes its phase 3 screenshot after the kill, so `m4.5c-phase3-eruption.png` comes from `boss_multizone_shapes`.
 
+## 2026-12-29: M8 eighteenth task chat handover
+
+The eighteenth M8 task chat hands over early: it already had one automatic compaction. No worker and no reviewer is running, and no review round has started.
+- **Open:** PR #342, M8.5b2b1 the game follows the handoff (#336, card In Review, `OnlineProtocol.Version` 18), head 48e7d77, branch `feat/m8.5b2b-game-in-dungeon`.
+  - The worker's own logs (build, import, unit tests with CI's filter, all scenarios) passed on 71d1741; the two later commits only change `docs/progress.md`.
+  - The orchestrator started PR CI on 48e7d77 with the draft toggle. No review agent has run yet: the next chat starts round 1 (test-runner, plan-reviewer, designer, then pr-reviewer) and watches that CI run to its end.
+  - It handles #336's three comments (the dungeon waits for game peers or a 60-tick flush before it exits; `ServerShutdown` when the town stops; a new `BackToTown` refusal the client doesn't retry) and turns dungeons on by default.
+  - Worktree handed over: `D:\Dev\Ashgate\ashgate-game\.claude\worktrees\agent-a648413b88f5c65ec` (with the agent branch `worktree-agent-a648413b88f5c65ec`). The worker is stopped, so fix rounds need a new worker in that worktree.
+- **Split:** M8.5b2b runs as M8.5b2b1 (#336, PR #342) and M8.5b2b2, the server's dungeon scene and presence (#341, new, card Todo: the scene, presence reuse with #318's lows, the GC check and the scene's cost). The split is recorded in `plan/M8-online.md` on PR #342's branch.
+- **Questions on #52:** "M8.5b2b (PR #342)" working assumptions 1-6.
+- **Next chat** (`/run-milestone M8`):
+  - Review PR #342 and merge it, then M8.5b2b2 (#341), then M8.5b3 (#331; read its comment from PR #339: a returning party member leaves the party).
+  - Rules carried over from the seventeenth chat's entry below stay as they are.
+
 ## 2026-12-29: M8 seventeenth task chat handover
 
 The seventeenth M8 task chat hands over with context margin. No worker and no reviewer is running, and no PR is open besides this handover's.

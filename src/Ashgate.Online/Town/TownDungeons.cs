@@ -32,7 +32,8 @@ public interface IDungeonLauncher
 /// process is confirmed gone only once its link closed or <see cref="DrainTicks"/> passed after it exited, so a clean exit ends
 /// <see cref="InstanceState.Exited"/>. While a run lasts, party lines cross its link both ways (<see cref="RelayPartyLine"/>, a
 /// dungeon's <see cref="PartyChatLine"/>) and reach only its roster members still in the party, and each roster member that leaves
-/// the party is reported to the dungeon once (<see cref="PartyMemberLeft"/>). Instances are keyed by id. Every handler catches and logs, so one fault can't leave a
+/// the party is reported to the dungeon once (<see cref="PartyMemberLeft"/>) and stays out of that run's party lines on both sides
+/// until the run ends, even if invited back. Instances are keyed by id. Every handler catches and logs, so one fault can't leave a
 /// character held. Driven from the town's main thread; the glue sends what <see cref="TakeLinkSends"/>, <see cref="TakeSends"/> and
 /// <see cref="TakeKicks"/> return. Cost: one pass over the live instances per tick (at most <see cref="InstanceLimits.MaxInstances"/>);
 /// a start's steps scan its roster (at most 8) (estimate, unmeasured).
@@ -384,23 +385,24 @@ public sealed class TownDungeons
             foreach (var run in _runs.Values)
             {
                 if (run is not { HandedOff: true, Cancelled: false } || run.PartyId != party || run.Instance.ProcessGone) continue;
-                if (!run.Members.Any(m => m.Player == playerId && m.Character == characterId)) continue;
-                if (!run.Members.Any(m => m.Player != playerId && run.Instance.Holds(m.Character) && InParty(run, m.Player))) continue;
+                if (!run.Members.Any(m => m.Player == playerId && m.Character == characterId) || run.LeftParty.Contains(characterId)) continue;
+                if (!run.Members.Any(m => m.Player != playerId && run.Instance.Holds(m.Character) && InRunParty(run, m.Player, m.Character))) continue;
                 if (LinkOf(run.Instance) is { } link) _linkSends.Add((link, new PartyChatLine(characterId, line.SenderName, line.Text)));
             }
         });
     }
 
-    // A dungeon player's party line: to the run's roster members back in town (an online lease here) and still in the party.
+    // A dungeon player's party line: to the run's roster members back in town (an online lease here) and still in the run's party.
     private void FromDungeon(DungeonInstance instance, PartyChatLine line)
     {
         if (!_runs.TryGetValue(instance.Id, out var run) || run is not { HandedOff: true } || run.PartyId == 0) return;
-        if (run.Members.FirstOrDefault(m => m.Character == line.SenderCharacterId) is not { Player: not 0 } sender || !InParty(run, sender.Player)) return;
+        ReportPartyLeavers();
+        if (run.Members.FirstOrDefault(m => m.Character == line.SenderCharacterId) is not { Player: not 0 } sender || !InRunParty(run, sender.Player, sender.Character)) return;
         if (System.Text.Encoding.UTF8.GetByteCount(line.SenderName) > ChatWire.MaxNameBytes) return;
         var message = new ChatLineMessage(Chat.ChatChannel.Party, line.SenderName, line.Text);
         foreach (var (player, character) in run.Members)
         {
-            if (character == sender.Character || !InParty(run, player)) continue;
+            if (character == sender.Character || !InRunParty(run, player, character)) continue;
             if (_joins.Leases.FirstOrDefault(l => l.PlayerId == player) is { State: LeaseState.Online, PeerId: { } peer } lease && lease.CharacterId == character)
                 _sends.Add(new TownChatSend(peer, message));
         }
@@ -419,6 +421,9 @@ public sealed class TownDungeons
     }
 
     private bool InParty(Run run, long player) => _parties.Registry.PartyIdOf(player) == run.PartyId;
+
+    // The dungeon keeps a reported leaver out for the rest of the run, so the town does too, even if it was invited back: heard both ways or neither.
+    private bool InRunParty(Run run, long player, Guid character) => !run.LeftParty.Contains(character) && InParty(run, player);
 
     private int? LinkOf(DungeonInstance instance)
     {

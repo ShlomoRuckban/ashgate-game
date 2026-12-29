@@ -848,6 +848,38 @@ public class TownDungeonsTests
     }
 
     [Fact]
+    public void A_member_who_left_mid_run_and_was_invited_back_stays_out_of_the_runs_lines_both_ways()
+    {
+        var (w, ids) = LeaderBackInTown(players: 3);
+        using var cleanup = w;
+        w.Packet(new PlayerSaved(w.Heroes[2]));
+        w.Step(3);
+        Assert.Equal(ids[2], w.JoinAgain(2, 21)!.PlayerId);
+
+        Assert.Equal(PartyRefusal.None, w.Registry.Leave(ids[2], w.Town.Tick));
+        w.Step();
+        Assert.Contains(w.LinkSends, s => s.Message is PartyMemberLeft m && m.CharacterId == w.Heroes[2]);
+        Assert.Equal(PartyRefusal.None, w.Registry.Invite(ids[0], ids[2], w.Town.Tick));
+        Assert.Equal(PartyRefusal.None, w.Registry.Accept(ids[2], ids[0], w.Town.Tick));
+        Assert.Equal(w.Registry.PartyIdOf(ids[0]), w.Registry.PartyIdOf(ids[2]));
+        w.Step();
+        w.LinkSends.Clear();
+        w.Sends.Clear();
+
+        w.Packet(new PartyChatLine(w.Heroes[1], "Hero1", "from below"));
+        w.Dungeons.RelayPartyLine(ids[2], w.Heroes[2], PartyLine("Hero2", "from the one back"));
+        w.Take();
+
+        // The dungeon keeps hero 2 out for the rest of the run, so the town does too: neither way, never just one.
+        var heardBelow = w.LinkSends.Any(s => s.Message is PartyChatLine { Text: "from the one back" });
+        var heardHere = PeersGot(w, "from below").Contains(21);
+        Assert.Equal(heardBelow, heardHere);
+        Assert.False(heardHere);
+        Assert.Equal([LeaderBack], PeersGot(w, "from below"));
+        Assert.Empty(w.Errors);
+    }
+
+    [Fact]
     public void A_roster_member_leaving_the_party_in_town_is_reported_on_the_next_update()
     {
         var (w, ids) = LeaderBackInTown(players: 3);

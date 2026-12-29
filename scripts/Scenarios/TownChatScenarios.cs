@@ -412,6 +412,48 @@ public sealed class ChestCapNoticeScenario : Scenario
 }
 
 /// <summary>
+/// An S run that gives 6 chests, so the results panel's chest list is at its tallest (5 rows shown): with four lines in the chat,
+/// Enter opens it over the panel, and while typing the newest lines show above the input line without covering any of the panel.
+/// </summary>
+public sealed class ChatOverResultsWithChestsScenario : Scenario
+{
+    private const int Last = 600;
+    private const int Chests = 6;
+    private readonly ChestRun _r = new();
+
+    public override string Name => "chat_over_results_with_chests";
+    public override string ScenePath => DungeonRun.DungeonScene;
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+        {
+            ChatWindow.ClearIn(ctx.Tree);
+            LootBench.NoDrops();
+            var run = DungeonBench.Run(ctx);
+            run.UseGrades(run.Grades with { RewardS = run.Grades.RewardS with { Chests = Chests } });
+            _r.Attach(ctx, run);
+        }, "no kill drops, an S grade gives 6 chests, W held");
+        for (var f = 1; f < Last; f++) s.At(f, ctx => _r.Step(ctx), "run");
+        s.Check(Last, "the results panel is open with its 6 chests", ctx =>
+                ChestRun.Results(_r.Run!) is { IsOpen: true } results && results.ShownChests.Count == Chests)
+            .At(Last, ctx =>
+            {
+                for (var i = 1; i <= 4; i++) ChatWindow.SystemLine(ctx.Tree, $"line {i}");
+            }, "four lines reach the chat")
+            .At(Last, ChatBench.RequireDefaultScreen, "the screen is the default 1152x648")
+            .Tap(Last + 1, InputActions.Chat)
+            .Check(Last + 3, "Enter opened the chat over the results panel", ctx => ChatBench.Window(ctx) is { IsOpen: true } chat && chat.InputLine.HasFocus())
+            .Check(Last + 3, "the chat covers none of the results panel", ctx => ChatBench.ClearOf(ctx, ChestRun.Results(_r.Run!).Frame))
+            .Check(Last + 3, "the newest lines show above the input line", ctx => ChatBench.ShowsNewestOverInput(ctx))
+            .Tap(Last + 4, InputActions.SystemMenu)
+            .Check(Last + 5, "Esc closed the chat", ctx => !ChatBench.Window(ctx).IsOpen)
+            .At(Last + 5, _ => RunState.Leave(), "leave the run")
+            .End(Last + 5);
+    }
+}
+
+/// <summary>
 /// Dead with the revive panel open and four lines in the chat: Enter opens the chat over the panel, and while typing the newest
 /// lines show above the input line, clear of the panel. Esc cancels; the player revives.
 /// </summary>

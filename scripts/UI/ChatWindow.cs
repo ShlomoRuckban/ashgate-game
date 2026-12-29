@@ -41,11 +41,17 @@ public partial class ChatWindow : GatedPanel
     /// <summary>About three lines: the newest lines kept above the input line while typing over a run-end or revive panel.</summary>
     private const float InputOnlyLogHeight = 54f;
 
-    /// <summary>
-    /// Narrower while typing over a centred run-end panel (at least 360 px wide, so its left edge is at most 396 px in at 1152 px),
-    /// so the lines above the input never reach it.
-    /// </summary>
+    /// <summary>The box's width while typing over a panel; it keeps clear of the panel's box by <see cref="OverPanelBox"/>, not by its width.</summary>
     private const float InputOnlyWidth = 360f;
+
+    /// <summary>One line of the log's 13 px font with its spacing (estimate).</summary>
+    private const float LineHeight = 18f;
+
+    /// <summary>Space kept between the box and a panel's box.</summary>
+    private const float CoverGap = 4f;
+
+    /// <summary>The narrowest column left of a panel that still holds the party tab and a usable input line.</summary>
+    private const float MinColumnWidth = 120f;
     private const float Margin = 24f;
 
     /// <summary>Above the HUD bars at the bottom left (HP, MP, level and Wrath reach about 180 px up).</summary>
@@ -431,7 +437,8 @@ public partial class ChatWindow : GatedPanel
     /// Open: the box and the full log. Closed: no box, only the last few lines over the world, and nothing at all with no
     /// lines, so an idle chat never darkens the view in a fight.
     /// While <see cref="Covered"/>: closed, no panel at all (lines go to <see cref="NoticeStrip"/>); open (over a run-end panel,
-    /// which takes no keys), the input line under the newest three lines or so, narrower, from the bottom margin where the strip sits.
+    /// which takes no keys), the input line under the newest lines from the bottom margin where the strip sits, placed clear of the
+    /// panel's box (<see cref="OverPanelBox"/>).
     /// </summary>
     private void ApplyLook()
     {
@@ -449,21 +456,24 @@ public partial class ChatWindow : GatedPanel
             (false, true) => Look.Hidden,
             _ => _lines.Count > 0 ? Look.Lines : Look.Empty,
         };
-        if (look == _look) return;
+        // The panel's box can change size while it is open (its chests appear), so the box over it is placed again every frame.
+        var over = look == Look.InputOnly ? OverPanelBox() : default;
+        if (look == _look && over == _over) return;
         _look = look;
+        _over = over;
         Panel.Visible = look != Look.Hidden;
         Panel.AddThemeStyleboxOverride("panel", IsOpen ? _openBox : _closedBox);
-        Log.Visible = look is Look.Open or Look.Lines or Look.InputOnly;
+        Log.Visible = look is Look.Open or Look.Lines || (look == Look.InputOnly && over.LogHeight > 0);
         var height = look switch
         {
             Look.Open => LogHeight,
-            Look.InputOnly => InputOnlyLogHeight,
+            Look.InputOnly => over.LogHeight,
             _ => ClosedLogHeight,
         };
         Log.CustomMinimumSize = new Vector2(0, height);
         if (look == Look.InputOnly)
         {
-            Panel.OffsetRight = Margin + InputOnlyWidth;
+            Panel.OffsetRight = Margin + over.Width;
             Panel.OffsetBottom = -2f;
             Panel.OffsetTop = -2f - InputOnlyHeight - height;
             return;
@@ -471,6 +481,51 @@ public partial class ChatWindow : GatedPanel
         Panel.OffsetRight = Margin + Width;
         Panel.OffsetBottom = -BottomOffset;
         Panel.OffsetTop = -BottomOffset - height - (IsOpen ? 34f : 12f);
+    }
+
+    /// <summary>The chat's box while typing over a run-end or revive panel: its width and the height of the lines above the input.</summary>
+    private readonly record struct OverBox(float Width, float LogHeight);
+
+    private OverBox _over;
+
+    /// <summary>
+    /// Where the box over a panel goes, from the bottom left: the full box (360 px, about three lines) if it is clear of every open
+    /// run-end or revive panel box; else as many whole lines as fit under the lowest one in its way; else, when not even the input
+    /// row fits under it (a results panel with a long chest list reaches the screen's bottom margin), a column left of it with the
+    /// lines; else the full box over the panel, as nothing fits beside it.
+    /// </summary>
+    private OverBox OverPanelBox()
+    {
+        var screen = GetViewport().GetVisibleRect().Size;
+        var covers = new List<Rect2>(RunEndPanel.OpenFrameRects());
+        if (GetTree().GetFirstNodeInGroup(RevivePanel.Group) is RevivePanel { Shown: true } revive && revive.Frame.IsVisibleInTree())
+            covers.Add(revive.Frame.GetGlobalRect());
+        var full = new OverBox(InputOnlyWidth, InputOnlyLogHeight);
+        if (Clear(full)) return full;
+        for (var lines = InputOnlyLogHeight - LineHeight; lines >= 0f; lines -= LineHeight)
+        {
+            var fewer = new OverBox(InputOnlyWidth, lines < LineHeight ? 0f : lines);
+            if (Clear(fewer)) return fewer;
+        }
+        var left = Margin + InputOnlyWidth;
+        foreach (var cover in covers)
+            if (cover.Intersects(Rect(full))) left = Mathf.Min(left, cover.Position.X - CoverGap);
+        var column = new OverBox(left - Margin, InputOnlyLogHeight);
+        return column.Width >= MinColumnWidth && Clear(column) ? column : full;
+
+        Rect2 Rect(OverBox box)
+        {
+            var height = InputOnlyHeight + box.LogHeight;
+            return new Rect2(Margin, screen.Y - 2f - height - CoverGap, box.Width + CoverGap, height + CoverGap);
+        }
+
+        bool Clear(OverBox box)
+        {
+            var rect = Rect(box);
+            foreach (var cover in covers)
+                if (cover.Intersects(rect)) return false;
+            return true;
+        }
     }
 
     /// <summary>Another panel holds the input gate: a window or menu that takes the keys, or a run-end or revive panel.</summary>

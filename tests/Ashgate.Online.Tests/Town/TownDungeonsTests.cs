@@ -380,6 +380,77 @@ public class TownDungeonsTests
     }
 
     [Fact]
+    public void A_town_join_that_arrives_within_the_window_keeps_the_party_even_when_its_read_ends_after_the_window()
+    {
+        const int expiry = 120;
+        using var w = new World(players: 3, limits: new InstanceLimits { StartTimeoutTicks = StartTimeout, TokenExpiryTicks = expiry });
+        w.Launch();
+        w.Ready();
+        w.StepUntil(() => w.Sends.Count(s => s.Message is DungeonHandoffMessage) == 3);
+        var ids = new[] { w.Id(0), w.Id(1), w.Id(2) };
+        var party = w.Registry.PartyIdOf(ids[0]);
+        for (var i = 0; i < 3; i++) w.Town.Leave(World.Peer(i));
+        w.Observe();
+        w.Take();
+
+        w.Packet(new PlayerSaved(w.Heroes[2]));
+        var released = w.Town.Tick;
+        w.Step(expiry - 2);
+        w.Town.Reads.HoldReads();
+        w.Town.Join(22, w.Tokens[2], w.Heroes[2]);
+        w.Step(7);
+        Assert.Equal(released + expiry + 5, w.Town.Tick);
+        Assert.True(w.Town.Joins.IsJoining(w.Heroes[2]), "setup: the join isn't pending past the window");
+        Assert.Equal(party, w.Registry.PartyIdOf(ids[2]));
+        Assert.Equal(1, w.Dungeons.Returning);
+
+        w.Town.Reads.ReleaseReads();
+        w.Town.RunUntil(() => w.Town.Events.OfType<PlayerJoined>().Any(j => j.PeerId == 22));
+        w.Step();
+
+        var joined = w.Town.Events.OfType<PlayerJoined>().Single(j => j.PeerId == 22);
+        Assert.Equal(ids[2], joined.Lease.PlayerId);
+        Assert.Equal(party, w.Registry.PartyIdOf(ids[2]));
+        Assert.Equal(0, w.Dungeons.Returning);
+        var back = w.StatesTo(22).Last();
+        Assert.Equal(party, back.PartyId);
+        Assert.Contains(back.Members, m => m.Player == ids[2] && m.Place == MemberPlace.Town);
+        Assert.Empty(w.Errors);
+    }
+
+    [Fact]
+    public void A_member_back_under_another_id_leaves_its_party_under_the_old_one_so_nobody_stays_away()
+    {
+        using var w = new World(players: 2);
+        w.Launch();
+        w.Ready();
+        w.StepUntil(() => w.Sends.Count(s => s.Message is DungeonHandoffMessage) == 2);
+        var ids = new[] { w.Id(0), w.Id(1) };
+        foreach (var i in new[] { 0, 1 }) w.Town.Leave(World.Peer(i));
+        w.Observe();
+        w.Take();
+        foreach (var i in new[] { 0, 1 }) w.Packet(new PlayerSaved(w.Heroes[i]));
+        w.Step(3);
+        Assert.Equal(ids[0], w.JoinAgain(0, 20)!.PlayerId);
+        var kept = w.Parties.KeptPlayers;
+
+        // The old id is refused (here: another lease holds the id the hook gives), so the join gets a new one.
+        w.Town.Joins.ReturningPlayerId = _ => ids[0];
+        var other = w.JoinAgain(1, 21)!;
+
+        Assert.True(other.Joined);
+        Assert.NotEqual(ids[1], other.PlayerId);
+        Assert.Equal(0, w.Dungeons.Returning);
+        Assert.Equal(0, w.Registry.PartyIdOf(ids[1]));
+        Assert.NotEqual(MemberPlace.Dungeon, w.Registry.PlaceOf(ids[1]));
+        Assert.NotEqual(PartyRefusal.MembersAway, w.Registry.OpenReadyCheck(ids[0], w.Town.Tick));
+        Assert.Equal(kept, w.Parties.KeptPlayers);
+        Assert.Equal(new PartyStateMessage(0, 0, PartyPhase.Open, 0, []), Assert.Single(w.StatesTo(21)));
+        Assert.Contains(w.Log, l => l.Contains("the old one leaves its party", StringComparison.Ordinal));
+        Assert.Empty(w.Errors);
+    }
+
+    [Fact]
     public void A_start_past_the_instance_limit_is_refused_and_nobody_leaves_the_town()
     {
         using var w = new World(players: 2, limits: new InstanceLimits { StartTimeoutTicks = StartTimeout, MaxInstances = 1 });

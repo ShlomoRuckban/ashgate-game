@@ -27,7 +27,8 @@ public interface IDungeonLauncher
 /// whose lease already moved back to Enter world (<see cref="DisconnectReason.DungeonFailed"/>); nothing was loaded in the
 /// dungeon then, so the store holds the town's save. A character the dungeon reports saved is the town's again; its party keeps
 /// it as in the dungeon until its town join comes back under the same player id (<see cref="TownJoins.ReturningPlayerId"/>), or
-/// as disconnected once <see cref="InstanceLimits.TokenExpiryTicks"/> passed without one (<see cref="TownParties.ReturnLapsed"/>). The instance's
+/// as disconnected once <see cref="InstanceLimits.TokenExpiryTicks"/> passed without one arriving, or once it joined under another
+/// id (<see cref="TownParties.ReturnLapsed"/>). The instance's
 /// process is confirmed gone only once its link closed or <see cref="DrainTicks"/> passed after it exited, so a clean exit ends
 /// <see cref="InstanceState.Exited"/>. Instances are keyed by id. Every handler catches and logs, so one fault can't leave a
 /// character held. Driven from the town's main thread; the glue sends what <see cref="TakeLinkSends"/>, <see cref="TakeSends"/> and
@@ -230,8 +231,13 @@ public sealed class TownDungeons
                     else if (!live.HandedOff) live.Departed.Add(departed.Lease.PlayerId);
                     break;
                 case PlayerJoined joined:
-                    // Back in town under its old id: TownParties.Joined puts it in town in its party.
-                    _returning.Remove(joined.Lease.CharacterId);
+                    // Back in town under its old id: TownParties.Joined puts it in town in its party. Under another id (the old one
+                    // was refused) nothing would ever bring the old id back, so it leaves its party as if its window had passed.
+                    if (_returning.Remove(joined.Lease.CharacterId, out var back) && back.Player != joined.Lease.PlayerId)
+                    {
+                        Log($"character {joined.Lease.CharacterId} joined the town under player {joined.Lease.PlayerId}, not {back.Player}, after the dungeon; the old one leaves its party");
+                        _parties.ReturnLapsed(back.Player, _tick);
+                    }
                     break;
             }
         });
@@ -251,8 +257,9 @@ public sealed class TownDungeons
             }
             foreach (var player in _departLater) _parties.Departed(player, tick);
             _departLater.Clear();
-            // A player its dungeon let go whose town join didn't come within its window is treated as disconnected.
-            foreach (var (character, (player, _)) in _returning.Where(r => tick >= r.Value.Until).ToList())
+            // A player its dungeon let go whose town join didn't arrive within its window is treated as disconnected; a join that
+            // arrived in time keeps the window open while it is checked and read (one arriving later finds the window gone).
+            foreach (var (character, (player, _)) in _returning.Where(r => tick >= r.Value.Until && !_joins.IsJoining(r.Key)).ToList())
             {
                 _returning.Remove(character);
                 Log($"character {character} (player {player}) didn't join the town within its window after the dungeon; it leaves its party");

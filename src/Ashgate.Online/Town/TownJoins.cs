@@ -216,6 +216,9 @@ public sealed class TownJoins : IDisposable
     /// <summary>Joins being checked or read now.</summary>
     public int PendingJoins => _pending.Count;
 
+    /// <summary>Whether a join for <paramref name="characterId"/> is being checked or read now.</summary>
+    public bool IsJoining(Guid characterId) => _pending.Values.Any(p => p.CharacterId == characterId);
+
     /// <summary>Kicked or refused connections whose close <see cref="Leave"/> hasn't reported yet; 0 once every one did.</summary>
     public int ClosingPeers => _closing.Count;
 

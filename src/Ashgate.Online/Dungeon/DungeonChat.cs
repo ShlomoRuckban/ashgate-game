@@ -1,4 +1,5 @@
 using Ashgate.Online.Chat;
+using Ashgate.Online.Instances;
 using Ashgate.Online.Protocol;
 using Ashgate.Online.Town;
 
@@ -7,11 +8,14 @@ namespace Ashgate.Online.Dungeon;
 /// <summary>
 /// A dungeon process's chat: each joined player's line goes through <see cref="ChatRules"/> (place dungeon, so every line is a party
 /// line) with the dungeon's own tick, and reaches every player of the run's roster joined here and not leaving. The party lookup
-/// is the run's roster, not the town's party, so a player invited in town after the start never gets these lines. A roster
-/// member muted at the start (the roster's flag) or later (<see cref="MuteChanged"/>) is refused as in town. The town's party
-/// and trade commands answer that they work only in town. Each player's rate windows live in a <see cref="ChatSender"/> kept by
-/// player id until <see cref="Leave"/>. Driven from the dungeon's main thread. Cost per line: one pass over the dungeon's players
-/// (at most <see cref="Instances.InstanceLimits.MaxRoster"/>) (estimate, unmeasured), at most the rate limit's lines per player.
+/// is the run's roster, not the town's party, so a player invited in town after the start never gets these lines; a roster member
+/// the town reports out of the party (<see cref="LeftParty"/>) neither gets nor sends them any more. Each party line also goes to
+/// the town (<see cref="TakeLinkSends"/>), which hands it to the roster members back in town and still in the party; a line from
+/// one of those (<see cref="FromTown"/>) reaches the roster players here. A roster member muted at the start (the roster's flag) or
+/// later (<see cref="MuteChanged"/>) is refused as in town. The town's party and trade commands answer that they work only in
+/// town. Each player's rate windows live in a <see cref="ChatSender"/> kept by player id until <see cref="Leave"/>. Driven from the
+/// dungeon's main thread. Cost per line: one pass over the dungeon's players (at most <see cref="InstanceLimits.MaxRoster"/>)
+/// (estimate, unmeasured), at most the rate limit's lines per player, and one link message per party line.
 /// </summary>
 public sealed class DungeonChat : IPartyLookup, IMuteLookup
 {
@@ -24,6 +28,8 @@ public sealed class DungeonChat : IPartyLookup, IMuteLookup
     private readonly DungeonPlayers _players;
     private readonly Dictionary<long, ChatSender> _senders = [];
     private readonly Dictionary<Guid, bool> _mutes = [];
+    private readonly HashSet<Guid> _leftParty = [];
+    private readonly List<PartyChatLine> _linkSends = [];
 
     public DungeonChat(DungeonPlayers players, ChatLimits? limits = null)
     {
@@ -43,7 +49,8 @@ public sealed class DungeonChat : IPartyLookup, IMuteLookup
 
     /// <summary>
     /// <paramref name="peerId"/>'s line at the dungeon's tick <paramref name="tick"/>: the messages to send, the sender's own line
-    /// included; empty when the connection plays no player here that is staying (one still joining, or leaving).
+    /// included; empty when the connection plays no player here that is staying (one still joining, or leaving). A party line is
+    /// also queued for the town; a roster member out of the party is refused as not in one.
     /// </summary>
     public IReadOnlyList<TownChatSend> Handle(int peerId, ChatSendMessage message, long tick)
     {
@@ -53,11 +60,37 @@ public sealed class DungeonChat : IPartyLookup, IMuteLookup
             _senders[player.PlayerId] = sender = new ChatSender(player.PlayerId, player.Record.Name);
         var result = Rules.Send(sender, message.Channel, message.Text, new ChatContext(tick));
         if (!result.Ok) return [new TownChatSend(peerId, new ChatRefusedMessage(result.Refusal))];
+        var partyLine = result.Deliveries.Select(d => d.Line).FirstOrDefault(l => l.Channel == ChatChannel.Party);
+        if (partyLine is not null && _leftParty.Contains(player.CharacterId)) return [new TownChatSend(peerId, new ChatRefusedMessage(ChatRefusal.NotInParty))];
         var sends = new List<TownChatSend>();
         foreach (var delivery in result.Deliveries)
             foreach (var id in delivery.Recipients)
                 if (_players.Find(id) is { Leaving: false, PeerId: { } peer }) sends.Add(new TownChatSend(peer, delivery.Line));
+        if (partyLine is not null) _linkSends.Add(new PartyChatLine(player.CharacterId, partyLine.SenderName, partyLine.Text));
         return sends;
+    }
+
+    /// <summary>
+    /// A party line the town relayed from a roster member in town: it reaches every roster player joined here, staying and still in
+    /// the party. Nothing for a sender that isn't a roster member still in the party, or that plays here.
+    /// </summary>
+    public IReadOnlyList<TownChatSend> FromTown(PartyChatLine line)
+    {
+        ArgumentNullException.ThrowIfNull(line);
+        if (_players.Roster is not { } roster || !roster.Members.Any(m => m.CharacterId == line.SenderCharacterId) || _leftParty.Contains(line.SenderCharacterId))
+            return [];
+        if (_players.Players.Any(p => p.CharacterId == line.SenderCharacterId && p is { Leaving: false, PeerId: not null })) return [];
+        var message = new ChatLineMessage(ChatChannel.Party, line.SenderName, line.Text);
+        return [.. PartyPlayers(roster).Select(p => new TownChatSend(p.PeerId!.Value, message))];
+    }
+
+    /// <summary>Party lines for the town, oldest first.</summary>
+    public IReadOnlyList<PartyChatLine> TakeLinkSends()
+    {
+        if (_linkSends.Count == 0) return [];
+        var taken = _linkSends.ToArray();
+        _linkSends.Clear();
+        return taken;
     }
 
     /// <summary>The player left the dungeon: its chat state goes with it.</summary>
@@ -69,11 +102,17 @@ public sealed class DungeonChat : IPartyLookup, IMuteLookup
         if (_players.Roster?.Members.Any(m => m.CharacterId == characterId) == true) _mutes[characterId] = muted;
     }
 
-    /// <summary>Every roster player joined here and staying, the given one included; none for a player not playing here.</summary>
+    /// <summary>The town's word that a roster member is out of the run's party: for the rest of the run it gets and sends no party lines.</summary>
+    public void LeftParty(Guid characterId)
+    {
+        if (_players.Roster?.Members.Any(m => m.CharacterId == characterId) == true) _leftParty.Add(characterId);
+    }
+
+    /// <summary>Every roster player joined here, staying and still in the party, the given one included; none for a player not playing here or out of the party.</summary>
     public IReadOnlyCollection<long> MembersOf(long playerId)
     {
-        if (_players.Find(playerId) is not { Leaving: false } || _players.Roster is not { } roster) return [];
-        return [.. _players.Players.Where(p => p is { Leaving: false, PeerId: not null } && roster.Members.Any(m => m.CharacterId == p.CharacterId)).Select(p => p.PlayerId)];
+        if (_players.Find(playerId) is not { Leaving: false } player || _players.Roster is not { } roster || _leftParty.Contains(player.CharacterId)) return [];
+        return [.. PartyPlayers(roster).Select(p => p.PlayerId)];
     }
 
     public bool IsMuted(long playerId, long tick)
@@ -82,4 +121,8 @@ public sealed class DungeonChat : IPartyLookup, IMuteLookup
         if (_mutes.TryGetValue(player.CharacterId, out var changed)) return changed;
         return _players.Roster?.Members.FirstOrDefault(m => m.CharacterId == player.CharacterId)?.Muted == true;
     }
+
+    private IEnumerable<DungeonPlayer> PartyPlayers(RosterMessage roster) =>
+        _players.Players.Where(p => p is { Leaving: false, PeerId: not null } && !_leftParty.Contains(p.CharacterId)
+            && roster.Members.Any(m => m.CharacterId == p.CharacterId));
 }

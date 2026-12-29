@@ -311,6 +311,12 @@ public partial class DungeonServer : Node
             case MuteChanged mute:
                 _chat!.MuteChanged(mute.CharacterId, mute.Muted);
                 break;
+            case PartyMemberLeft left:
+                _chat!.LeftParty(left.CharacterId);
+                break;
+            case PartyChatLine line:
+                foreach (var send in _chat!.FromTown(line)) Send(send.PeerId, send.Message);
+                break;
             case StoreAnswerMessage answer:
                 if (_linkStore?.Receive(answer) != true) GD.Print($"{Tag} store answer {answer.RequestId} part {answer.Part} matched no call");
                 break;
@@ -348,11 +354,15 @@ public partial class DungeonServer : Node
 
     private void SendLink()
     {
+        // Taken even with the link down, so lines for a town that can't be reached don't pile up.
+        var lines = _chat?.TakeLinkSends() ?? [];
         if (!_link!.IsConnected(ControlLinkPeer.ServerPeer)) return;
         // Store calls first: a report after a save follows that save's call in the link's order anyway.
         if (_linkStore is not null && _linked)
             foreach (var part in _linkStore.TakeOutgoing()) SendToTown(part);
         foreach (var message in _players!.TakeLinkSends()) SendToTown(message);
+        if (_linked)
+            foreach (var line in lines) SendToTown(line);
     }
 
     private void SendToTown(IMessage message)

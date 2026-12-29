@@ -160,4 +160,23 @@ public class TownChatTests
         Assert.Equal([World.Peer(0), World.Peer(2)], PeersOf(sends));
         Assert.All(sends, s => Assert.Equal(ChatChannel.Party, ((ChatLineMessage)s.Message).Channel));
     }
+
+    [Fact]
+    public void Only_a_routed_party_line_goes_to_the_dungeons_relay_with_its_senders_ids()
+    {
+        using var w = new World();
+        var relayed = new List<(long Player, Guid Character, ChatLineMessage Line)>();
+        w.Chat.PartyLineSent = (player, character, line) => relayed.Add((player, character, line));
+        w.Chat.Register("noop", c => [ChatRules.SystemLine(c.SenderId, "done")]);
+        w.Say(0, "not in a party yet", ChatChannel.Party);
+        long[] party = [w.PlayerOf(0), w.PlayerOf(1)];
+        foreach (var id in party) w.PartyLookup.Members[id] = party;
+
+        w.Say(0, "nearby only");
+        w.Say(0, "/noop", ChatChannel.Party);
+        w.Say(0, "for the party", ChatChannel.Party);
+
+        var lease = w.Town.Joins.LeaseOf(World.Peer(0))!;
+        Assert.Equal([(lease.PlayerId, lease.CharacterId, new ChatLineMessage(ChatChannel.Party, "Hero0", "for the party"))], relayed);
+    }
 }

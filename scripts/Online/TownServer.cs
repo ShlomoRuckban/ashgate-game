@@ -274,6 +274,7 @@ public partial class TownServer : Node
             var served = store is MemoryCharacterStore ? new StoreLinkServer(store) : null;
             _dungeons = new TownDungeons(_joins, _parties, _processes, instances, served, config.DungeonAddress, line => GD.Print($"{Tag} {line}"),
                 error: line => GD.PushError($"{Tag} {line}"));
+            _chat.PartyLineSent = _dungeons.RelayPartyLine;
             GD.Print($"{Tag} dungeons: ports {instances.FirstPort}..{instances.LastPort}, up to {instances.MaxInstances} at once, control link on "
                 + $"127.0.0.1:{config.LinkPort}, starts hand off within {registry.Limits.StartHandOffTicks} ticks");
         }

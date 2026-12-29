@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using Ashgate.Dungeon;
 using Ashgate.World;
 using Godot;
@@ -48,6 +49,10 @@ public partial class RunEndPanel : GatedPanel
 
     /// <summary>True while any run end panel is open (the revive panel hides under it).</summary>
     public static bool AnyOpen => OpenPanels.Count > 0;
+
+    /// <summary>The screen rectangles of the open run end panels' boxes (what the chat keeps clear of while typing over them).</summary>
+    public static IEnumerable<Rect2> OpenFrameRects() =>
+        OpenPanels.Where(p => IsInstanceValid(p) && p.Frame.IsVisibleInTree()).Select(p => p.Frame.GetGlobalRect());
 
     /// <summary>The physics frame the button was pressed on (-1 before).</summary>
     public long ReturnedOnTick { get; private set; } = -1;

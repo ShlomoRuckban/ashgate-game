@@ -185,6 +185,25 @@ public partial class DevConsole : GatedPanel
         return result;
     }
 
+    /// <summary>
+    /// Turns off the local cheats that outlive a scene (the time scale and the hitbox overlay; god mode goes with the old
+    /// player), for entering the online world: there the console sends lines to the server, so they couldn't be turned off.
+    /// </summary>
+    public static void EndLocalCheatsIn(SceneTree tree)
+    {
+        if (tree.Root.GetNodeOrNull<DevConsole>("DevTools/DevConsole") is { } console) console.EndLocalCheats();
+        else DevCheats.SetTimeScale(1f);
+    }
+
+    public void EndLocalCheats()
+    {
+        var on = Engine.TimeScale != 1.0 || Hitboxes.Enabled;
+        DevCheats.SetTimeScale(1f);
+        Hitboxes.Enabled = false;
+        RefreshCheatTag();
+        if (on) Print("Local cheats turned off: the online world runs at normal time.");
+    }
+
     /// <summary>Updates <see cref="CheatTag"/>; rebuilds its text only when a cheat changed.</summary>
     public void RefreshCheatTag()
     {

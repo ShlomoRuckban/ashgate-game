@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Checks a release export's console (M8.8a): the online console is in it with the server's commands, and the offline
-# test room's local cheats are not. Runs the export with "-- --console-commands", which prints the command lists and quits.
+# test room's local cheats are not. Runs the export with "-- --console-commands", which prints the command lists and quits;
+# its "console local" line names the cheat types and local commands found in the running assembly by reflection.
 # Usage: tools/check-release-console.sh [path to Ashgate.console.exe]   (default: build/windows/Ashgate.console.exe)
 #        tools/check-release-console.sh --lines <file>   checks saved output instead (for testing this script).
 # Run the export through tools/run-locked.sh like any Godot run.

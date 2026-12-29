@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using Ashgate.BackendClient;
 using Ashgate.Combat.Commands;
 using Ashgate.Combat.Items;
@@ -14,9 +15,9 @@ namespace Ashgate.Online.Town;
 /// <summary>
 /// What the town sends for one console line: the new item and skill state when the command changed the player (sent first,
 /// so the answer comes after the state it describes), then the answer. <see cref="PlayerId"/> is the caller's, 0 for a
-/// connection that plays no character here.
+/// connection that plays no character here. <see cref="Result"/> is null for a refused line the log only counted.
 /// </summary>
-public sealed record TownCommandAnswer(ConsoleResultMessage Result, ItemStateMessage? Items, SkillStateMessage? Skills, long PlayerId);
+public sealed record TownCommandAnswer(ConsoleResultMessage? Result, ItemStateMessage? Items, SkillStateMessage? Skills, long PlayerId);
 
 /// <summary>
 /// The town's role-gated console (plan assumption 12): every line a player sends runs here, never on the client, through one
@@ -24,33 +25,53 @@ public sealed record TownCommandAnswer(ConsoleResultMessage Result, ItemStateMes
 /// on the backend applies from the next join). Each command names the lowest role allowed: Dev for the character edits
 /// (<c>give</c>, <c>level</c>, <c>exp</c>, <c>branch</c>, <c>learn</c>, <c>forget</c>, <c>enhance</c>), Admin for server control
 /// (<c>stop</c>); <c>help</c> needs a Moderator, so a Player has no command and its console doesn't open. A role this build
-/// doesn't know is refused. Every line, run or refused, is logged with the caller, the line and the outcome. A changed
-/// character is sent its new state and saved through <see cref="TownRequests.Changed"/>. Driven from the server's main thread.
+/// doesn't know is refused. Each player may send <see cref="ConsoleLimits.MaxPerSecond"/> lines a second; every line within
+/// that is logged with the caller, the line and the outcome. Lines past it, and lines from a connection with no character
+/// here, are refused without running: at most one is logged and answered per window, the rest are counted and named by the
+/// next line or by <see cref="Flush"/>. A changed character is sent its new state and saved through
+/// <see cref="TownRequests.Changed"/>. Driven from the server's main thread.
 /// </summary>
 public sealed class TownCommands
 {
     private readonly TownJoins _joins;
     private readonly TownRequests _requests;
     private readonly Action<string>? _log;
+    // Each player's line ticks in the last window; held with the player, so a left player's entry goes with it.
+    private readonly ConditionalWeakTable<ServerPlayer, Queue<long>> _lineTicks = new();
     private TownLease? _calling;
     private bool _refusedByGate;
+    private (int, int, int, int, int, long, SkillStateMessage)? _before;
+    private long? _throttledLineTick;
+    private long _throttledSkipped;
 
     /// <param name="stop">Starts the server's clean stop with a reason (the Admin's <c>stop</c>); null: the command answers that it can't.</param>
-    public TownCommands(TownJoins joins, TownRequests requests, Action<string>? log = null, Action<string>? stop = null)
+    /// <param name="limits">The per-player line budget; null: the defaults.</param>
+    public TownCommands(TownJoins joins, TownRequests requests, Action<string>? log = null, Action<string>? stop = null, ConsoleLimits? limits = null)
     {
         _joins = joins ?? throw new ArgumentNullException(nameof(joins));
         _requests = requests ?? throw new ArgumentNullException(nameof(requests));
         _log = log;
+        Limits = (limits ?? new ConsoleLimits()).Sanitized();
         Registry = CreateRegistry(() => _calling, stop);
         Registry.Gate = (caller, command, args) =>
         {
             var refusal = CommandRegistry.RoleGate(caller, command, args);
             _refusedByGate = refusal is not null;
+            // The change check's snapshot builds the whole skill state, so only a line the gate lets through pays for it.
+            if (refusal is null && _calling is { } lease) _before = Stamp(lease.Player);
             return refusal;
         };
     }
 
     public CommandRegistry Registry { get; }
+
+    public ConsoleLimits Limits { get; }
+
+    /// <summary>How many change-check snapshots the lines took (two per line that ran a command).</summary>
+    public long StampsTaken { get; private set; }
+
+    /// <summary>Lines refused without running (over a player's budget, or from a connection with no character here).</summary>
+    public long Throttled { get; private set; }
 
     /// <summary>The command names a town registers, sorted (what a release build ships; the check on its command list reads them).</summary>
     public static IReadOnlyList<string> CommandNames() => CreateRegistry(() => null, null).Commands.Select(c => c.Name).ToList();
@@ -79,18 +100,25 @@ public sealed class TownCommands
     /// <summary>
     /// <paramref name="peerId"/>'s console line at server tick <paramref name="tick"/>, run against the character the connection
     /// plays online here with the role the town holds for it, whatever the client claims; a connection with no online character
-    /// is refused. Always answers, and always logs one line.
+    /// is refused. A line within the player's budget is answered and logged; a refused line the throttled log only counts
+    /// gets no answer.
     /// </summary>
     public TownCommandAnswer Handle(int peerId, ConsoleSendMessage message, long tick)
     {
         ArgumentNullException.ThrowIfNull(message);
         if (_joins.LeaseOf(peerId) is not { State: LeaseState.Online } lease || lease.PeerId != peerId)
         {
-            Log($"command from peer {peerId} (no character in town): {LogText.Clean(message.Line, 200)} -> refused: not in town");
-            return new TownCommandAnswer(new ConsoleResultMessage(message.Sequence, false, "Join the town first."), null, null, 0);
+            var told = Throttle($"command from peer {peerId} (no character in town): {LogText.Clean(message.Line, 200)} -> refused: not in town", tick);
+            return new TownCommandAnswer(told ? new ConsoleResultMessage(message.Sequence, false, "Join the town first.") : null, null, null, 0);
         }
         var caller = CallerOf(lease);
         var who = $"player {lease.PlayerId} ({LogText.Clean(lease.Record.Name, 32)}, account {lease.Account.AccountId}, {lease.Account.Role})";
+        if (!TakeLine(lease.Player, tick))
+        {
+            var told = Throttle($"command from {who}: {LogText.Clean(message.Line, 200)} -> refused: over {Limits.MaxPerSecond} lines a second", tick);
+            return new TownCommandAnswer(told ? new ConsoleResultMessage(message.Sequence, false, "Too many lines; wait a moment.") : null,
+                null, null, lease.PlayerId);
+        }
         if (message.Line.Length > ConsoleWire.MaxLineChars)
         {
             Log($"command from {who}: {LogText.Clean(message.Line, 200)} -> refused: line too long");
@@ -100,9 +128,9 @@ public sealed class TownCommands
 
         var player = lease.Player;
         var revision = player.Revision;
-        var before = Stamp(player);
         CommandResult result;
         _refusedByGate = false;
+        _before = null;
         _calling = lease;
         try
         {
@@ -112,8 +140,9 @@ public sealed class TownCommands
         {
             _calling = null;
         }
-        var changed = !Stamp(player).Equals(before);
-        if (changed && player.Revision == revision) player.Changed();
+        // No snapshot: the gate refused it, or no command ran (an unknown name), so nothing changed.
+        if (_before is { } before && !Stamp(player).Equals(before) && player.Revision == revision) player.Changed();
+        _before = null;
         var outcome = _refusedByGate ? "refused" : result.Ok ? "done" : "failed";
         Log($"command from {who}: {LogText.Clean(message.Line, 200)} -> {outcome}: {LogText.Clean(result.Message, 200)}");
 
@@ -123,11 +152,49 @@ public sealed class TownCommands
         return new TownCommandAnswer(answer, PlayerStateMessages.Items(player), PlayerStateMessages.Skills(player), lease.PlayerId);
     }
 
+    /// <summary>Logs the lines refused without running that no later line named, once their window is over.</summary>
+    public void Flush(long tick)
+    {
+        if (_throttledSkipped == 0 || !ThrottleWindowOver(tick)) return;
+        var skipped = _throttledSkipped;
+        _throttledSkipped = 0;
+        _throttledLineTick = tick;
+        Log($"{skipped} more console lines refused without running and not logged since the last line, at tick {tick} ({Throttled} in all)");
+    }
+
     private void Log(string line) => _log?.Invoke(line);
 
-    /// <summary>What a command can change: the item holders' revisions, the level and the skill state as the client is sent it.</summary>
-    private static (int, int, int, int, int, long, SkillStateMessage) Stamp(ServerPlayer player)
+    private bool TakeLine(ServerPlayer player, long tick)
     {
+        var ticks = _lineTicks.GetValue(player, _ => new Queue<long>());
+        while (ticks.Count > 0 && (ticks.Count > Limits.MaxPerSecond || ticks.Peek() <= tick - ConsoleLimits.WindowTicks)) ticks.Dequeue();
+        if (ticks.Count >= Limits.MaxPerSecond) return false;
+        ticks.Enqueue(tick);
+        return true;
+    }
+
+    /// <summary>Counts a line refused without running and logs it when the last such line's window is over; true when logged.</summary>
+    private bool Throttle(string line, long tick)
+    {
+        Throttled++;
+        if (!ThrottleWindowOver(tick))
+        {
+            _throttledSkipped++;
+            return false;
+        }
+        var skipped = _throttledSkipped;
+        _throttledSkipped = 0;
+        _throttledLineTick = tick;
+        Log($"{line} ({skipped} more refused without running and not logged since the last line, {Throttled} in all)");
+        return true;
+    }
+
+    private bool ThrottleWindowOver(long tick) => _throttledLineTick is not { } last || tick - last >= ConsoleLimits.WindowTicks;
+
+    /// <summary>What a command can change: the item holders' revisions, the level and the skill state as the client is sent it.</summary>
+    private (int, int, int, int, int, long, SkillStateMessage) Stamp(ServerPlayer player)
+    {
+        StampsTaken++;
         var items = player.Items;
         return (items.Inventory.Revision, items.Equipment.Revision, items.RuneBoard.Revision, items.PendingChests.Revision,
             player.Level.Level, player.Level.Exp, PlayerStateMessages.Skills(player) with { Revision = 0 });

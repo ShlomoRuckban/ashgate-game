@@ -31,7 +31,8 @@ public class TownCommandsTests
 
     private sealed class World : IDisposable
     {
-        public World(AccountRole role, int level = 7)
+        // The other tests send many lines on one tick, so they get the largest budget unless they name one.
+        public World(AccountRole role, int level = 7, ConsoleLimits? limits = null)
         {
             Town = new TownWorld(new SaveTuning { ChangeSaveIntervalTicks = 30 });
             Hero = Town.Character("Hero", level);
@@ -42,7 +43,7 @@ public class TownCommandsTests
             Town.Run();
             Assert.Single(Town.Events.OfType<PlayerJoined>());
             Requests = new TownRequests(Town.Joins);
-            Commands = new TownCommands(Town.Joins, Requests, Log.Add, Stops.Add);
+            Commands = new TownCommands(Town.Joins, Requests, Log.Add, Stops.Add, limits ?? new ConsoleLimits { MaxPerSecond = ConsoleLimits.MaxMaxPerSecond });
             _writesAtJoin = Town.Writes(Hero);
         }
 
@@ -118,8 +119,8 @@ public class TownCommandsTests
         foreach (var name in DevCommands.Append("stop"))
         {
             var answer = w.Run(SampleLines[name]);
-            Assert.False(answer.Result.Ok, name);
-            Assert.Contains($"'{name}' needs the", answer.Result.Text);
+            Assert.False(answer.Result!.Ok, name);
+            Assert.Contains($"'{name}' needs the", answer.Result!.Text);
             Assert.Null(answer.Items);
             Assert.Null(answer.Skills);
             Assert.Contains(w.Log, l => l.Contains(SampleLines[name], StringComparison.Ordinal) && l.Contains("-> refused", StringComparison.Ordinal)
@@ -140,8 +141,8 @@ public class TownCommandsTests
         foreach (var line in SampleLines.Values)
         {
             var answer = w.Run(line);
-            Assert.False(answer.Result.Ok);
-            Assert.Equal("Your account's role isn't one this server knows, so no command runs.", answer.Result.Text);
+            Assert.False(answer.Result!.Ok);
+            Assert.Equal("Your account's role isn't one this server knows, so no command runs.", answer.Result!.Text);
         }
         Assert.Null(TownCommands.RoleOf((AccountRole)42));
         Assert.Equal(SampleLines.Count, w.Log.Count(l => l.Contains("-> refused", StringComparison.Ordinal)));
@@ -153,9 +154,9 @@ public class TownCommandsTests
         using var w = new World(AccountRole.Dev);
         var answer = w.Run("give gear.test_sword epic");
 
-        Assert.True(answer.Result.Ok, answer.Result.Text);
-        Assert.Equal(1u, answer.Result.Sequence);
-        Assert.StartsWith("Gave gear.test_sword (epic", answer.Result.Text);
+        Assert.True(answer.Result!.Ok, answer.Result!.Text);
+        Assert.Equal(1u, answer.Result!.Sequence);
+        Assert.StartsWith("Gave gear.test_sword (epic", answer.Result!.Text);
         Assert.NotNull(answer.Items);
         Assert.NotNull(answer.Skills);
         Assert.Equal(w.Player.Revision, answer.Items.Revision);
@@ -176,14 +177,14 @@ public class TownCommandsTests
         var help = w.Run("help");
         var noSuch = w.Run("fly");
 
-        Assert.False(unknown.Result.Ok);
-        Assert.StartsWith("Unknown item 'nothing.here'", unknown.Result.Text);
-        Assert.True(shown.Result.Ok);
-        Assert.StartsWith("Level 7,", shown.Result.Text);
-        Assert.True(help.Result.Ok);
-        Assert.Contains("give <item>", help.Result.Text);
-        Assert.DoesNotContain("stop", help.Result.Text);
-        Assert.False(noSuch.Result.Ok);
+        Assert.False(unknown.Result!.Ok);
+        Assert.StartsWith("Unknown item 'nothing.here'", unknown.Result!.Text);
+        Assert.True(shown.Result!.Ok);
+        Assert.StartsWith("Level 7,", shown.Result!.Text);
+        Assert.True(help.Result!.Ok);
+        Assert.Contains("give <item>", help.Result!.Text);
+        Assert.DoesNotContain("stop", help.Result!.Text);
+        Assert.False(noSuch.Result!.Ok);
         Assert.All(new[] { unknown, shown, help, noSuch }, a => Assert.Null(a.Items));
         Assert.Contains(w.Log, l => l.Contains("give nothing.here -> failed", StringComparison.Ordinal));
         w.Settle();
@@ -194,19 +195,19 @@ public class TownCommandsTests
     public void Raising_the_level_keeps_the_tree_and_lowering_it_resets_the_tree_and_clears_the_branch_before_the_save()
     {
         using var w = new World(AccountRole.Dev);
-        Assert.True(w.Run("learn warrior.cut").Result.Ok);
-        Assert.True(w.Run("level 12").Result.Ok);
+        Assert.True(w.Run("learn warrior.cut").Result!.Ok);
+        Assert.True(w.Run("level 12").Result!.Ok);
         Assert.True(w.Player.Tree.IsLearned("warrior.cut"), "a raise must not reset the tree");
         var branch = w.Run("branch a");
-        Assert.True(branch.Result.Ok, branch.Result.Text);
+        Assert.True(branch.Result!.Ok, branch.Result!.Text);
         Assert.Equal(SkillSection.BranchA, w.Player.Tree.Branch);
         Assert.Equal(12, w.Player.Items.Equipment.Level);
         w.Settle();
 
         var lowered = w.Run("level 5");
-        Assert.True(lowered.Result.Ok, lowered.Result.Text);
-        Assert.Contains("Skills reset", lowered.Result.Text);
-        Assert.Contains("Advanced branch cleared", lowered.Result.Text);
+        Assert.True(lowered.Result!.Ok, lowered.Result!.Text);
+        Assert.Contains("Skills reset", lowered.Result!.Text);
+        Assert.Contains("Advanced branch cleared", lowered.Result!.Text);
         Assert.Null(w.Player.Tree.Branch);
         Assert.False(w.Player.Tree.IsLearned("warrior.cut"));
         Assert.Equal(5, w.Player.Level.Level);
@@ -228,8 +229,8 @@ public class TownCommandsTests
     {
         using var w = new World(AccountRole.Dev, level: 1);
         var answer = w.Run($"exp {w.Player.Level.ExpToNext}");
-        Assert.True(answer.Result.Ok, answer.Result.Text);
-        Assert.Contains("1 level up", answer.Result.Text);
+        Assert.True(answer.Result!.Ok, answer.Result!.Text);
+        Assert.Contains("1 level up", answer.Result!.Text);
         Assert.Equal(2, w.Player.Level.Level);
         Assert.Equal(2, w.Player.Items.Equipment.Level);
         Assert.NotNull(answer.Skills);
@@ -241,13 +242,13 @@ public class TownCommandsTests
         using var w = new World(AccountRole.Dev);
         Assert.Equal(Combat.Items.ItemRefusal.None, w.Player.Items.Equipment.TryEquip(0));
         var set = w.Run("enhance weapon 3");
-        Assert.True(set.Result.Ok, set.Result.Text);
+        Assert.True(set.Result!.Ok, set.Result!.Text);
         Assert.Equal(3, w.Player.Items.Equipment.In("weapon")!.Level);
 
         w.Player.FreezeItem(w.Player.Items.Equipment.In("weapon")!.Id, FreezeReason.Trade);
         var frozen = w.Run("enhance weapon 5");
-        Assert.False(frozen.Result.Ok);
-        Assert.Contains("frozen", frozen.Result.Text);
+        Assert.False(frozen.Result!.Ok);
+        Assert.Contains("frozen", frozen.Result!.Text);
         Assert.Equal(3, w.Player.Items.Equipment.In("weapon")!.Level);
     }
 
@@ -257,30 +258,30 @@ public class TownCommandsTests
         using var w = new World(AccountRole.Dev);
         w.Player.FreezeItem(11, FreezeReason.Trade);
         var ore = w.Run("give material.test_ore common 3");
-        Assert.False(ore.Result.Ok);
-        Assert.Contains("frozen", ore.Result.Text);
-        Assert.True(w.Run("give gear.test_sword").Result.Ok);
+        Assert.False(ore.Result!.Ok);
+        Assert.Contains("frozen", ore.Result!.Text);
+        Assert.True(w.Run("give gear.test_sword").Result!.Ok);
 
         w.Player.Freeze(FreezeReason.DungeonStart);
         foreach (var line in new[] { "give gear.test_sword", "level 9", "exp 5", "learn warrior.cut", "forget warrior.rise" })
         {
             var answer = w.Run(line);
-            Assert.False(answer.Result.Ok, line);
-            Assert.Contains("frozen", answer.Result.Text);
+            Assert.False(answer.Result!.Ok, line);
+            Assert.Contains("frozen", answer.Result!.Text);
         }
-        Assert.True(w.Run("level").Result.Ok);
+        Assert.True(w.Run("level").Result!.Ok);
     }
 
     [Fact]
     public void Only_an_Admin_stops_the_server()
     {
         using var dev = new World(AccountRole.Dev);
-        Assert.False(dev.Run("stop").Result.Ok);
+        Assert.False(dev.Run("stop").Result!.Ok);
         Assert.Empty(dev.Stops);
 
         using var admin = new World(AccountRole.Admin);
         var answer = admin.Run("stop");
-        Assert.True(answer.Result.Ok);
+        Assert.True(answer.Result!.Ok);
         Assert.Equal(["stop command from Hero"], admin.Stops);
         Assert.Contains(admin.Log, l => l.Contains("stop -> done", StringComparison.Ordinal));
     }
@@ -290,10 +291,55 @@ public class TownCommandsTests
     {
         using var w = new World(AccountRole.Admin);
         var answer = w.Run("give gear.test_sword", peer: 9);
-        Assert.False(answer.Result.Ok);
+        Assert.False(answer.Result!.Ok);
         Assert.Equal(0, answer.PlayerId);
         Assert.Contains(w.Log, l => l.StartsWith("command from peer 9 (no character in town): give gear.test_sword -> refused", StringComparison.Ordinal));
         Assert.Single(w.Player.Items.Inventory.Slots, i => i?.DefinitionId == "gear.test_sword");
+    }
+
+    [Fact]
+    public void A_flood_of_lines_runs_only_the_budget_and_logs_one_refusal_and_one_summary()
+    {
+        using var w = new World(AccountRole.Player, limits: new ConsoleLimits());
+        var budget = ConsoleLimits.DefaultMaxPerSecond;
+        var tick = w.Town.Tick;
+        var answers = Enumerable.Range(0, 1000).Select(_ => w.Run("give gear.test_sword")).ToList();
+
+        Assert.All(answers.Take(budget), a => Assert.Contains("needs the Dev role", a.Result!.Text));
+        Assert.Contains("Too many lines", answers[budget].Result!.Text);
+        Assert.All(answers.Skip(budget + 1), a => Assert.Null(a.Result));
+        Assert.Equal(budget + 1, w.Log.Count);
+        Assert.Equal(budget, w.Log.Count(l => l.Contains("-> refused: 'give' needs the Dev role", StringComparison.Ordinal)));
+        Assert.Contains($"-> refused: over {budget} lines a second", w.Log[budget]);
+        // The gate refused every line that reached it, so none took the change check's snapshot.
+        Assert.Equal(0, w.Commands.StampsTaken);
+        Assert.Equal(1000 - budget, w.Commands.Throttled);
+
+        w.Commands.Flush(tick + ConsoleLimits.WindowTicks - 1);
+        Assert.Equal(budget + 1, w.Log.Count);
+        w.Commands.Flush(tick + ConsoleLimits.WindowTicks);
+        Assert.Equal(budget + 2, w.Log.Count);
+        Assert.StartsWith($"{1000 - budget - 1} more console lines refused without running", w.Log[^1]);
+        w.Commands.Flush(tick + 10 * ConsoleLimits.WindowTicks);
+        Assert.Equal(budget + 2, w.Log.Count);
+    }
+
+    [Fact]
+    public void A_line_runs_again_once_the_window_has_passed_and_only_a_line_that_runs_is_snapshotted()
+    {
+        using var w = new World(AccountRole.Dev, limits: new ConsoleLimits { MaxPerSecond = 1 });
+        var tick = w.Town.Tick;
+        int Swords() => w.Player.Items.Inventory.Slots.Count(i => i?.DefinitionId == "gear.test_sword");
+        var swords = Swords();
+        Assert.True(w.Commands.Handle(Peer, new ConsoleSendMessage(1, "give gear.test_sword"), tick).Result!.Ok);
+        Assert.Equal(2, w.Commands.StampsTaken);
+        Assert.Contains("Too many lines", w.Commands.Handle(Peer, new ConsoleSendMessage(2, "give gear.test_sword"), tick + 1).Result!.Text);
+        Assert.Equal(2, w.Commands.StampsTaken);
+        Assert.True(w.Commands.Handle(Peer, new ConsoleSendMessage(3, "give gear.test_sword"), tick + ConsoleLimits.WindowTicks).Result!.Ok);
+        Assert.Equal(swords + 2, Swords());
+        // An unknown name runs no command, so it takes no snapshot either.
+        w.Commands.Handle(Peer, new ConsoleSendMessage(4, "nosuch"), tick + 2 * ConsoleLimits.WindowTicks);
+        Assert.Equal(4, w.Commands.StampsTaken);
     }
 
     [Fact]
@@ -301,7 +347,7 @@ public class TownCommandsTests
     {
         using var w = new World(AccountRole.Dev);
         var tooLong = w.Run("give " + new string('x', ConsoleWire.MaxLineChars));
-        Assert.False(tooLong.Result.Ok);
+        Assert.False(tooLong.Result!.Ok);
         Assert.Contains(w.Log, l => l.Contains("-> refused: line too long", StringComparison.Ordinal));
 
         w.Run("give x\n[server] fake line");
@@ -316,6 +362,6 @@ public class TownCommandsTests
         w.Town.Check.Add(w.Token, w.Account with { Role = AccountRole.Player }, []);
         Assert.Equal(CommandRole.Dev, TownCommands.CallerOf(w.Lease).Role);
         Assert.Equal("Hero", TownCommands.CallerOf(w.Lease).Name);
-        Assert.True(w.Run("give gear.test_sword").Result.Ok);
+        Assert.True(w.Run("give gear.test_sword").Result!.Ok);
     }
 }

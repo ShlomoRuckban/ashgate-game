@@ -1148,7 +1148,7 @@ Acceptance: unit tests (a Player and a Moderator refused each world command, a D
 
 ## M8.8b: Moderator tools
 
-Depends on: M8.8a, M8.5e  
+Depends on: M8.8a1 (not M8.8a2), M8.5e  
 Gate: none
 
 - Kick (disconnects a player with a reason), mute and unmute (until the server restarts or a time, data; M8.3b's mute hook; the town sends mute changes to the dungeon holding the player over the control link, and a kick of a dungeon player as "drop player (kicked)", M8.5e), and logs: the server writes chat and commands to a log file on its PC (rotated by size, data, estimate 10 MB), readable by a Moderator with a `logs` command showing the last lines.

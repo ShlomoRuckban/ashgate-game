@@ -122,6 +122,10 @@ public static class WorldEntry
         else GD.PushWarning($"{Tag} no connection at {ConnectionPath}: the windows' requests can't reach the server");
         SystemMenu.CloseIn(tree);
         TradeWindow.ClearIn(tree);
+#if DEBUG
+        // Offline cheats would otherwise carry into the server's world, where the console can't turn them off.
+        Ashgate.Dev.DevConsole.EndLocalCheatsIn(tree);
+#endif
         var old = tree.CurrentScene;
         tree.Root.AddChild(scene);
         tree.CurrentScene = scene;

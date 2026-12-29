@@ -134,4 +134,33 @@ public sealed class TownConsoleDevGiveScenario : TownConsoleScenario
             .End(17);
     }
 }
+
+/// <summary>
+/// Offline cheats left on at the login screen (a slowed time scale and the hitbox overlay) are turned off when the player
+/// enters the online world, where the console sends lines to the server and couldn't turn them off. The time scale is set
+/// directly rather than with <c>timescale</c>, which also lowers the tick rate: the harness needs one tick per rendered frame.
+/// </summary>
+public sealed class TownConsoleLocalCheatsEndScenario : TownConsoleScenario
+{
+    public override string Name => "town_console_local_cheats_end";
+
+    public override void Build(ScenarioScript s)
+    {
+        SetUpAndLogIn(s, "lee", "Lee", 1, 0);
+        s.At(4, ctx =>
+            {
+                Engine.TimeScale = 0.5;
+                Console(ctx).Hitboxes.Enabled = true;
+                Console(ctx).RefreshCheatTag();
+            }, "leave a slowed time scale and the hitbox overlay on, offline")
+            .Check(4, "the corner tag shows both", ctx =>
+                Console(ctx).Mode == DevConsole.ConsoleMode.Local && Console(ctx).CheatTag is { Visible: true, Text: "CHEATS: time x0.5, hitboxes" });
+        EnterTown(s, 5);
+        s.Check(6, "the time scale and the tick rate are back to normal", _ => Engine.TimeScale == 1.0 && Engine.PhysicsTicksPerSecond == 60)
+            .Check(6, "the hitbox overlay is off", ctx => !Console(ctx).Hitboxes.Enabled)
+            .Check(6, "the corner tag is hidden", ctx => !Console(ctx).CheatTag.Visible)
+            .Check(6, "the console says so", ctx => Console(ctx).Output.Contains("Local cheats turned off: the online world runs at normal time."))
+            .End(7);
+    }
+}
 #endif

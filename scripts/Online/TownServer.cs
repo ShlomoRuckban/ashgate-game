@@ -245,7 +245,7 @@ public partial class TownServer : Node
         GD.Print($"{Tag} presence: snapshots every {presence.SnapshotIntervalTicks} ticks, view range {presence.ViewRange:0.#} m, spawn at "
             + $"({spawn.X:0.##}, {spawn.Y:0.##}, {spawn.Z:0.##})");
         _requests = new TownRequests(_joins, config.Requests);
-        _commands = new TownCommands(_joins, _requests, line => GD.Print($"{Tag} {line}"), reason => _commandStop ??= reason);
+        _commands = new TownCommands(_joins, _requests, line => GD.Print($"{Tag} {line}"), reason => _commandStop ??= reason, config.Console);
         GD.Print($"{Tag} console: {string.Join(", ", _commands.Registry.Commands.Select(c => $"{c.Name} ({c.MinRole})"))}");
         var registry = new PartyRegistry(config.Parties);
         _chat = new TownChat(_joins, _presence, registry, config.Chat, log: line => GD.PushError($"{Tag} {line}"));
@@ -339,6 +339,7 @@ public partial class TownServer : Node
             }
         }
         _log!.Flush(_tick);
+        _commands!.Flush(_tick);
 
         while (_console!.TryReadLine(out var line)) RunCommand(line);
         if (_commandStop is { } commandStop)
@@ -780,7 +781,8 @@ public partial class TownServer : Node
             _parties!.Refresh(answer.PlayerId);
             SendParties();
         }
-        Send(id, answer.Result);
+        // None for a refused line the throttled log only counted, so a flood isn't answered line by line.
+        if (answer.Result is { } result) Send(id, result);
     }
 
     private void SendParties()

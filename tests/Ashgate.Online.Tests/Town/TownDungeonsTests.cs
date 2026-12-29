@@ -740,4 +740,156 @@ public class TownDungeonsTests
         var answer = (StoreAnswerMessage)w.LinkSends.First(s => s.Message is StoreAnswerMessage).Message;
         Assert.Equal((2u, Ashgate.BackendClient.BackendFailure.None), (answer.RequestId, answer.Failure));
     }
+
+    private const int LeaderBack = 20;
+
+    /// <summary>
+    /// A party of <paramref name="players"/> handed off; the dungeon let the leader (hero 0) go and it joined the town again on
+    /// <see cref="LeaderBack"/>. The player ids by hero (the others have no lease in town).
+    /// </summary>
+    private static (World World, long[] Ids) LeaderBackInTown(int players)
+    {
+        var w = new World(players);
+        w.Launch();
+        w.Ready();
+        w.StepUntil(() => w.Sends.Count(s => s.Message is DungeonHandoffMessage) == players);
+        var ids = Enumerable.Range(0, players).Select(w.Id).ToArray();
+        for (var i = 0; i < players; i++) w.Town.Leave(World.Peer(i));
+        w.Observe();
+        w.Take();
+        w.Packet(new PlayerSaved(w.Heroes[0]));
+        w.Step(3);
+        Assert.Equal(ids[0], w.JoinAgain(0, LeaderBack)!.PlayerId);
+        Assert.True(w.Registry.PartyIdOf(ids[0]) != 0, "setup: the leader isn't in its party");
+        w.LinkSends.Clear();
+        w.Sends.Clear();
+        return (w, ids);
+    }
+
+    private static ChatLineMessage PartyLine(string sender, string text) => new(Online.Chat.ChatChannel.Party, sender, text);
+
+    private static List<int> PeersGot(World w, string text) =>
+        [.. w.Sends.Where(s => s.Message is ChatLineMessage { Channel: Online.Chat.ChatChannel.Party } l && l.Text == text).Select(s => s.PeerId).Order()];
+
+    /// <summary>A player outside the run joins the town on <paramref name="peer"/> and the leader's party; its player id.</summary>
+    private static long LateMember(World w, long leader, int peer)
+    {
+        var hero = w.Town.Character("Late", level: 2);
+        var (token, _) = w.Town.Account("late", hero);
+        w.Town.Join(peer, token, hero);
+        w.StepUntil(() => w.Town.Joins.Leases.Any(l => l.CharacterId == hero && l.State == LeaseState.Online));
+        var id = w.Town.Joins.Leases.First(l => l.CharacterId == hero).PlayerId;
+        Assert.Equal(PartyRefusal.None, w.Registry.Invite(leader, id, w.Town.Tick));
+        Assert.Equal(PartyRefusal.None, w.Registry.Accept(id, leader, w.Town.Tick));
+        w.Step();
+        w.Sends.Clear();
+        return id;
+    }
+
+    [Fact]
+    public void A_dungeon_players_party_line_reaches_the_roster_members_back_in_town_and_nobody_else()
+    {
+        var (w, ids) = LeaderBackInTown(players: 3);
+        using var cleanup = w;
+        LateMember(w, ids[0], 30);
+
+        w.Packet(new PartyChatLine(w.Heroes[1], "Hero1", "from below"));
+
+        // The leader is back in town; hero 2 is still in the dungeon (it routes its own players); the late member is on no roster.
+        Assert.Equal([LeaderBack], PeersGot(w, "from below"));
+        Assert.Equal(PartyLine("Hero1", "from below"), w.Sends.Single().Message);
+        Assert.Empty(w.Errors);
+    }
+
+    [Fact]
+    public void A_town_players_party_line_crosses_to_the_dungeon_only_from_a_roster_member_while_the_dungeon_holds_another_member()
+    {
+        var (w, ids) = LeaderBackInTown(players: 2);
+        using var cleanup = w;
+        var late = LateMember(w, ids[0], 30);
+        var lateHero = w.Town.Joins.Leases.First(l => l.PlayerId == late).CharacterId;
+
+        w.Dungeons.RelayPartyLine(ids[0], w.Heroes[0], PartyLine("Hero0", "from town"));
+        w.Dungeons.RelayPartyLine(late, lateHero, PartyLine("Late", "from the late one"));
+        w.Take();
+
+        var line = Assert.Single(w.LinkSends);
+        Assert.Equal((Link, (IMessage)new PartyChatLine(w.Heroes[0], "Hero0", "from town")), line);
+
+        // Once the dungeon let its last other member go, nobody there is left to hear it.
+        w.LinkSends.Clear();
+        w.Packet(new PlayerSaved(w.Heroes[1]));
+        w.Dungeons.RelayPartyLine(ids[0], w.Heroes[0], PartyLine("Hero0", "nobody below"));
+        w.Take();
+        Assert.DoesNotContain(w.LinkSends, s => s.Message is PartyChatLine);
+        Assert.Empty(w.Errors);
+    }
+
+    [Fact]
+    public void A_member_removed_in_town_is_reported_to_the_dungeon_once_and_before_any_later_line_and_its_lines_reach_nobody_in_town()
+    {
+        var (w, ids) = LeaderBackInTown(players: 3);
+        using var cleanup = w;
+
+        Assert.Equal(PartyRefusal.None, w.Registry.Remove(ids[0], ids[2], w.Town.Tick));
+        w.Dungeons.RelayPartyLine(ids[0], w.Heroes[0], PartyLine("Hero0", "after the removal"));
+        w.Take();
+        w.Step(3);
+
+        Assert.Equal(
+            new IMessage[] { new PartyMemberLeft(w.Heroes[2]), new PartyChatLine(w.Heroes[0], "Hero0", "after the removal") },
+            w.LinkSends.Where(s => s.Link == Link).Select(s => s.Message));
+
+        w.Packet(new PartyChatLine(w.Heroes[2], "Hero2", "removed but talking"));
+        w.Packet(new PartyChatLine(w.Heroes[1], "Hero1", "still in"));
+        Assert.Empty(PeersGot(w, "removed but talking"));
+        Assert.Equal([LeaderBack], PeersGot(w, "still in"));
+        Assert.Empty(w.Errors);
+    }
+
+    [Fact]
+    public void A_member_who_left_mid_run_and_was_invited_back_stays_out_of_the_runs_lines_both_ways()
+    {
+        var (w, ids) = LeaderBackInTown(players: 3);
+        using var cleanup = w;
+        w.Packet(new PlayerSaved(w.Heroes[2]));
+        w.Step(3);
+        Assert.Equal(ids[2], w.JoinAgain(2, 21)!.PlayerId);
+
+        Assert.Equal(PartyRefusal.None, w.Registry.Leave(ids[2], w.Town.Tick));
+        w.Step();
+        Assert.Contains(w.LinkSends, s => s.Message is PartyMemberLeft m && m.CharacterId == w.Heroes[2]);
+        Assert.Equal(PartyRefusal.None, w.Registry.Invite(ids[0], ids[2], w.Town.Tick));
+        Assert.Equal(PartyRefusal.None, w.Registry.Accept(ids[2], ids[0], w.Town.Tick));
+        Assert.Equal(w.Registry.PartyIdOf(ids[0]), w.Registry.PartyIdOf(ids[2]));
+        w.Step();
+        w.LinkSends.Clear();
+        w.Sends.Clear();
+
+        w.Packet(new PartyChatLine(w.Heroes[1], "Hero1", "from below"));
+        w.Dungeons.RelayPartyLine(ids[2], w.Heroes[2], PartyLine("Hero2", "from the one back"));
+        w.Take();
+
+        // The dungeon keeps hero 2 out for the rest of the run, so the town does too: neither way, never just one.
+        var heardBelow = w.LinkSends.Any(s => s.Message is PartyChatLine { Text: "from the one back" });
+        var heardHere = PeersGot(w, "from below").Contains(21);
+        Assert.Equal(heardBelow, heardHere);
+        Assert.False(heardHere);
+        Assert.Equal([LeaderBack], PeersGot(w, "from below"));
+        Assert.Empty(w.Errors);
+    }
+
+    [Fact]
+    public void A_roster_member_leaving_the_party_in_town_is_reported_on_the_next_update()
+    {
+        var (w, ids) = LeaderBackInTown(players: 3);
+        using var cleanup = w;
+
+        // The leader leaves in town: the lead passes, and the dungeon hears it on the next update.
+        Assert.Equal(PartyRefusal.None, w.Registry.Leave(ids[0], w.Town.Tick));
+        w.Step();
+
+        Assert.Equal(new IMessage[] { new PartyMemberLeft(w.Heroes[0]) }, w.LinkSends.Select(s => s.Message));
+        Assert.Empty(w.Errors);
+    }
 }

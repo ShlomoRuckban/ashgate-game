@@ -29,6 +29,7 @@ public static class ControlLink
         new MessageType(MessageKind.ShuttingDown, ShuttingDown.MaxBytes, MessageDirection.Both, ShuttingDown.Read),
         new MessageType(MessageKind.StoreCall, StoreCallMessage.MaxBytes, MessageDirection.ClientToServer, StoreCallMessage.Read),
         new MessageType(MessageKind.StoreAnswer, StoreAnswerMessage.MaxBytes, MessageDirection.ServerToClient, StoreAnswerMessage.Read),
+        new MessageType(MessageKind.PartyMemberLeft, PartyMemberLeft.MaxBytes, MessageDirection.ServerToClient, PartyMemberLeft.Read),
     ]);
 }
 
@@ -349,8 +350,8 @@ public sealed record IdRange(long First, long Count) : IMessage
 public sealed record PartyChatLine(Guid SenderCharacterId, string SenderName, string Text) : IMessage
 {
     public const int MaxNameBytes = 128;
-    /// <summary>Room for a 200-character line of 4-byte characters; the chat rules hold the real limit.</summary>
-    public const int MaxTextBytes = 800;
+    /// <summary>The players' own chat text limit, so any line the chat rules let through fits; the rules hold the real limit.</summary>
+    public const int MaxTextBytes = ChatWire.MaxTextBytes;
     public const int MaxBytes = 1 + LinkWire.GuidBytes + 2 + MaxNameBytes + 2 + MaxTextBytes;
 
     public MessageKind Kind => MessageKind.PartyChatLine;
@@ -413,4 +414,16 @@ public sealed record ShuttingDown(ShutdownReason Reason) : IMessage
     public void Write(PacketWriter w) => w.Enum8(Reason);
 
     public static IMessage? Read(PacketReader r) => r.Enum8<ShutdownReason>(out var reason) ? new ShuttingDown(reason) : null;
+}
+
+/// <summary>A roster member is out of the run's party (left, removed, or its party ended): the dungeon stops routing party lines to and from it.</summary>
+public sealed record PartyMemberLeft(Guid CharacterId) : IMessage
+{
+    public const int MaxBytes = 1 + LinkWire.GuidBytes;
+
+    public MessageKind Kind => MessageKind.PartyMemberLeft;
+
+    public void Write(PacketWriter w) => LinkWire.Guid(w, CharacterId);
+
+    public static IMessage? Read(PacketReader r) => LinkWire.Guid(r, out var c) ? new PartyMemberLeft(c) : null;
 }

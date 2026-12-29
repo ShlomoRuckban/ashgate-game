@@ -12,8 +12,9 @@ public readonly record struct TownChatSend(int PeerId, IMessage Message);
 /// The town's chat: each online player's line goes through <see cref="ChatRules"/> (place town) with the server's own tick and
 /// the server's position of every player in town (<see cref="TownPresence"/>), never a value from the client. A refused line
 /// answers the sender with the reason; a routed one goes to every recipient that plays an online lease here. Party members
-/// the town isn't connected to (on a dungeon process) are left out: lines aren't relayed over the control link yet, and a dungeon
-/// routes its own players' lines (<see cref="Dungeon.DungeonChat"/>). Each player's rate windows live in a <see cref="ChatSender"/> kept by
+/// the town isn't connected to (on a dungeon process) are left out here: each party line is handed to <see cref="PartyLineSent"/>,
+/// which relays it over the control link (<see cref="TownDungeons.RelayPartyLine"/>), and a dungeon routes its own players' lines
+/// (<see cref="Dungeon.DungeonChat"/>). Each player's rate windows live in a <see cref="ChatSender"/> kept by
 /// player id until <see cref="Leave"/>, so a newer join for the same character keeps them. Driven from the server's main
 /// thread. Cost per line: one pass over the leases and the presence (estimate: a few microseconds at 40 players, unmeasured),
 /// at most the rate limit's lines per player.
@@ -37,6 +38,9 @@ public sealed class TownChat
 
     /// <summary>The rules lines go through; commands are registered through <see cref="Register"/>.</summary>
     public ChatRules Rules { get; }
+
+    /// <summary>Each party line routed here, with its sender's player and character id: the dungeons' relay, when the town runs dungeons.</summary>
+    public Action<long, Guid, ChatLineMessage>? PartyLineSent { get; set; }
 
     /// <summary>
     /// Registers a <c>/</c> command whose handler's exception is caught: logged, and answered with a system line to the sender,
@@ -81,6 +85,8 @@ public sealed class TownChat
             if (_presence.PoseOf(id) is { } pose) positions[id] = new Vector3(pose.X, pose.Y, pose.Z);
         var result = Rules.Send(sender, message.Channel, message.Text, new ChatContext(tick) { Positions = positions });
         if (!result.Ok) return [new TownChatSend(peerId, new ChatRefusedMessage(result.Refusal))];
+        if (result.Deliveries.FirstOrDefault(d => d.Line.Channel == ChatChannel.Party) is { } party)
+            PartyLineSent?.Invoke(lease.PlayerId, lease.CharacterId, party.Line);
         return Route(result.Deliveries, peers);
     }
 

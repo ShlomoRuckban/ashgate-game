@@ -34,6 +34,7 @@ public class ControlLinkCodecTests
         new StoreCallMessage(8, 2, 3, StoreCall.NextItemId, Guid.Empty, ""),
         new StoreAnswerMessage(7, 0, 1, BackendFailure.None, 200, "{\"version\":2}"),
         new StoreAnswerMessage(9, 1, 2, BackendFailure.Conflict, 409, "héllo ✓"),
+        new PartyMemberLeft(C),
     ];
 
     public static TheoryData<IMessage> EveryMessage() => new(Messages);
@@ -55,6 +56,7 @@ public class ControlLinkCodecTests
         new ShuttingDown(ShutdownReason.RunOver),
         new StoreCallMessage(uint.MaxValue, 254, 255, StoreCall.SetSkills, C, new string('b', StoreLinkParts.MaxPartBytes)),
         new StoreAnswerMessage(uint.MaxValue, 254, 255, BackendFailure.Unreachable, 999, new string('b', StoreLinkParts.MaxPartBytes)),
+        new PartyMemberLeft(C),
     ];
 
     private static byte[] Encode(IMessage m)
@@ -79,6 +81,14 @@ public class ControlLinkCodecTests
         Assert.All(control, k => Assert.InRange((byte)k, 40, 69));
         Assert.Equal(control, Messages.Select(m => m.Kind).ToHashSet());
         Assert.Equal(Enum.GetValues<MessageKind>().Where(k => (byte)k is >= 40 and <= 69).ToHashSet(), control);
+    }
+
+    [Fact]
+    public void The_longest_line_the_chat_rules_can_allow_fits_a_party_line_crossing_the_link()
+    {
+        var longest = string.Concat(Enumerable.Repeat("\U0001F600", global::Ashgate.Online.Chat.ChatLimits.MaxMaxMessageChars));
+        var decoded = MessageCodec.Decode(Encode(new PartyChatLine(C, "Rook", longest)), ControlLink.Catalog);
+        Assert.Equal(new PartyChatLine(C, "Rook", longest), decoded.Message);
     }
 
     [Theory]

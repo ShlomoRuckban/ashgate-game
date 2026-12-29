@@ -15,42 +15,34 @@ using Ashgate.UI;
 
 namespace Ashgate.Scenarios;
 
-/// <summary>
-/// Ana (the game) leads Bo (a bot connection) and picks the chat's party tab. She walks into the archway; both press Ready, and
-/// at the countdown's end both are handed the same dungeon process: her game follows on its own, Bo's connection hops there with
-/// its token. In the dungeon her party frame stays, greyed as last seen in town, and party chat works both ways. The dungeon
-/// sends Bo back first: his connection joins the town again under the town id he had, the town sends him the party with Ana
-/// still in the dungeon. Then it sends Ana back: her game rejoins the town on its own under her old id, her frame shows the
-/// party again, no longer greyed, both in town, and her chat is still on the party tab. The dungeon process exits once both
-/// left, and a party line in town reaches Bo.
-/// </summary>
-public sealed class DungeonPartyHandoffScenario : DungeonHandoffScenario
+/// <summary>Shared parts of the dungeon party scenarios: Ana (the game) and the bot Bo, a party, both in one dungeon process.</summary>
+public abstract class DungeonPartyScenario : DungeonHandoffScenario
 {
-    private const string AnaLine = "ana in the dungeon";
-    private const string BoLine = "bo in the dungeon";
-    private const string HomeLine = "ana back home";
-    private readonly PartyBot _bo = new("Bo");
-    private DungeonHandoffMessage? _boHandoff;
-    private long _anaTownId, _boTownId;
+    private protected readonly PartyBot _bo = new("Bo");
+    private protected DungeonHandoffMessage? _boHandoff;
+    private protected long _anaTownId, _boTownId;
 
-    public override string Name => "dungeon_party_handoff";
+    private protected static PartyHud Hud(ScenarioContext ctx) => StartBench.Hud(ctx);
 
-    private static PartyHud Hud(ScenarioContext ctx) => StartBench.Hud(ctx);
-
-    private static bool InDungeonScene(ScenarioContext ctx) =>
+    private protected static bool InDungeonScene(ScenarioContext ctx) =>
         ctx.Tree.CurrentScene is DungeonRun { Online: true } && WorldEntry.InDungeon && PlayerController.Local is { } p && p.IsNodeReady()
         && !WorldTravel.Active(ctx.Tree);
 
-    private static bool BackInTown(ScenarioContext ctx) => InTown(ctx) && WorldEntry.InTown && !WorldTravel.Active(ctx.Tree);
+    private protected static bool BackInTown(ScenarioContext ctx) => InTown(ctx) && WorldEntry.InTown && !WorldTravel.Active(ctx.Tree);
 
-    private bool BoGot(ChatChannel channel, string sender, string text) => _bo.Lines.Any(l => l.Channel == channel && l.SenderName == sender && l.Text == text);
+    private protected bool BoGot(ChatChannel channel, string sender, string text) => _bo.Lines.Any(l => l.Channel == channel && l.SenderName == sender && l.Text == text);
 
-    private string DescribeAll(ScenarioContext ctx) =>
+    private protected string DescribeAll(ScenarioContext ctx) =>
         $"Ana: party {Hud(ctx).View.State.PartyId} members [{string.Join(", ", Hud(ctx).View.State.Members.Select(m => $"{m.Name}#{m.Player}@{m.Place}"))}] "
         + $"stale {Hud(ctx).Stale} header '{Hud(ctx).Header.Text.Replace('\n', '|')}' rows [{string.Join(" | ", Hud(ctx).RowTexts)}]; "
         + $"Bo: party {_bo.View.State.PartyId} members [{string.Join(", ", _bo.View.State.Members.Select(m => $"{m.Name}#{m.Player}@{m.Place}"))}]";
 
-    public override void Build(ScenarioScript s)
+    /// <summary>The dungeon's own reply line to a routine relayed by the town (the latest one), or null.</summary>
+    private protected string? DungeonReply(string routine) =>
+        Server!.Lines.LastOrDefault(l => l.Contains($"[dungeon {InstanceId}]", StringComparison.Ordinal) && l.Contains($"{DungeonRoutines.ReplyPrefix} {routine} ", StringComparison.Ordinal));
+
+    /// <summary>Frames 0 to 16: Ana leads Bo, her chat on the party tab; both ready, and both are in the one dungeon process.</summary>
+    protected void SetUpPartyInDungeon(ScenarioScript s)
     {
         var link = ServerProcess.FreeUdpPort();
         do DungeonPort = ServerProcess.FreeUdpPort(); while (DungeonPort == link);
@@ -108,8 +100,31 @@ public sealed class DungeonPartyHandoffScenario : DungeonHandoffScenario
             return true;
         }, "the town runs one instance for the party");
         WaitRoutine(s, 16, () => $"dungeon_routine {InstanceId} players", r => r == "ok sent", "ask the dungeon who is in");
-        s.WaitUntil(16, "both are in that one dungeon process", _ => DungeonReply("players") is { } reply && reply.EndsWith(" players ok 1 2 0", StringComparison.Ordinal), NetSeconds)
-            .At(17, ctx => ctx.Log(DescribeAll(ctx)), "log both views")
+        s.WaitUntil(16, "both are in that one dungeon process", _ => DungeonReply("players") is { } reply && reply.EndsWith(" players ok 1 2 0", StringComparison.Ordinal), NetSeconds);
+    }
+}
+
+/// <summary>
+/// Ana (the game) leads Bo (a bot connection) and picks the chat's party tab. She walks into the archway; both press Ready, and
+/// at the countdown's end both are handed the same dungeon process: her game follows on its own, Bo's connection hops there with
+/// its token. In the dungeon her party frame stays, greyed as last seen in town, and party chat works both ways. The dungeon
+/// sends Bo back first: his connection joins the town again under the town id he had, the town sends him the party with Ana
+/// still in the dungeon. Then it sends Ana back: her game rejoins the town on its own under her old id, her frame shows the
+/// party again, no longer greyed, both in town, and her chat is still on the party tab. The dungeon process exits once both
+/// left, and a party line in town reaches Bo.
+/// </summary>
+public sealed class DungeonPartyHandoffScenario : DungeonPartyScenario
+{
+    private const string AnaLine = "ana in the dungeon";
+    private const string BoLine = "bo in the dungeon";
+    private const string HomeLine = "ana back home";
+
+    public override string Name => "dungeon_party_handoff";
+
+    public override void Build(ScenarioScript s)
+    {
+        SetUpPartyInDungeon(s);
+        s.At(17, ctx => ctx.Log(DescribeAll(ctx)), "log both views")
             .Check(17, "Ana's party frame stays in the dungeon, greyed as last seen in town, with Bo on it", ctx =>
                 Hud(ctx).Frame.IsVisibleInTree() && Hud(ctx).Stale && Hud(ctx).Header.Text.EndsWith(PartyHud.StaleNote, StringComparison.Ordinal)
                 && Hud(ctx).RowTexts.Count == 1 && Hud(ctx).RowTexts[0].StartsWith("Bo ", StringComparison.Ordinal))
@@ -151,9 +166,49 @@ public sealed class DungeonPartyHandoffScenario : DungeonHandoffScenario
             .At(30, _ => _bo.Connection?.QueueFree(), "close Bo")
             .End(31);
     }
+}
 
-    /// <summary>The dungeon's own reply line to a routine relayed by the town (the latest one), or null.</summary>
-    private string? DungeonReply(string routine) =>
-        Server!.Lines.LastOrDefault(l => l.Contains($"[dungeon {InstanceId}]", StringComparison.Ordinal) && l.Contains($"{DungeonRoutines.ReplyPrefix} {routine} ", StringComparison.Ordinal));
+/// <summary>
+/// Ana (the game) and Bo (a bot connection), a party, both reach the one dungeon process; the dungeon sends Ana back first. With
+/// Ana in town and Bo still in the dungeon, party lines cross over the control link: Ana's line from town reaches Bo as a party
+/// line from her, and Bo's line from the dungeon reaches Ana's game as a party line from him, each once. Then Bo goes back too
+/// and the dungeon process exits cleanly.
+/// </summary>
+public sealed class DungeonPartyLinesAcrossScenario : DungeonPartyScenario
+{
+    private const string FromTown = "ana from the town";
+    private const string FromDungeon = "bo from the dungeon";
+
+    public override string Name => "dungeon_party_lines_across";
+
+    public override void Build(ScenarioScript s)
+    {
+        SetUpPartyInDungeon(s);
+        WaitRoutine(s, 17, () => $"dungeon_routine {InstanceId} send_back {Hero}", r => r == "ok sent", "ask the dungeon to send Ana back");
+        s.WaitUntil(18, "Ana's game joined the town again on its own", BackInTown, NetSeconds)
+            .Check(19, "under the id she had in town", _ => WorldEntry.PlayerId == _anaTownId)
+            .WaitUntil(19, "her frame shows Bo still in the dungeon", ctx =>
+                Hud(ctx).View.State.Members.Select(m => (m.Player, m.Place)).SequenceEqual([(_anaTownId, MemberPlace.Town), (_boTownId, MemberPlace.Dungeon)]), NetSeconds)
+            .At(20, ctx => ctx.Log(DescribeAll(ctx)), "log both views")
+            .Check(20, "Ana's chat is on the party tab in town", ctx => ChatBench.Window(ctx).Channel == ChatChannel.Party)
+            .At(21, ctx => ChatBench.Say(ctx, FromTown), "Ana says a party line in town")
+            .WaitUntil(21, "Bo, in the dungeon, got it as a party line from Ana", _ => BoGot(ChatChannel.Party, "Ana", FromTown), NetSeconds)
+            .WaitUntil(21, "Ana's chat shows her own line", ctx => ChatBench.Shows(ctx, ChatChannel.Party, "Ana", FromTown), NetSeconds)
+            .At(22, _ => _bo.Say(FromDungeon), "Bo says a line in the dungeon")
+            .WaitUntil(22, "Ana's chat, in town, shows it as a party line from Bo", ctx => ChatBench.Shows(ctx, ChatChannel.Party, "Bo", FromDungeon), NetSeconds)
+            .WaitUntil(22, "Bo's own line came back to him from the dungeon", _ => BoGot(ChatChannel.Party, "Bo", FromDungeon), NetSeconds)
+            .Check(23, "each line arrived once on each side", ctx =>
+            {
+                ctx.Log($"Ana: {ChatBench.Describe(ctx)}; Bo: {string.Join(" | ", _bo.Lines.Select(l => $"{l.Channel} {l.SenderName}: {l.Text}"))}");
+                return ChatBench.Window(ctx).Lines.Count(l => l.Text == FromTown) == 1 && ChatBench.Window(ctx).Lines.Count(l => l.Text == FromDungeon) == 1
+                    && _bo.Lines.Count(l => l.Text == FromTown) == 1 && _bo.Lines.Count(l => l.Text == FromDungeon) == 1;
+            });
+
+        WaitRoutine(s, 24, () => $"dungeon_routine {InstanceId} send_back {_bo.Character}", r => r == "ok sent", "ask the dungeon to send Bo back");
+        s.WaitUntil(24, "the dungeon said goodbye to Bo: returned to town", _ => _bo.Connection!.Goodbye is { Reason: DisconnectReason.ReturnedToTown }, NetSeconds);
+        WaitInstanceEnded(s, 25);
+        s.At(26, _ => _bo.Connection?.QueueFree(), "close Bo")
+            .End(27);
+    }
 }
 #endif

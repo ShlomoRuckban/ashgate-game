@@ -40,6 +40,9 @@ public partial class RevivePanel : GatedPanel
     /// <summary>True when the panel is drawn: open and no run end panel over it.</summary>
     public bool Shown => _root.Visible;
 
+    /// <summary>The panel's box below the middle of the screen.</summary>
+    public PanelContainer Frame { get; } = new() { Name = "Panel" };
+
     private readonly Control _root = new() { Name = "Root" };
 
     public override void _Ready()
@@ -150,7 +153,7 @@ public partial class RevivePanel : GatedPanel
         center.SetAnchorsPreset(Control.LayoutPreset.TopWide);
         anchor.AddChild(center);
 
-        var panel = new PanelContainer { Name = "Panel" };
+        var panel = Frame;
         panel.AddThemeStyleboxOverride("panel", new StyleBoxFlat
         {
             BgColor = new Color(0.06f, 0.06f, 0.08f, 0.95f),

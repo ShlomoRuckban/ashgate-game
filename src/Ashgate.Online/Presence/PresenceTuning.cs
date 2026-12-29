@@ -33,6 +33,12 @@ public sealed record PresenceTuning
     /// <summary>Horizontal speed cap in the air: a sprint jump carries at most the sprint's 12 m/s.</summary>
     public float AirSpeedCap { get; init; } = 12f;
 
+    /// <summary>
+    /// Server ticks after the landing of a dodge carried off a ledge during which moves are still held to the dodge's cap: the
+    /// ground brakes the dodge's 20 m/s below the ground cap's slack in about 5 ticks (estimate from the motor's numbers).
+    /// </summary>
+    public int LandingCarryTicks { get; init; } = 10;
+
     /// <summary>Vertical speed cap in any state: the 30 m/s fall cap (a jump starts at about 8.5 m/s).</summary>
     public float VerticalSpeedCap { get; init; } = 30f;
 
@@ -121,6 +127,7 @@ public sealed record PresenceTuning
             GroundSpeedCap = Positive(GroundSpeedCap, d.GroundSpeedCap, nameof(GroundSpeedCap)),
             DodgeSpeedCap = Positive(DodgeSpeedCap, d.DodgeSpeedCap, nameof(DodgeSpeedCap)),
             AirSpeedCap = Positive(AirSpeedCap, d.AirSpeedCap, nameof(AirSpeedCap)),
+            LandingCarryTicks = Ticks(LandingCarryTicks, d.LandingCarryTicks, 60, nameof(LandingCarryTicks)),
             VerticalSpeedCap = Positive(VerticalSpeedCap, d.VerticalSpeedCap, nameof(VerticalSpeedCap)),
             SpeedSlack = slack,
             SlackDistance = NonNegative(SlackDistance, d.SlackDistance, nameof(SlackDistance)),

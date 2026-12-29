@@ -41,6 +41,8 @@ public static class ServerRoutines
             // known kinds that arrived on another channel or delivery, and the handshake and leaving timeouts.
             ["refused"] = (server, _) => $"{server.RefusedTotal} {server.RefusedCount(RefusalReason.WrongChannel)} "
                 + $"{server.RefusedCount(RefusalReason.HandshakeTimeout) + server.RefusedCount(RefusalReason.LeavingTimeout)}",
+            // "<files checked>": every data file the town loaded (and the cache holds) stays loaded through a full collection; fails naming any lost.
+            ["gc_check"] = (_, _) => DataFileCheck.Routine(TownPresenceData.Path, global::Ashgate.Characters.PlayerLifeData.Path),
             // Logs one engine error, for the harness self-test that a server's engine error fails its scenario.
             ["engine_error"] = (_, _) =>
             {

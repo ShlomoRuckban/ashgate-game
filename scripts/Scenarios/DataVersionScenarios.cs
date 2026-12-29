@@ -192,32 +192,18 @@ public sealed class DataFilesStayLoadedScenario : Scenario
     public override string Name => "data_files_stay_loaded";
     public override string ScenePath => "res://scenes/TestRoom.tscn";
 
-    private static IEnumerable<string> InDir(string dir) =>
-        ResourceLoader.ListDirectory(dir).Where(f => f.EndsWith(".tres", StringComparison.Ordinal)).Select(f => $"{dir}/{f}");
-
     public override void Build(ScenarioScript s) => s
         .At(0, ctx =>
         {
             if (HitFeedback.Instance is null) ScenarioContext.SetupError("no HitFeedback autoload");
-            _ = Items.ItemLibrary.Current;
-            _ = Skills.SkillCatalog.Current;
             _ = TownPresenceData.Load("[scenario]");
             _ = Characters.PlayerLifeData.Load("[scenario]");
-            var kept = new[] { Items.ItemLibrary.ItemsDir, Items.ItemLibrary.EnemiesDir, Items.ItemLibrary.LootDir, Skills.SkillCatalog.SkillsDir }
-                .SelectMany(InDir)
-                .Concat([Items.ItemLibrary.TuningPath, Items.ItemLibrary.EnhancementPath, Skills.SkillCatalog.InputPath, Skills.SkillCatalog.MpPath,
-                    Skills.SkillCatalog.LimitsPath, Skills.SkillCatalog.LevelsPath, Skills.SkillCatalog.WrathPath, Skills.SkillCatalog.GuardPath, HitFeedback.DataPath, TownPresenceData.Path, Characters.PlayerLifeData.Path])
-                .ToList();
+            var kept = DataFileCheck.LoaderFiles(TownPresenceData.Path, Characters.PlayerLifeData.Path);
             if (kept.Count < 40) ScenarioContext.SetupError($"only {kept.Count} data files listed for the loaders");
-            var cached = DataVersion.Files().Where(p => ResourceLoader.HasCached(p)).ToList();
+            var cached = DataFileCheck.Cached();
             if (SceneHeld.Except(cached).ToList() is [_, ..] missing) ScenarioContext.SetupError($"the test room's data files aren't cached: {string.Join(", ", missing)}");
             var loaded = kept.Concat(cached).Distinct().ToList();
-            for (var i = 0; i < 2; i++)
-            {
-                GC.Collect();
-                GC.WaitForPendingFinalizers();
-            }
-            var lost = loaded.Where(p => !ResourceLoader.HasCached(p)).ToList();
+            var lost = DataFileCheck.CollectAndFindLost(loaded);
             ctx.Log($"{loaded.Count} data files ({kept.Count} from the loaders, {cached.Count} cached); lost after a full collection: [{string.Join(", ", lost)}]");
             if (lost.Count > 0) ScenarioContext.Fail($"{lost.Count} data files were collected: {string.Join(", ", lost)}");
         }, "collect and check the loaded data files")

@@ -21,7 +21,7 @@ public enum ReportOutcome
 public readonly record struct PresenceSend(int PeerId, IMessage Message);
 
 /// <summary>
-/// The town's copy of every player's pose (engine-free). Each joined player's client reports its own pose every tick
+/// The town's copy of every player's pose (engine-free; a dungeon process keeps its own the same way). Each joined player's client reports its own pose every tick
 /// (<see cref="Report"/>); the town holds each report to the speed caps, keeps the result as the player's pose, and every
 /// <see cref="PresenceTuning.SnapshotIntervalTicks"/> sends each player that has reported the others within its view range
 /// (<see cref="Update"/>): <see cref="PlayerShownMessage"/> for one coming into view, <see cref="PlayerHiddenMessage"/> for one
@@ -45,10 +45,22 @@ public sealed class TownPresence
         /// <summary>Metres of <see cref="PresenceTuning.SlackDistance"/> not yet spent.</summary>
         public float SlackBank { get; set; }
         public ReportedInput? LastInput { get; set; }
+
+        /// <summary>A dodge taken, and no report on the ground since: its air moves may carry the dodge's speed.</summary>
+        public bool CarriesDodge { get; set; }
+
+        /// <summary>The dodge it carries went into the air (off a ledge).</summary>
+        public bool DodgeInAir { get; set; }
+
+        /// <summary>Until this server tick a landing still carries the dodge's speed while the ground brakes it.</summary>
+        public long CarryEndsTick { get; set; } = long.MinValue;
         public long Clamps { get; set; }
         public long ClampsSinceLine { get; set; }
         public long? LastLineTick { get; set; }
         public HashSet<long> Shown { get; } = [];
+
+        /// <summary>Players shown to this one that joined again since: hidden at the next snapshot, then shown afresh.</summary>
+        public HashSet<long> Rejoined { get; } = [];
     }
 
     public const string ClampLine = "moved over its speed cap";
@@ -84,6 +96,9 @@ public sealed class TownPresence
 
     public long ClampsOf(long playerId) => _players.TryGetValue(playerId, out var p) ? p.Clamps : 0;
 
+    /// <summary>The sequence number of the player's last report taken (0 before its first since the join), or null when it isn't here.</summary>
+    public uint? LastSequenceOf(long playerId) => _players.TryGetValue(playerId, out var p) ? p.LastSequence : null;
+
     /// <summary>The input frame of the player's last report taken, or null.</summary>
     public ReportedInput? InputOf(long playerId) => _players.TryGetValue(playerId, out var p) ? p.LastInput : null;
 
@@ -103,7 +118,14 @@ public sealed class TownPresence
             known.TickBudget = 0;
             known.SlackBank = 0;
             known.LastInput = null;
+            known.CarriesDodge = false;
+            known.DodgeInAir = false;
+            known.CarryEndsTick = long.MinValue;
             known.Shown.Clear();
+            known.Rejoined.Clear();
+            // The others' clients still hold its old pose: hidden and shown again, they start a new track at the spawn.
+            foreach (var other in _players.Values)
+                if (other.Id != playerId && other.Shown.Remove(playerId)) other.Rejoined.Add(playerId);
             return;
         }
         _players[playerId] = new Player(playerId, peerId, name, _spawn, tick);
@@ -150,7 +172,9 @@ public sealed class TownPresence
             p.SlackBank = Math.Min(p.SlackBank + Math.Max(tick - p.LastReportTick, 0) * _tuning.SlackDistance / PresenceRules.TicksPerSecond,
                 _tuning.SlackDistance);
         }
-        var check = PresenceRules.Check(p.Pose, report.Pose, ticks, _tuning, p.SlackBank);
+        // A dodge off a ledge keeps its speed in the air and into the landing, so those moves are held to the dodge's cap.
+        var check = PresenceRules.Check(p.Pose, report.Pose, ticks, _tuning, p.SlackBank, p.CarriesDodge || tick < p.CarryEndsTick);
+        CarryDodge(p, report.Pose.State, tick);
         p.SlackBank -= check.SlackUsed;
         p.Pose = check.Pose;
         p.LastSequence = report.Sequence;
@@ -168,6 +192,24 @@ public sealed class TownPresence
             p.ClampsSinceLine = 0;
         }
         return ReportOutcome.Clamped;
+    }
+
+    private void CarryDodge(Player p, PoseState state, long tick)
+    {
+        switch (state)
+        {
+            case PoseState.Dodging:
+                p.CarriesDodge = true;
+                break;
+            case PoseState.Airborne:
+                p.DodgeInAir |= p.CarriesDodge;
+                break;
+            default:
+                if (p.CarriesDodge && p.DodgeInAir) p.CarryEndsTick = tick + _tuning.LandingCarryTicks;
+                p.CarriesDodge = false;
+                p.DodgeInAir = false;
+                break;
+        }
     }
 
     /// <summary>On a snapshot tick, what each player is sent: shown and hidden players, then the snapshot. Nothing otherwise.</summary>
@@ -196,11 +238,12 @@ public sealed class TownPresence
             if (near.Count > _tuning.MaxShownPlayers) near.RemoveRange(_tuning.MaxShownPlayers, near.Count - _tuning.MaxShownPlayers);
 
             var visible = new HashSet<long>(near.Select(n => n.Other.Id));
-            foreach (var gone in to.Shown.Where(id => !visible.Contains(id)).Order().ToList())
+            foreach (var gone in to.Shown.Where(id => !visible.Contains(id)).Concat(to.Rejoined).Order().ToList())
             {
                 to.Shown.Remove(gone);
                 sends.Add(new PresenceSend(to.PeerId, new PlayerHiddenMessage(gone)));
             }
+            to.Rejoined.Clear();
             foreach (var (other, _) in near)
                 if (to.Shown.Add(other.Id)) sends.Add(new PresenceSend(to.PeerId, new PlayerShownMessage(other.Id, other.Name)));
             if (near.Count == 0) continue;

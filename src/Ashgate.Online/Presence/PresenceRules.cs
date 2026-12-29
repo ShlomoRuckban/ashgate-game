@@ -31,14 +31,15 @@ public static class PresenceRules
     /// group (horizontal, vertical) may cover its cap times the slack for that time, plus up to <paramref name="slack"/> metres
     /// (the player's unspent slack distance; <see cref="CapCheck.SlackUsed"/> is what the move took of it). The horizontal
     /// cap is the larger of the two states' caps, so the tick a dodge starts or ends isn't held to the slower one. A move
-    /// over a cap is cut back along its own direction to the cap; the facing, state and flags are kept.
+    /// over a cap is cut back along its own direction to the cap; the facing, state and flags are kept. With
+    /// <paramref name="dodgeCarried"/> (a dodge carried off a ledge, into the air and the landing) the horizontal cap is at least the dodge's.
     /// </summary>
-    public static CapCheck Check(PresencePose from, PresencePose to, int ticks, PresenceTuning t, float slack)
+    public static CapCheck Check(PresencePose from, PresencePose to, int ticks, PresenceTuning t, float slack, bool dodgeCarried = false)
     {
         var seconds = Math.Max(ticks, 0) / (float)TicksPerSecond;
         // The speed a log line shows, over at least one tick.
         var shownSeconds = Math.Max(ticks, 1) / (float)TicksPerSecond;
-        var cap = Math.Max(t.HorizontalCap(from.State), t.HorizontalCap(to.State)) * t.SpeedSlack;
+        var cap = Math.Max(Math.Max(t.HorizontalCap(from.State), t.HorizontalCap(to.State)), dodgeCarried ? t.DodgeSpeedCap : 0) * t.SpeedSlack;
         // No slack without time: a report that claims no ticks may not move at all.
         var slackDistance = ticks > 0 ? Math.Max(slack, 0) : 0;
         var allowed = cap * seconds + slackDistance;

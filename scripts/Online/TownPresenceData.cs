@@ -25,6 +25,7 @@ public partial class TownPresenceData : Resource
     [Export(PropertyHint.Range, "0.5,100,0.5,suffix:m/s")] public float GroundSpeedCap { get; set; } = Defaults.GroundSpeedCap;
     [Export(PropertyHint.Range, "0.5,100,0.5,suffix:m/s")] public float DodgeSpeedCap { get; set; } = Defaults.DodgeSpeedCap;
     [Export(PropertyHint.Range, "0.5,100,0.5,suffix:m/s")] public float AirSpeedCap { get; set; } = Defaults.AirSpeedCap;
+    [Export(PropertyHint.Range, "1,60,1,suffix:ticks")] public int LandingCarryTicks { get; set; } = Defaults.LandingCarryTicks;
     [Export(PropertyHint.Range, "0.5,100,0.5,suffix:m/s")] public float VerticalSpeedCap { get; set; } = Defaults.VerticalSpeedCap;
     [Export(PropertyHint.Range, "1,4,0.05")] public float SpeedSlack { get; set; } = Defaults.SpeedSlack;
     [Export(PropertyHint.Range, "0,2,0.01,suffix:m")] public float SlackDistance { get; set; } = Defaults.SlackDistance;
@@ -44,6 +45,7 @@ public partial class TownPresenceData : Resource
         GroundSpeedCap = GroundSpeedCap,
         DodgeSpeedCap = DodgeSpeedCap,
         AirSpeedCap = AirSpeedCap,
+        LandingCarryTicks = LandingCarryTicks,
         VerticalSpeedCap = VerticalSpeedCap,
         SpeedSlack = SpeedSlack,
         SlackDistance = SlackDistance,

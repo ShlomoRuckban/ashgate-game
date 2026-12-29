@@ -2,11 +2,16 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using Ashgate.BackendClient;
+using Ashgate.Characters;
+using Ashgate.Controls;
+using Ashgate.Dungeon;
+using Ashgate.Hits;
 using Ashgate.Items;
 using Ashgate.Online.Diagnostics;
 using Ashgate.Online.Dungeon;
 using Ashgate.Online.Hosting;
 using Ashgate.Online.Instances;
+using Ashgate.Online.Presence;
 using Ashgate.Online.Protocol;
 using Ashgate.Online.Sessions;
 using Ashgate.Online.Storage;
@@ -21,8 +26,10 @@ namespace Ashgate.Online;
 /// store, characters are read and saved through the town over the link (one store, one log); with the backend, directly. It exits
 /// once every roster character is let go and the link flushed, when the town stops (after saving everyone), or when its parent is
 /// gone, each time after its game connections closed or a flush time (<see cref="DungeonExit"/>). Item and skill requests go through
-/// <see cref="DungeonRequests"/>, and every trade message is refused (trades are town only). The scene and presence come later
-/// (M8.5b2b2); until then other game messages (pose reports, chat, party commands) are ignored.
+/// <see cref="DungeonRequests"/>, and every trade message is refused (trades are town only). It runs the dungeon scene
+/// (<see cref="LoadScene"/>: the rooms, quiet until the server spawns their enemies) with one <see cref="TownPlayer"/> node per
+/// player under its <c>Players</c>; each player's own client simulates its body and reports its pose, which
+/// <see cref="TownPresence"/> holds to the speed caps and sends the others in snapshots, as in town. Chat and party commands are ignored.
 /// </summary>
 public partial class DungeonServer : Node
 {
@@ -42,6 +49,10 @@ public partial class DungeonServer : Node
     private GameServerBackendClient? _backend;
     private DungeonPlayers? _players;
     private DungeonRequests? _requests;
+    private TownPresence? _presence;
+    private DungeonRun? _scene;
+    private readonly Dictionary<long, TownPlayer> _nodes = [];
+    private readonly System.Diagnostics.Stopwatch _presenceWatch = new();
     private (int Port, long Instance, string Secret, string LinkHost, int LinkPort) _args;
     private readonly HashSet<int> _connected = [];
     private readonly List<int> _dropped = [];
@@ -56,6 +67,24 @@ public partial class DungeonServer : Node
     public DungeonPlayers? Players => _players;
 
     public DungeonRequests? Requests => _requests;
+
+    /// <summary>The players' poses; null until the server started.</summary>
+    public TownPresence? Presence => _presence;
+
+    /// <summary>The dungeon scene the server runs; null until the server started.</summary>
+    public DungeonRun? Scene => _scene;
+
+    /// <summary>One node per player in the dungeon, under the scene.</summary>
+    public Node3D PlayerNodes { get; } = new() { Name = "Players" };
+
+    /// <summary>Pose reports from connections with no player in the dungeon (not joined yet, or leaving), ignored.</summary>
+    public long ReportsNotInDungeon { get; private set; }
+
+    /// <summary>Snapshot ticks so far, and the real time their presence updates and sends took in all (microseconds).</summary>
+    public (long Ticks, double Micros) PresenceCost { get; private set; }
+
+    /// <summary>The server's node of player <paramref name="playerId"/>, or null.</summary>
+    public TownPlayer? NodeOf(long playerId) => _nodes.GetValueOrDefault(playerId);
 
     public long Tick => _tick;
 
@@ -117,6 +146,11 @@ public partial class DungeonServer : Node
             EndTimeoutTicks = config.DungeonEndTimeoutTicks,
         };
         _requests = new DungeonRequests(_players, config.Requests);
+        if (LoadScene() is not { } spawn) return $"{DungeonRun.DungeonScene} can't be loaded as a dungeon with a player to spawn from";
+        var tuning = TownPresenceData.Load(Tag);
+        _presence = new TownPresence(tuning, spawn, line => GD.Print($"{Tag} {line}"));
+        GD.Print($"{Tag} scene {DungeonRun.DungeonScene}: {_scene!.Rooms.Count} rooms, quiet; players spawn at ({spawn.X:0.##}, {spawn.Y:0.##}, {spawn.Z:0.##}); "
+            + $"snapshots every {tuning.SnapshotIntervalTicks} ticks");
 
         _log = new RefusedPacketLog(line => GD.Print($"{Tag} {line}"));
         _registry = new PeerRegistry(config.Limits, DataVersion.Current, _log);
@@ -158,6 +192,7 @@ public partial class DungeonServer : Node
         // The town hears a player saved before its connection hears the goodbye.
         SendLink();
         ApplyEvents();
+        SendPresence();
 
         foreach (var expiry in _registry.Expire(_tick))
         {
@@ -326,6 +361,7 @@ public partial class DungeonServer : Node
                     Send(joined.PeerId, joined.Result);
                     Send(joined.PeerId, joined.Items);
                     Send(joined.PeerId, joined.Skills);
+                    Spawn(joined.Player.PlayerId, joined.Player.CharacterId, joined.PeerId, joined.Result.CharacterName);
                     GD.Print($"{Tag} peer {joined.PeerId} joined the dungeon as player {joined.Player.PlayerId}");
                     break;
                 case DungeonJoinRefused refused:
@@ -337,6 +373,7 @@ public partial class DungeonServer : Node
                     break;
                 case DungeonPlayerLeft left:
                     GD.Print($"{Tag} player {left.Player.PlayerId} left; saving character {left.Player.CharacterId}");
+                    Despawn(left.Player.PlayerId);
                     break;
             }
         }
@@ -345,6 +382,7 @@ public partial class DungeonServer : Node
     private void OnPeerConnected(long id)
     {
         _connected.Add((int)id);
+        EnetTransport.KeepSendingAll(_peer!.GetPeer((int)id));
         var outcome = _registry!.Connect((int)id, _tick);
         if (outcome.Dropped is not null) _players!.Leave((int)id, _tick);
         Apply((int)id, outcome);
@@ -368,10 +406,109 @@ public partial class DungeonServer : Node
         var outcome = _registry!.Receive(id, packet, channel, delivery, _tick);
         Apply(id, outcome);
         if (outcome.Message is JoinDungeonMessage join) _players!.Join(id, join, _tick);
+        else if (outcome.Message is PoseReportMessage report) OnPoseReport(id, report);
         else if (outcome.Message is PlayerRequestMessage request) Answer(id, request);
         else if (outcome.Message is TradeRequestMessage or TradeAnswerMessage or TradeActionMessage && _requests!.Trade(id, outcome.Message) is { } refused) Send(id, refused);
         else if (outcome.Message is Disconnect) _players!.Leave(id, _tick);
         ApplyEvents();
+    }
+
+    /// <summary>
+    /// The dungeon scene as the server runs it, added under this node: its rooms quiet (their enemies spawn on the server from
+    /// M8.6c), and the client's own player, camera, input, screens and ground drops taken out before it enters the tree. Players
+    /// start where the client puts its own (the scene's <c>SpawnPoint</c>, else its player's place); null if it can't be loaded.
+    /// </summary>
+    private PresencePose? LoadScene()
+    {
+        if (SceneCache.Load(DungeonRun.DungeonScene)?.Instantiate() is not Node node) return null;
+        if (node is not DungeonRun scene || scene.GetNodeOrNull<PlayerController>("Player") is not { } player)
+        {
+            node.Free();
+            return null;
+        }
+        var spawn = scene.GetNodeOrNull<Node3D>("SpawnPoint")?.Transform ?? player.Transform;
+        foreach (var child in scene.GetChildren())
+        {
+            if (child is not (PlayerController or PlayerInput or ThirdPersonCamera or CanvasLayer or ComboTracker or GroundDrops)) continue;
+            scene.RemoveChild(child);
+            FreeBuiltNodes(child);
+            child.Free();
+        }
+        // Set before it enters the tree: the run and its rooms stay quiet from their first tick.
+        scene.Online = true;
+        scene.AddChild(PlayerNodes);
+        AddChild(scene);
+        _scene = scene;
+        return new PresencePose(spawn.Origin.X, spawn.Origin.Y, spawn.Origin.Z, spawn.Basis.GetEuler().Y, PoseState.Idle, PoseFlags.None);
+    }
+
+    /// <summary>
+    /// Frees the nodes <paramref name="node"/> and its children built in their fields but never parented: the screens build their
+    /// labels and panels as they are made and add them in <c>_Ready</c>, which a node taken out before entering the tree never runs,
+    /// so freeing it alone would leak them (and their text server data) until the process exits.
+    /// </summary>
+    private static void FreeBuiltNodes(Node node)
+    {
+        foreach (var child in node.GetChildren(true)) FreeBuiltNodes(child);
+        const System.Reflection.BindingFlags fields = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public
+            | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.DeclaredOnly;
+        for (var type = node.GetType(); type is not null && type.Assembly == typeof(DungeonServer).Assembly; type = type.BaseType)
+        {
+            foreach (var field in type.GetFields(fields))
+            {
+                if (field.GetValue(node) is not Node built || built == node || !IsInstanceValid(built) || built.GetParent() is not null) continue;
+                FreeBuiltNodes(built);
+                built.Free();
+            }
+        }
+    }
+
+    /// <summary>A player joined: its node at the spawn, its pose held from there.</summary>
+    private void Spawn(long playerId, Guid characterId, int peerId, string name)
+    {
+        _presence!.Join(playerId, peerId, name, _tick);
+        if (_nodes.ContainsKey(playerId)) return;
+        // The id is set before the node enters the tree, as every player node's is.
+        var node = new TownPlayer { Name = TownPlayer.NodeName(playerId), PlayerId = playerId, CharacterId = characterId };
+        if (_presence.PoseOf(playerId) is { } pose) Place(node, pose);
+        _nodes[playerId] = node;
+        PlayerNodes.AddChild(node);
+    }
+
+    private void Despawn(long playerId)
+    {
+        _presence!.Leave(playerId);
+        if (!_nodes.Remove(playerId, out var node)) return;
+        PlayerNodes.RemoveChild(node);
+        node.QueueFree();
+    }
+
+    private static void Place(Node3D node, PresencePose pose)
+    {
+        node.Position = new Vector3(pose.X, pose.Y, pose.Z);
+        node.Rotation = new Vector3(0, pose.Yaw, 0);
+    }
+
+    // Only a joined player's connection reports for it, until it starts leaving; any other report is ignored.
+    private void OnPoseReport(int id, PoseReportMessage report)
+    {
+        if (_players!.PlayerOf(id) is not { Leaving: false } player || _presence!.Report(player.PlayerId, report, _tick) == ReportOutcome.NotInTown)
+        {
+            ReportsNotInDungeon++;
+            return;
+        }
+        if (_presence.PoseOf(player.PlayerId) is { } pose && _nodes.TryGetValue(player.PlayerId, out var node)) Place(node, pose);
+    }
+
+    /// <summary>On a snapshot tick, sends each player the others near it (shown, hidden, then the snapshot).</summary>
+    private void SendPresence()
+    {
+        _presenceWatch.Restart();
+        var sends = _presence!.Update(_tick);
+        if (sends.Count == 0) return;
+        foreach (var send in sends) Send(send.PeerId, send.Message);
+        _presenceWatch.Stop();
+        PresenceCost = (PresenceCost.Ticks + 1, PresenceCost.Micros + _presenceWatch.Elapsed.TotalMicroseconds);
     }
 
     /// <summary>A player's item or skill request: the result, then the new state when it changed something.</summary>

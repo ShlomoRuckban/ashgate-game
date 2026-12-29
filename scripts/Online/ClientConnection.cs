@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using Ashgate.Online.Diagnostics;
 using Ashgate.Online.Hosting;
+using Ashgate.Online.Presence;
 using Ashgate.Online.Protocol;
 using Ashgate.Online.Requests;
 using Ashgate.Online.Sessions;
@@ -113,6 +114,12 @@ public partial class ClientConnection : Node
     /// <see cref="JoinRefusal.AlreadyJoining"/> refusal, which answers an extra join, never the first.
     /// </summary>
     public JoinResultMessage? JoinResult { get; private set; }
+
+    /// <summary>Joins accepted so far on this object, across its sessions and hops: a scene entered on one sends pose reports only on it.</summary>
+    public int Joins { get; private set; }
+
+    /// <summary>The pose report numbers, counted again from 1 on each join (each server counts a player's reports from its join).</summary>
+    public ReportSequence Reports { get; } = new();
 
     /// <summary>The player's own item state as the server last sent it, or null.</summary>
     public ItemStateMessage? OwnItems { get; private set; }
@@ -410,7 +417,18 @@ public partial class ClientConnection : Node
         HopTo(address, port);
     }
 
-    /// <summary>Sends the player's pose report (unreliable, its own channel); false unless connected and joined to the town.</summary>
+    /// <summary>
+    /// Sends the player's pose report (unreliable, its own channel), numbered by <see cref="Reports"/>, for a scene entered on join
+    /// <paramref name="sceneJoin"/> (<see cref="Joins"/> then); false unless connected and still on that join (a hop's scene left behind sends nothing).
+    /// </summary>
+    public bool SendPoseReport(int sceneJoin, PresencePose pose, ReportedInput input)
+    {
+        if (Status != ConnectionStatus.Connected || JoinResult is not { Joined: true } || Reports.Next(Joins, sceneJoin) is not { } sequence) return false;
+        Send(new PoseReportMessage(sequence, pose, input));
+        return true;
+    }
+
+    /// <summary>Sends a pose report numbered by the caller (a scenario's bots); false unless connected and joined.</summary>
     public bool SendPoseReport(PoseReportMessage report)
     {
         if (Status != ConnectionStatus.Connected || JoinResult is not { Joined: true }) return false;
@@ -705,6 +723,7 @@ public partial class ClientConnection : Node
                 return;
             case JoinResultMessage result:
                 JoinResult = result;
+                if (result.Joined) Joins++;
                 GD.Print(result.Joined
                     ? $"{Tag} joined as player {result.PlayerId} (character {result.CharacterId})"
                     : $"{Tag} join refused: {result.Refusal}");

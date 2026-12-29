@@ -195,7 +195,8 @@ public partial class ChatWindow : GatedPanel
             Add(new ChatLineMessage(ChatChannel.System, "", TradeText.NotInTownText));
             return;
         }
-        if (!WorldEntry.InTown || _connection is null || !_connection.SendChat(channel, text))
+        // During a hop the connection may already be the dungeon's, which takes no chat yet.
+        if (!WorldEntry.InTown || WorldTravel.Active(GetTree()) || _connection is null || !_connection.SendChat(channel, text))
         {
             Add(new ChatLineMessage(ChatChannel.System, "", NoConnectionText));
             return;

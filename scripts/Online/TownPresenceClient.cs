@@ -8,8 +8,9 @@ using Godot;
 namespace Ashgate.Online;
 
 /// <summary>
-/// The client's side of town presence, a child of the town scene while the player is in town (<see cref="TownScene"/>). Each
-/// physics tick, after the player moved, it reports the player's pose and input frame to the server; it spawns a
+/// The client's side of presence, a child of the town scene while the player is in town (<see cref="TownScene"/>) and of the
+/// networked dungeon's scene (<see cref="WorldEntry.EnterDungeon"/>). Each physics tick, after the player moved, it reports the
+/// player's pose and input frame to the server the scene was entered on (none once the connection joined another, during a hop); it spawns a
 /// <see cref="RemotePlayer"/> for each player the server shows, poses it from the snapshots on a
 /// <see cref="SnapshotTimeline"/> (the data's interpolation delay behind the newest snapshot), and frees it when the server
 /// hides it. Nothing here decides an outcome.
@@ -26,7 +27,7 @@ public partial class TownPresenceClient : Node
     private readonly Dictionary<long, (RemotePlayer Node, RemoteTrack Track)> _remotes = [];
     private ClientConnection? _connection;
     private PresenceTuning _tuning = new();
-    private uint _sequence;
+    private int _join;
 
     public SnapshotTimeline Timeline { get; private set; } = new(new PresenceTuning().InterpolationDelayTicks);
 
@@ -52,7 +53,10 @@ public partial class TownPresenceClient : Node
         // Under a plain node, so the others' positions are world positions.
         AddChild(Others);
         _connection = WorldEntry.Connection(GetTree());
-        if (_connection is not null) _connection.MessageReceived += OnMessage;
+        if (_connection is null) return;
+        // The scene is entered once its join was answered: its reports go to that server only.
+        _join = _connection.Joins;
+        _connection.MessageReceived += OnMessage;
     }
 
     public override void _ExitTree()
@@ -78,7 +82,7 @@ public partial class TownPresenceClient : Node
         var speed = new Vector2(motor.Velocity.X, motor.Velocity.Z).Length();
         var pose = new PresencePose(p.X, p.Y, p.Z, Mathf.Wrap(motor.Yaw, -Mathf.Pi, Mathf.Pi), PresenceRules.StateOf(motor.State, speed),
             PresenceRules.FlagsOf(motor.Holstered));
-        if (_connection.SendPoseReport(new PoseReportMessage(++_sequence, pose, ReportedInput.From(input.Frame)))) ReportsSent++;
+        if (_connection.SendPoseReport(_join, pose, ReportedInput.From(input.Frame))) ReportsSent++;
     }
 
     private void OnMessage(IMessage message)
@@ -92,6 +96,8 @@ public partial class TownPresenceClient : Node
                 GD.Print($"{Tag} {shown.Name} (player {shown.PlayerId}) is shown");
                 break;
             case PlayerHiddenMessage hidden when _remotes.Remove(hidden.PlayerId, out var gone):
+                // Out of the tree at once, so a show of the same player right after gets the node's name.
+                Others.RemoveChild(gone.Node);
                 gone.Node.QueueFree();
                 GD.Print($"{Tag} {gone.Node.CharacterName} (player {hidden.PlayerId}) is no longer shown");
                 break;

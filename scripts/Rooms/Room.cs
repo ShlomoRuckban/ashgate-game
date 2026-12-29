@@ -26,6 +26,9 @@ public partial class Room : Node3D, IAttackSlotsOwner
     /// <summary>A networked dungeon's room on the client (<see cref="Dungeon.DungeonRun.Online"/>): it never seals and spawns nothing; its gates stay as placed.</summary>
     public bool Quiet { get; set; }
 
+    /// <summary>The boss check ran for this room's bosses (as it loaded); never for a quiet room.</summary>
+    public bool BossesPrepared { get; private set; }
+
     /// <summary>The spot probe's size for an enemy with no "Collision" capsule.</summary>
     private const float FallbackProbeRadius = 0.4f;
     private const float FallbackProbeHeight = 1.7f;
@@ -162,9 +165,11 @@ public partial class Room : Node3D, IAttackSlotsOwner
 
     private void PrepareBosses(List<string> kinds)
     {
-        if (!IsInsideTree()) return;
+        // A quiet room never spawns its boss. Quiet is set by the dungeon's _Ready, after this room's, but before deferred calls run.
+        if (!IsInsideTree() || Quiet) return;
         foreach (var kind in kinds)
             if (EnemyCatalog.Scenes.TryGetValue(kind, out var path)) Enemy.PrepareBoss(path, GetTree());
+        BossesPrepared = true;
     }
 
     /// <summary>Unhooks and removes every enemy the room spawned and drops everything kept about them.</summary>

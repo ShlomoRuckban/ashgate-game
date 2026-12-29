@@ -12,7 +12,8 @@ public readonly record struct TownChatSend(int PeerId, IMessage Message);
 /// The town's chat: each online player's line goes through <see cref="ChatRules"/> (place town) with the server's own tick and
 /// the server's position of every player in town (<see cref="TownPresence"/>), never a value from the client. A refused line
 /// answers the sender with the reason; a routed one goes to every recipient that plays an online lease here. Party members
-/// the town isn't connected to (on a dungeon process) are left out: no dungeon server exists yet to relay them to. Each player's rate windows live in a <see cref="ChatSender"/> kept by
+/// the town isn't connected to (on a dungeon process) are left out: lines aren't relayed over the control link yet, and a dungeon
+/// routes its own players' lines (<see cref="Dungeon.DungeonChat"/>). Each player's rate windows live in a <see cref="ChatSender"/> kept by
 /// player id until <see cref="Leave"/>, so a newer join for the same character keeps them. Driven from the server's main
 /// thread. Cost per line: one pass over the leases and the presence (estimate: a few microseconds at 40 players, unmeasured),
 /// at most the rate limit's lines per player.

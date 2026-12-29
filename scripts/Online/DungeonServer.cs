@@ -29,7 +29,8 @@ namespace Ashgate.Online;
 /// <see cref="DungeonRequests"/>, and every trade message is refused (trades are town only). It runs the dungeon scene
 /// (<see cref="LoadScene"/>: the rooms, quiet until the server spawns their enemies) with one <see cref="TownPlayer"/> node per
 /// player under its <c>Players</c>; each player's own client simulates its body and reports its pose, which
-/// <see cref="TownPresence"/> holds to the speed caps and sends the others in snapshots, as in town. Chat and party commands are ignored.
+/// <see cref="TownPresence"/> holds to the speed caps and sends the others in snapshots, as in town. Every chat line is a party line,
+/// routed by <see cref="DungeonChat"/> over the run's roster with the mutes it carries; party commands from the prompt are ignored.
 /// </summary>
 public partial class DungeonServer : Node
 {
@@ -49,6 +50,7 @@ public partial class DungeonServer : Node
     private GameServerBackendClient? _backend;
     private DungeonPlayers? _players;
     private DungeonRequests? _requests;
+    private DungeonChat? _chat;
     private TownPresence? _presence;
     private DungeonRun? _scene;
     private readonly Dictionary<long, TownPlayer> _nodes = [];
@@ -67,6 +69,9 @@ public partial class DungeonServer : Node
     public DungeonPlayers? Players => _players;
 
     public DungeonRequests? Requests => _requests;
+
+    /// <summary>The dungeon's party chat; null until the server started.</summary>
+    public DungeonChat? Chat => _chat;
 
     /// <summary>The players' poses; null until the server started.</summary>
     public TownPresence? Presence => _presence;
@@ -146,6 +151,7 @@ public partial class DungeonServer : Node
             EndTimeoutTicks = config.DungeonEndTimeoutTicks,
         };
         _requests = new DungeonRequests(_players, config.Requests);
+        _chat = new DungeonChat(_players, config.Chat);
         if (LoadScene() is not { } spawn) return $"{DungeonRun.DungeonScene} can't be loaded as a dungeon with a player to spawn from";
         var tuning = TownPresenceData.Load(Tag);
         _presence = new TownPresence(tuning, spawn, line => GD.Print($"{Tag} {line}"));
@@ -302,6 +308,9 @@ public partial class DungeonServer : Node
                 _linked = true;
                 _linkStore?.SetUp(true);
                 break;
+            case MuteChanged mute:
+                _chat!.MuteChanged(mute.CharacterId, mute.Muted);
+                break;
             case StoreAnswerMessage answer:
                 if (_linkStore?.Receive(answer) != true) GD.Print($"{Tag} store answer {answer.RequestId} part {answer.Part} matched no call");
                 break;
@@ -361,6 +370,7 @@ public partial class DungeonServer : Node
                     Send(joined.PeerId, joined.Result);
                     Send(joined.PeerId, joined.Items);
                     Send(joined.PeerId, joined.Skills);
+                    Send(joined.PeerId, _chat!.Setup);
                     Spawn(joined.Player.PlayerId, joined.Player.CharacterId, joined.PeerId, joined.Result.CharacterName);
                     GD.Print($"{Tag} peer {joined.PeerId} joined the dungeon as player {joined.Player.PlayerId}");
                     break;
@@ -374,6 +384,7 @@ public partial class DungeonServer : Node
                 case DungeonPlayerLeft left:
                     GD.Print($"{Tag} player {left.Player.PlayerId} left; saving character {left.Player.CharacterId}");
                     Despawn(left.Player.PlayerId);
+                    _chat!.Leave(left.Player.PlayerId);
                     break;
             }
         }
@@ -408,6 +419,8 @@ public partial class DungeonServer : Node
         if (outcome.Message is JoinDungeonMessage join) _players!.Join(id, join, _tick);
         else if (outcome.Message is PoseReportMessage report) OnPoseReport(id, report);
         else if (outcome.Message is PlayerRequestMessage request) Answer(id, request);
+        else if (outcome.Message is ChatSendMessage line)
+            foreach (var send in _chat!.Handle(id, line, _tick)) Send(send.PeerId, send.Message);
         else if (outcome.Message is TradeRequestMessage or TradeAnswerMessage or TradeActionMessage && _requests!.Trade(id, outcome.Message) is { } refused) Send(id, refused);
         else if (outcome.Message is Disconnect) _players!.Leave(id, _tick);
         ApplyEvents();

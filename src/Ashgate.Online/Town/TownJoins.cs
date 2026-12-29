@@ -105,8 +105,8 @@ public sealed record LeaseEnded(TownLease Lease, bool Saved, string? Problem) : 
 
 /// <summary>
 /// The town's joins and leases. A connection's join (<see cref="Join"/>) is checked (<see cref="IJoinCheck"/>), then the
-/// character is read through the store and loaded into the town's <see cref="ItemSession"/> under a new player id
-/// (<see cref="CharacterSaves.TryLoad"/>), and its one <see cref="ServerPlayer"/> is made from the record and the session's
+/// character is read through the store and loaded into the town's <see cref="ItemSession"/> under a new player id (one back
+/// from a dungeon gets the id it had, <see cref="ReturningPlayerId"/>) (<see cref="CharacterSaves.TryLoad"/>), and its one <see cref="ServerPlayer"/> is made from the record and the session's
 /// generator. One character is online per account: a newer checked join for any of the account's characters ends the
 /// older connection (told why); for the same character it takes over the held lease without reading it again, even while
 /// its leave save is out, and for another one the older character leaves first, so it is never read while its save is
@@ -192,6 +192,12 @@ public sealed class TownJoins : IDisposable
     /// <summary>Whether a dungeon holds the character (the instance manager's holders); a join for one is refused <see cref="JoinRefusal.InDungeon"/>.</summary>
     public Func<Guid, bool>? HeldByDungeon { get; set; }
 
+    /// <summary>
+    /// The player id a character coming back from a dungeon had in town (<see cref="TownDungeons"/>), so its party, which holds
+    /// players by id, still knows it; null for any other character, which gets a new id.
+    /// </summary>
+    public Func<Guid, long?>? ReturningPlayerId { get; set; }
+
     /// <summary>The caps on joins in force (sanitized).</summary>
     public JoinLimits Limits => _limits;
 
@@ -209,6 +215,9 @@ public sealed class TownJoins : IDisposable
 
     /// <summary>Joins being checked or read now.</summary>
     public int PendingJoins => _pending.Count;
+
+    /// <summary>Whether a join for <paramref name="characterId"/> is being checked or read now.</summary>
+    public bool IsJoining(Guid characterId) => _pending.Values.Any(p => p.CharacterId == characterId);
 
     /// <summary>Kicked or refused connections whose close <see cref="Leave"/> hasn't reported yet; 0 once every one did.</summary>
     public int ClosingPeers => _closing.Count;
@@ -547,7 +556,9 @@ public sealed class TownJoins : IDisposable
             Refuse(pending.PeerId, JoinRefusal.CharacterUnavailable, $"character {id}: its name is empty or longer than {JoinResultMessage.MaxNameBytes} bytes");
             return;
         }
-        var playerId = _nextPlayerId++;
+        var playerId = ReturningPlayerId?.Invoke(id) is { } back && back > 0 && back < _nextPlayerId && !_leases.Values.Any(l => l.PlayerId == back)
+            ? back
+            : _nextPlayerId++;
         if (!Saves.TryLoad(reads, _rules, _session, playerId, out var record, out var problem))
         {
             var unsavable = problem.StartsWith(CharacterSaves.CantBeSavedPrefix, StringComparison.Ordinal);

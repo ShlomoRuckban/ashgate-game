@@ -25,7 +25,10 @@ public interface IDungeonLauncher
 /// handed off. A release that wasn't saved, a failure before the handoff (no ready report in time, the link lost, the process
 /// gone) or the start's cancel (a leave, the hand-off deadline) cancels the start, stops the process, and sends every member
 /// whose lease already moved back to Enter world (<see cref="DisconnectReason.DungeonFailed"/>); nothing was loaded in the
-/// dungeon then, so the store holds the town's save. A character the dungeon reports saved is the town's again; the instance's
+/// dungeon then, so the store holds the town's save. A character the dungeon reports saved is the town's again; its party keeps
+/// it as in the dungeon until its town join comes back under the same player id (<see cref="TownJoins.ReturningPlayerId"/>), or
+/// as disconnected once <see cref="InstanceLimits.TokenExpiryTicks"/> passed without one arriving, or once it joined under another
+/// id (<see cref="TownParties.ReturnLapsed"/>). The instance's
 /// process is confirmed gone only once its link closed or <see cref="DrainTicks"/> passed after it exited, so a clean exit ends
 /// <see cref="InstanceState.Exited"/>. Instances are keyed by id. Every handler catches and logs, so one fault can't leave a
 /// character held. Driven from the town's main thread; the glue sends what <see cref="TakeLinkSends"/>, <see cref="TakeSends"/> and
@@ -56,6 +59,10 @@ public sealed class TownDungeons
     private readonly List<(int Peer, DisconnectReason Reason)> _kicks = [];
     // Handed-off connections still in town, with the tick they are closed at if they haven't left for the dungeon by then.
     private readonly Dictionary<Guid, (int Peer, long At)> _staying = [];
+    // Characters a dungeon let go after their handoff: the town player id they come back under, and the tick their window ends.
+    private readonly Dictionary<Guid, (long Player, long Until)> _returning = [];
+    // Players whose connection left for a dungeon before their start was cancelled: they leave the town's parties next update.
+    private readonly List<long> _departLater = [];
     private long _tick;
     private long? _stoppingAt;
     private bool _stopGaveUp;
@@ -69,6 +76,8 @@ public sealed class TownDungeons
         public Dictionary<Guid, string> Tokens { get; } = [];
         /// <summary>Members whose lease moved, with the connection to hand the dungeon to (null: it closed meanwhile).</summary>
         public Dictionary<Guid, int?> Moved { get; } = [];
+        /// <summary>Members whose connection left for the dungeon before the handoff; after a cancel nothing else tells the party.</summary>
+        public HashSet<long> Departed { get; } = [];
         public bool MovingOut { get; set; }
         public bool HandedOff { get; set; }
         public bool Cancelled { get; set; }
@@ -90,6 +99,7 @@ public sealed class TownDungeons
         Manager.StateChanged += i => Guarded("an instance's state change", () => OnStateChanged(i));
         Manager.Released += r => Guarded("a character's release", () => OnReleased(r));
         _joins.HeldByDungeon = id => Manager.HolderOf(id) is not null;
+        _joins.ReturningPlayerId = id => _returning.TryGetValue(id, out var r) ? r.Player : null;
         _parties.Starts.Launch = (party, start, roster) => Guarded("a launch", () => Launch(party, start, roster), PartyReason.DungeonUnavailable);
         _parties.Starts.HandedOnCancelled = start => Guarded("a cancelled start", () => OnStartCancelled(start));
     }
@@ -104,6 +114,9 @@ public sealed class TownDungeons
 
     /// <summary>Starts between their launch and their handoff or cancel.</summary>
     public int Starting => _runs.Values.Count(r => !r.HandedOff);
+
+    /// <summary>Characters a dungeon let go whose town join hasn't arrived yet and whose window hasn't ended.</summary>
+    public int Returning => _returning.Count;
 
     /// <summary>The instance a character's start or run is with, if any.</summary>
     public DungeonInstance? InstanceOf(Guid characterId) => Manager.HolderOf(characterId);
@@ -212,9 +225,19 @@ public sealed class TownDungeons
                 case LeaseEnded { Saved: false } ended when RunOf(ended.Lease.CharacterId) is { HandedOff: false } unsaved:
                     Cancel(unsaved, PartyReason.SavesNotSettled, $"character {ended.Lease.CharacterId}'s last town save didn't go through ({ended.Problem})");
                     break;
-                case PlayerDeparted { ToDungeon: true } departed when LiveRunOf(departed.Lease.CharacterId) is null:
+                case PlayerDeparted { ToDungeon: true } departed:
                     // Only a live run's dungeon tells the party the player left (its release); a cancelled start never will.
-                    _parties.Departed(departed.Lease.PlayerId, _tick);
+                    if (LiveRunOf(departed.Lease.CharacterId) is not { } live) _parties.Departed(departed.Lease.PlayerId, _tick);
+                    else if (!live.HandedOff) live.Departed.Add(departed.Lease.PlayerId);
+                    break;
+                case PlayerJoined joined:
+                    // Back in town under its old id: TownParties.Joined puts it in town in its party. Under another id (the old one
+                    // was refused) nothing would ever bring the old id back, so it leaves its party as if its window had passed.
+                    if (_returning.Remove(joined.Lease.CharacterId, out var back) && back.Player != joined.Lease.PlayerId)
+                    {
+                        Log($"character {joined.Lease.CharacterId} joined the town under player {joined.Lease.PlayerId}, not {back.Player}, after the dungeon; the old one leaves its party");
+                        _parties.ReturnLapsed(back.Player, _tick);
+                    }
                     break;
             }
         });
@@ -231,6 +254,16 @@ public sealed class TownDungeons
             {
                 _exitedAt.Remove(id);
                 Manager.ProcessGone(id);
+            }
+            foreach (var player in _departLater) _parties.Departed(player, tick);
+            _departLater.Clear();
+            // A player its dungeon let go whose town join didn't arrive within its window is treated as disconnected; a join that
+            // arrived in time keeps the window open while it is checked and read (one arriving later finds the window gone).
+            foreach (var (character, (player, _)) in _returning.Where(r => tick >= r.Value.Until && !_joins.IsJoining(r.Key)).ToList())
+            {
+                _returning.Remove(character);
+                Log($"character {character} (player {player}) didn't join the town within its window after the dungeon; it leaves its party");
+                _parties.ReturnLapsed(player, tick);
             }
             // By the token's expiry the player is in the dungeon or never will be: a connection still in town only holds a frozen avatar.
             foreach (var (character, (peer, at)) in _staying.Where(s => tick >= s.Value.At).ToList())
@@ -320,7 +353,7 @@ public sealed class TownDungeons
             case Disconnect:
                 break;
             default:
-                // Run ends, leaves, tokens and party lines are later tasks' (M8.5b3, M8.5d, M8.5e); the link already checked them.
+                // Run ends, leaves, tokens and party lines crossing to the town aren't handled yet; the link already checked them.
                 Log($"{instance}: {message.Kind} not handled yet");
                 break;
         }
@@ -367,6 +400,8 @@ public sealed class TownDungeons
 
     private void StopRun(Run run)
     {
+        // Also reached from inside the party's own event drain, so these departures wait for the next update.
+        _departLater.AddRange(run.Departed);
         foreach (var (_, peer) in run.Moved)
             if (peer is { } p) _kicks.Add((p, DisconnectReason.DungeonFailed));
         if (run.Instance.State != InstanceState.Failed) Manager.Fail(run.Instance.Id, InstanceFailure.StartCancelled);
@@ -395,7 +430,10 @@ public sealed class TownDungeons
         // A connection that never left the town after its handoff would keep the moved lease, frozen, and refuse its own rejoins.
         _staying.Remove(release.CharacterId);
         KickIfStaying(release.CharacterId, null);
-        if (run is { HandedOff: true } && player != 0 && _parties.Registry.LeftDungeon(player, connected: false, _tick)) _parties.Flush(_tick);
+        // The party keeps the player in the dungeon (out of ready checks) until its town join, under the same id, puts it in town,
+        // or as disconnected once the window ends.
+        if (run is { HandedOff: true } && player != 0 && _parties.Registry.PlaceOf(player) == MemberPlace.Dungeon)
+            _returning[release.CharacterId] = (player, _tick + Manager.Limits.TokenExpiryTicks);
     }
 
     // Only the moved lease's own connection (the one handed the dungeon, when given) is closed; a newer one is left alone.

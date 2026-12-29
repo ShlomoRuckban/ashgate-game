@@ -15,8 +15,8 @@ namespace Ashgate.UI;
 /// otherwise just the last few lines (<see cref="ApplyLook"/>). Enter (<see cref="InputActions.Chat"/>)
 /// opens the input line, which takes the <see cref="UiInputGate"/> (gameplay reads nothing while typing); Enter sends and closes,
 /// Esc cancels. Tab (<see cref="InputActions.ChatChannel"/>) switches between nearby and party in town (party is greyed out
-/// when not in a party); in a dungeon every line goes to the party. In town a line goes to the town (<see cref="ClientConnection.SendChat"/>),
-/// which routes it; the client shows only what the server sends back (the sender's own line included) and a refusal as a system
+/// when not in a party); in a dungeon every line goes to the party. Online a line goes to the server the player is on, the town
+/// or the dungeon (<see cref="ClientConnection.SendChat"/>), which routes it; the client shows only what the server sends back (the sender's own line included) and a refusal as a system
 /// line. Game notices (a chest that doesn't fit) are system lines too (<see cref="SystemLine"/>). Every line is added as plain
 /// text, never parsed as BBCode: the channel and its colour come from the line's channel field, never from its text. Lines are
 /// kept for the session, at most <see cref="MaxLines"/>. While another panel is open (a window, a menu, a run-end panel) the
@@ -195,8 +195,8 @@ public partial class ChatWindow : GatedPanel
             Add(new ChatLineMessage(ChatChannel.System, "", TradeText.NotInTownText));
             return;
         }
-        // During a hop the connection may already be the dungeon's, which takes no chat yet.
-        if (!WorldEntry.InTown || WorldTravel.Active(GetTree()) || _connection is null || !_connection.SendChat(channel, text))
+        // During a hop the connection is between servers: the line would land on whichever one joined first, or nowhere.
+        if (!WorldEntry.Online || WorldTravel.Active(GetTree()) || _connection is null || !_connection.SendChat(channel, text))
         {
             Add(new ChatLineMessage(ChatChannel.System, "", NoConnectionText));
             return;

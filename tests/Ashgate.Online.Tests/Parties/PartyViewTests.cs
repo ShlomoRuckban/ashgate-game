@@ -125,7 +125,7 @@ public class PartyViewTests
     {
         var view = InPartyWithInviteAndCheck();
 
-        view.Hopped(TravelLeg.ToDungeon);
+        view.Hopped();
 
         Assert.True(view.InParty);
         Assert.Equal(["Rook"], view.Others.Select(m => m.Name));
@@ -135,18 +135,21 @@ public class PartyViewTests
     }
 
     [Fact]
-    public void A_hop_into_town_forgets_the_party_too_since_the_town_sends_it_again_if_it_still_holds()
+    public void A_hop_back_into_town_keeps_the_party_until_the_towns_join_state_replaces_it()
     {
         var view = InPartyWithInviteAndCheck();
+        view.Hopped();
+        view.Hopped();
 
-        view.Hopped(TravelLeg.ToTown);
-        // The town gives a new player id on every join.
-        view.Self = 11;
-
-        Assert.False(view.InParty);
-        Assert.Empty(view.Others);
+        // The chat's party channel follows InParty: it must not drop between the hop and the town's state.
+        Assert.True(view.InParty);
         Assert.Empty(view.Invites);
         Assert.Equal((0L, StartView.None), (view.StartId, view.Start));
+
+        // The player left the party while away: the town's join state is the empty one.
+        view.Apply(new PartyStateMessage(0, 0, PartyPhase.Open, 0, []));
+        Assert.False(view.InParty);
+        Assert.Empty(view.Others);
     }
 
     private static PartyNoticeMessage StartNotice(PartyEventKind kind, long player, string name, long start, PartyReason reason = PartyReason.None) =>

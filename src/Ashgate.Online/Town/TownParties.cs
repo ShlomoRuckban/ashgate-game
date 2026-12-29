@@ -87,20 +87,36 @@ public sealed class TownParties
     }
 
     /// <summary>
-    /// A player joined (or a newer connection took over the lease, <paramref name="resumed"/>): its name and vitals are kept, and a
-    /// resumed player is sent its party's state and its waiting invites again. The replaced connection ended, so a start it was in
-    /// is cancelled as its disconnect would (<see cref="PartyRegistry.Replaced"/>): everyone thaws and the new connection gets the notice.
+    /// A player joined (or a newer connection took over the lease, <paramref name="resumed"/>): its name and vitals are kept. A new
+    /// join is always sent its party's state, an empty one when it is in none, so a client that kept a party frame across a dungeon
+    /// trip never shows a party it left; a player back from a dungeon (still held there under the same id) is in town from now
+    /// on (<see cref="PartyRegistry.LeftDungeon"/>), and its party hears it. A resumed player is sent its party's state and its
+    /// waiting invites again. The replaced connection ended, so a start it was in is cancelled as its disconnect would
+    /// (<see cref="PartyRegistry.Replaced"/>): everyone thaws and the new connection gets the notice.
     /// </summary>
     public void Joined(TownLease lease, bool resumed, long tick)
     {
         ArgumentNullException.ThrowIfNull(lease);
-        _names[lease.PlayerId] = lease.Record.Name;
-        _vitals[lease.PlayerId] = VitalsOf(lease.Player);
+        var id = lease.PlayerId;
+        _names[id] = lease.Record.Name;
+        _vitals[id] = VitalsOf(lease.Player);
         if (lease.PeerId is not { } peer) return;
-        // The cancel's drain sends the notice and the party's states, this player's among them.
-        if (resumed && Registry.Replaced(lease.PlayerId, tick)) Drain(tick);
-        else if (Registry.PartyIdOf(lease.PlayerId) != 0) _sends.Add(new TownChatSend(peer, StateOf(lease.PlayerId)));
-        foreach (var invite in _invitesTo.GetValueOrDefault(lease.PlayerId) ?? []) _sends.Add(new TownChatSend(peer, invite));
+        var returned = !resumed && Registry.PlaceOf(id) == MemberPlace.Dungeon && Registry.LeftDungeon(id, connected: true, tick);
+        // The cancel's or the return's drain sends the party's states, this player's among them.
+        if (resumed && Registry.Replaced(id, tick)) Drain(tick);
+        else if (returned && Registry.PartyIdOf(id) != 0) Drain(tick);
+        else if (!resumed || Registry.PartyIdOf(id) != 0) _sends.Add(new TownChatSend(peer, StateOf(id)));
+        foreach (var invite in _invitesTo.GetValueOrDefault(id) ?? []) _sends.Add(new TownChatSend(peer, invite));
+    }
+
+    /// <summary>
+    /// A player the dungeon let go didn't join the town within its window: as a disconnect, it leaves its party (the members still
+    /// here hear it), and what was kept for it goes. Nothing for a player already back in town.
+    /// </summary>
+    public void ReturnLapsed(long playerId, long tick)
+    {
+        if (!Registry.LeftDungeon(playerId, connected: false, tick)) return;
+        Departed(playerId, tick);
     }
 
     /// <summary>The player left the town: they leave their party and their invites go; then what was kept for them goes.</summary>

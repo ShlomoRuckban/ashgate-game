@@ -37,7 +37,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 
 ## 2026-12-29: M8 seventeenth task chat handover
 
-The seventeenth M8 task chat hands over with context margin. No worker and no reviewer is running, and no PR is open.
+The seventeenth M8 task chat hands over with context margin. No worker and no reviewer is running, and no PR is open besides this handover's.
 - **Merged:** M8.13 diagnostics (PR #337, 52ab8d5, Part of #302).
   - The orchestrator merged `dev` first (c11ce42).
   - Round 2 had 2 should-fix: the failure summary printed the game's `done` trace line on unrelated failures, now only an unfinished load; and the checks paperwork.
@@ -52,11 +52,12 @@ The seventeenth M8 task chat hands over with context margin. No worker and no re
   - pr-reviewer round 1 asked for a token-removal test.
   - Round 4: 1 should-fix (the town's stop now kills a dungeon it gives up on).
   - Round 5: none. pr-reviewer round 2: APPROVE.
+  - dev CI is green on cecd701 (run 52410657587).
   - #330 is closed and its card is Done. Both worktrees and their branches are removed.
 - **Flakes seen locally:**
   - a Combat `NullReferenceException` in `FinalBossDataTests` (`PlacedZone.Yaw`), passed on rerun;
   - a town server `0xC0000005` inside `GD.Print` in `TownServer.ApplyJoinEvents` (`town_window_requests`), passed on rerun.
-  - Both are noted on #318 and #302, the second only as a guess.
+  - The first is noted on #318 and #330, the second on #302 (linking it there is a guess).
 - **Questions on #52:**
   - "M8.5b2a (PR #339)" working assumptions 1-4, with a follow-up on 2;
   - designer questions 1-3: start the dungeon process at the countdown, one port per dungeon for internet play, refuse party starts until M8.5b3.

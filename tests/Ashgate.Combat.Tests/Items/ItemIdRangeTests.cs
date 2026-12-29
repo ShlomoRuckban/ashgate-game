@@ -150,4 +150,22 @@ public class ItemIdRangeTests
         Assert.Equal(ItemRefusal.None, items.Inventory.TryAdd(new ItemInstance(4000, Sword.Id, Rarity.Common)).Refusal);
         Assert.Equal(ItemRefusal.InvalidItem, items.Inventory.TryAdd(new ItemInstance(1050, Sword.Id, Rarity.Common)).Refusal);
     }
+
+    [Theory]
+    [InlineData(ItemIdAuthority.MaxNext)]
+    [InlineData(long.MaxValue)]
+    public void An_inventory_refuses_an_id_above_the_max_under_the_town_and_a_ranged_authority(long id)
+    {
+        var town = new ItemIdAuthority();
+        town.StartAt(100);
+        var dungeon = new ItemIdAuthority();
+        dungeon.StartInRange(1000, 100);
+
+        foreach (var ids in new[] { town, dungeon })
+        {
+            var inventory = new Inventory(new ItemCatalog([Sword, Ore]), ids);
+            var item = new ItemInstance(id, Sword.Id, Rarity.Common);
+            Assert.Equal(ItemRefusal.InvalidItem, inventory.TryAdd(item).Refusal);
+            Assert.Equal(ItemRefusal.InvalidItem, inventory.TryAddAll([item]));        }
+    }
 }

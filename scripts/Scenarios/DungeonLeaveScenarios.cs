@@ -7,6 +7,7 @@ using Ashgate.Online;
 using Ashgate.Online.Chat;
 using Ashgate.Online.Parties;
 using Ashgate.Online.Protocol;
+using Ashgate.Online.Sessions;
 using Ashgate.Testing;
 using Ashgate.UI;
 
@@ -46,7 +47,9 @@ public abstract class DungeonLeaveScenario : DungeonPartyScenario
 /// Ana (the game) and Bo (a bot connection), a party, both reach the one dungeon process. In the dungeon Ana opens the system menu,
 /// which shows Leave run, and presses it while the store holds every write: her chat says she is returning to town and the menu,
 /// opened again, shows Leave run disabled, with her still in the dungeon. Once the writes go through the dungeon has saved her and
-/// says goodbye (returned to town), and her game joins the town again on its own under her old id, still leading the party, with
+/// says goodbye (returned to town). While the town holds her join check on the way back, the menu still shows Leave run disabled
+/// and pressing it sends nothing. Her game then joins the town again on its own under her old id (her chat said "Returning to
+/// town..." once), still leading the party, with
 /// Bo shown in the dungeon. Bo stays in the run, connected, and the dungeon holds him alone. Back in town Ana types
 /// <c>/remove Bo</c>: the town tells the dungeon, Bo is told he was removed, the dungeon sends him back to town too, the party
 /// ends, and the dungeon exits cleanly once both left.
@@ -68,8 +71,16 @@ public sealed class DungeonLeaveRunScenario : DungeonLeaveScenario
             .Check(20, "it shows Leave run disabled", ctx => Menu(ctx).IsOpen && Menu(ctx).LeaveRunButton.Visible && Menu(ctx).LeaveRunButton.Disabled)
             .At(20, ctx => Menu(ctx).Close(), "close it")
             .Check(20, "Ana is still in the dungeon while her save waits", InDungeonScene);
+        WaitRoutine(s, 21, () => "hold_checks", r => r == "ok holding", "the town holds join checks, so her way back waits at the town's join");
         WaitRoutine(s, 21, () => "release_writes", r => r == "ok released", "let the writes go through");
+        s.WaitUntil(21, "the dungeon said goodbye and her game is travelling back to town", ctx => WorldTravel.In(ctx.Tree) is { Leg: TravelLeg.ToTown }, NetSeconds)
+            .At(21, ctx => Menu(ctx).Open(), "open the system menu during the trip")
+            .Check(21, "it shows Leave run disabled", ctx => Menu(ctx).IsOpen && Menu(ctx).LeaveRunButton.Visible && Menu(ctx).LeaveRunButton.Disabled)
+            .At(21, ctx => LoginSteps.Press(Menu(ctx).LeaveRunButton), "press it anyway")
+            .Check(21, "the menu closed", ctx => !Menu(ctx).IsOpen);
+        WaitRoutine(s, 21, () => "release_checks", r => r == "ok released", "let the join checks go through");
         s.WaitUntil(22, "Ana's game joined the town again on its own", BackInTown, NetSeconds)
+            .Check(22, "her chat said she was returning to town exactly once", ctx => ChatBench.Window(ctx).Lines.Count(l => l.Channel == ChatChannel.System && l.Text == WorldTravel.ToTownText) == 1)
             .Check(23, "under the id she had in town", _ => WorldEntry.PlayerId == _anaTownId)
             .WaitUntil(23, "the dungeon logged her Leave run", _ => DungeonLogged("used Leave run"), NetSeconds)
             .WaitUntil(23, "her frame shows her leading in town and Bo still in the dungeon", ctx =>

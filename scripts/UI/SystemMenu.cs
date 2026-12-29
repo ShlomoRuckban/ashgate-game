@@ -27,7 +27,7 @@ public partial class SystemMenu : GatedPanel
     /// <summary>
     /// Asks the dungeon to send the player back to town (plan assumption 18); shown only in a networked dungeon
     /// (<see cref="Online.WorldEntry.InDungeon"/>). Once sent, the chat says "Returning to town..." and the button stays disabled
-    /// until the dungeon's goodbye starts the way back.
+    /// until the town is entered, also while the way back (<see cref="Online.WorldTravel"/>) runs.
     /// </summary>
     public Button LeaveRunButton { get; } = new() { Name = "LeaveRun", Text = "Leave run", Visible = false };
 
@@ -74,7 +74,7 @@ public partial class SystemMenu : GatedPanel
         _root.Visible = shown;
         LogoutButton.Visible = Online.WorldEntry.Online;
         LeaveRunButton.Visible = Online.WorldEntry.InDungeon;
-        LeaveRunButton.Disabled = IsInsideTree() && Online.WorldEntry.Connection(GetTree())?.LeaveRunSent == true;
+        LeaveRunButton.Disabled = IsInsideTree() && LeavingRun(GetTree());
     }
 
     /// <summary>Closes the system menu in <paramref name="tree"/> if it is open (a scene change makes its buttons stale).</summary>
@@ -93,10 +93,14 @@ public partial class SystemMenu : GatedPanel
     {
         Close();
         if (!Online.WorldEntry.InDungeon || Online.WorldEntry.Connection(GetTree()) is not { } connection) return;
-        if (connection.LeaveRunSent) return;
+        if (LeavingRun(GetTree())) return;
         if (connection.SendLeaveRun()) ChatWindow.SystemLine(GetTree(), Online.WorldTravel.ToTownText);
         else GD.Print("[world] Leave run couldn't be sent: the dungeon connection isn't joined");
     }
+
+    // Leave run went out, or a hop is under way: the hop reuses the connection (clearing its flag) while the dungeon scene stays up.
+    private static bool LeavingRun(SceneTree tree) =>
+        Online.WorldEntry.Connection(tree)?.LeaveRunSent == true || Online.WorldTravel.Active(tree);
 
     protected override void OnClosed()
     {

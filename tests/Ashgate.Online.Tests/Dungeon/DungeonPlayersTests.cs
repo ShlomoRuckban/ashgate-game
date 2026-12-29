@@ -381,6 +381,54 @@ public class DungeonPlayersTests
     }
 
     [Fact]
+    public void A_party_leave_before_the_join_lets_the_character_go_at_once_and_its_join_is_refused_back_to_town_unread()
+    {
+        var w = new World(members: 2);
+        var tokens = w.Ready();
+        w.Join(5, w.Heroes[0], tokens[w.Heroes[0]]);
+        w.Link.Clear();
+
+        Assert.True(w.Players.Drop(w.Heroes[1], DropReason.PartyLeft));
+        Assert.False(w.Players.Drop(w.Heroes[1], DropReason.PartyLeft));
+        w.Take();
+        Assert.Equal([new PlayerSaved(w.Heroes[1])], w.Link);
+
+        w.Players.Join(6, new JoinDungeonMessage(w.Heroes[1], tokens[w.Heroes[1]]), w.Tick);
+        w.Step(3);
+
+        var refused = Assert.Single(w.Events.OfType<DungeonJoinRefused>());
+        Assert.Equal((6, JoinRefusal.BackToTown), (refused.PeerId, refused.Refusal));
+        Assert.DoesNotContain(w.Store.Log, e => e.Id == w.Heroes[1] && e.Call == StoreCall.GetCharacter);
+        Assert.DoesNotContain(w.Players.Players, p => p.CharacterId == w.Heroes[1]);
+        Assert.Equal([new PlayerSaved(w.Heroes[1])], w.Link);
+        Assert.False(w.Players.Done);
+    }
+
+    [Fact]
+    public void A_party_leave_while_the_join_is_read_refuses_it_back_to_town_once_read_and_lets_the_character_go_unloaded()
+    {
+        var w = new World();
+        var tokens = w.Ready();
+        var hero = w.Heroes[0];
+        w.Link.Clear();
+        w.Players.Join(5, new JoinDungeonMessage(hero, tokens[hero]), w.Tick);
+
+        Assert.True(w.Players.Drop(hero, DropReason.PartyLeft));
+        Assert.False(w.Players.Drop(hero, DropReason.PartyLeft));
+        w.Take();
+        // Held until its read is back: the dungeon reads only characters it holds.
+        Assert.Empty(w.Link);
+        w.StepUntil(() => w.Players.Done);
+
+        var refused = Assert.Single(w.Events.OfType<DungeonJoinRefused>());
+        Assert.Equal((5, JoinRefusal.BackToTown), (refused.PeerId, refused.Refusal));
+        Assert.Empty(w.Events.OfType<DungeonJoined>());
+        Assert.Empty(w.Players.Players);
+        Assert.False(w.Players.Saves.IsHeld(hero));
+        Assert.Equal([new PlayerSaved(hero), new ShuttingDown(ShutdownReason.RunOver)], w.Link);
+    }
+
+    [Fact]
     public void After_a_clear_a_player_with_no_input_for_the_idle_time_is_returned_to_town_counted_from_the_clear_or_its_last_input()
     {
         var w = new World(members: 2);

@@ -41,8 +41,11 @@ public abstract class DungeonPartyScenario : DungeonHandoffScenario
     private protected string? DungeonReply(string routine) =>
         Server!.Lines.LastOrDefault(l => l.Contains($"[dungeon {InstanceId}]", StringComparison.Ordinal) && l.Contains($"{DungeonRoutines.ReplyPrefix} {routine} ", StringComparison.Ordinal));
 
-    /// <summary>Frames 0 to 16: Ana leads Bo, her chat on the party tab; both ready, and both are in the one dungeon process.</summary>
-    protected void SetUpPartyInDungeon(ScenarioScript s)
+    /// <summary>
+    /// Frames 0 to 16: Ana leads Bo, her chat on the party tab; both ready, and both are in the one dungeon process. With
+    /// <paramref name="boJoins"/> false Bo's connection reaches the dungeon but holds its join, so the dungeon holds Ana alone.
+    /// </summary>
+    protected void SetUpPartyInDungeon(ScenarioScript s, bool boJoins = true)
     {
         var link = ServerProcess.FreeUdpPort();
         do DungeonPort = ServerProcess.FreeUdpPort(); while (DungeonPort == link);
@@ -89,9 +92,10 @@ public abstract class DungeonPartyScenario : DungeonHandoffScenario
             .WaitUntil(13, "Ana's game followed its handoff into the dungeon", InDungeonScene, NetSeconds)
             .Check(14, "Bo's handoff names the town's address and the one dungeon port", _ => _boHandoff is { Address: "" } h && h.Port == DungeonPort)
             .At(14, _ => _bo.Connection!.Hop("127.0.0.1", _boHandoff!.Port), "Bo's connection hops to the dungeon")
-            .WaitUntil(14, "the dungeon welcomed Bo", _ => _bo.Connection!.Status == ConnectionStatus.Connected, NetSeconds)
-            .Check(15, "Bo's dungeon join is sent with his token", _ => _bo.Connection!.SendJoinDungeon(_bo.Character, _boHandoff!.Token))
-            .WaitUntil(15, "the dungeon let Bo in", _ => _bo.Connection!.JoinResult is { Joined: true, CharacterName: "Bo" }, NetSeconds);
+            .WaitUntil(14, "the dungeon welcomed Bo", _ => _bo.Connection!.Status == ConnectionStatus.Connected, NetSeconds);
+        if (boJoins)
+            s.Check(15, "Bo's dungeon join is sent with his token", _ => _bo.Connection!.SendJoinDungeon(_bo.Character, _boHandoff!.Token))
+                .WaitUntil(15, "the dungeon let Bo in", _ => _bo.Connection!.JoinResult is { Joined: true, CharacterName: "Bo" }, NetSeconds);
         WaitRoutine(s, 16, () => "instances", r =>
         {
             var parts = r.Split(' ');
@@ -100,7 +104,8 @@ public abstract class DungeonPartyScenario : DungeonHandoffScenario
             return true;
         }, "the town runs one instance for the party");
         WaitRoutine(s, 16, () => $"dungeon_routine {InstanceId} players", r => r == "ok sent", "ask the dungeon who is in");
-        s.WaitUntil(16, "both are in that one dungeon process", _ => DungeonReply("players") is { } reply && reply.EndsWith(" players ok 1 2 0", StringComparison.Ordinal), NetSeconds);
+        s.WaitUntil(16, boJoins ? "both are in that one dungeon process" : "Ana is in that one dungeon process, Bo not yet", _ =>
+            DungeonReply("players") is { } reply && reply.EndsWith($" players ok 1 {(boJoins ? 2 : 1)} 0", StringComparison.Ordinal), NetSeconds);
     }
 }
 

@@ -17,6 +17,8 @@ public abstract class DungeonLeaveScenario : DungeonPartyScenario
 {
     private protected static SystemMenu Menu(ScenarioContext ctx) => SystemMenuScenario.Menu(ctx);
 
+    private protected const string RemovedText = "You were removed from the party.";
+
     /// <summary>The dungeon process logged a line holding <paramref name="text"/> (its lines are copied into the town's log).</summary>
     /// <remarks>Those lines pass two stdout pipes and can trail the network goodbye, so wait for them rather than check on a frame.</remarks>
     private protected bool DungeonLogged(string text) =>
@@ -42,9 +44,11 @@ public abstract class DungeonLeaveScenario : DungeonPartyScenario
 
 /// <summary>
 /// Ana (the game) and Bo (a bot connection), a party, both reach the one dungeon process. In the dungeon Ana opens the system menu,
-/// which shows Leave run, and presses it: the dungeon saves her and says goodbye (returned to town), and her game joins the town again
-/// on its own under her old id, still leading the party, with Bo shown in the dungeon. Bo stays in the run, connected, and the dungeon
-/// holds him alone. Back in town Ana types <c>/remove Bo</c>: the town tells the dungeon, which sends Bo back to town too, the party
+/// which shows Leave run, and presses it while the store holds every write: her chat says she is returning to town and the menu,
+/// opened again, shows Leave run disabled, with her still in the dungeon. Once the writes go through the dungeon has saved her and
+/// says goodbye (returned to town), and her game joins the town again on its own under her old id, still leading the party, with
+/// Bo shown in the dungeon. Bo stays in the run, connected, and the dungeon holds him alone. Back in town Ana types
+/// <c>/remove Bo</c>: the town tells the dungeon, Bo is told he was removed, the dungeon sends him back to town too, the party
 /// ends, and the dungeon exits cleanly once both left.
 /// </summary>
 public sealed class DungeonLeaveRunScenario : DungeonLeaveScenario
@@ -55,26 +59,69 @@ public sealed class DungeonLeaveRunScenario : DungeonLeaveScenario
     {
         SetUpPartyInDungeon(s);
         OpenMenuWithLeaveRun(s, 17);
+        WaitRoutine(s, 18, () => "hold_writes", r => r == "ok holding", "the store holds every write, so Ana's save waits");
         s.Screenshot(19, "menu_leave_run")
             .At(19, ctx => LoginSteps.Press(Menu(ctx).LeaveRunButton), "Ana presses Leave run")
             .Check(19, "the menu closed", ctx => !Menu(ctx).IsOpen)
-            .WaitUntil(20, "Ana's game joined the town again on its own", BackInTown, NetSeconds)
-            .Check(21, "under the id she had in town", _ => WorldEntry.PlayerId == _anaTownId)
-            .WaitUntil(21, "the dungeon logged her Leave run", _ => DungeonLogged("used Leave run"), NetSeconds)
-            .WaitUntil(21, "her frame shows her leading in town and Bo still in the dungeon", ctx =>
+            .Check(20, "her chat says she is returning to town", ctx => ChatBench.Shows(ctx, ChatChannel.System, "", WorldTravel.ToTownText))
+            .At(20, ctx => Menu(ctx).Open(), "open the system menu again")
+            .Check(20, "it shows Leave run disabled", ctx => Menu(ctx).IsOpen && Menu(ctx).LeaveRunButton.Visible && Menu(ctx).LeaveRunButton.Disabled)
+            .At(20, ctx => Menu(ctx).Close(), "close it")
+            .Check(20, "Ana is still in the dungeon while her save waits", InDungeonScene);
+        WaitRoutine(s, 21, () => "release_writes", r => r == "ok released", "let the writes go through");
+        s.WaitUntil(22, "Ana's game joined the town again on its own", BackInTown, NetSeconds)
+            .Check(23, "under the id she had in town", _ => WorldEntry.PlayerId == _anaTownId)
+            .WaitUntil(23, "the dungeon logged her Leave run", _ => DungeonLogged("used Leave run"), NetSeconds)
+            .WaitUntil(23, "her frame shows her leading in town and Bo still in the dungeon", ctx =>
                 Hud(ctx).View.State.Leader == _anaTownId
                 && Hud(ctx).View.State.Members.Select(m => (m.Player, m.Place)).SequenceEqual([(_anaTownId, MemberPlace.Town), (_boTownId, MemberPlace.Dungeon)]), NetSeconds)
-            .At(22, ctx => ctx.Log(DescribeAll(ctx)), "log both views")
-            .Check(22, "Bo is still in the run: connected to the dungeon, no goodbye", _ => _bo.Connection!.Status == ConnectionStatus.Connected && _bo.Connection.Goodbye is null)
-            .At(22, ctx => Menu(ctx).Open(), "open the system menu in town")
-            .Check(22, "in town it shows Log out but no Leave run", ctx => Menu(ctx).IsOpen && !Menu(ctx).LeaveRunButton.Visible && Menu(ctx).LogoutButton.Visible)
-            .At(22, ctx => Menu(ctx).Close(), "close it")
-            .Screenshot(23, "back_in_town");
-        WaitPlayersIn(s, 23, players: 1);
-        s.At(24, ctx => ChatBench.Say(ctx, "/remove Bo"), "Ana removes Bo from the party in town")
-            .WaitUntil(24, "the dungeon sent Bo back: returned to town", _ => _bo.Connection!.Goodbye is { Reason: DisconnectReason.ReturnedToTown }, NetSeconds)
-            .WaitUntil(25, "the dungeon logged it", _ => DungeonLogged("left the party during the run"), NetSeconds)
-            .WaitUntil(25, "Ana's frame shows no party any more", ctx => Hud(ctx).View.State.PartyId == 0, NetSeconds);
+            .At(24, ctx => ctx.Log(DescribeAll(ctx)), "log both views")
+            .Check(24, "Bo is still in the run: connected to the dungeon, no goodbye", _ => _bo.Connection!.Status == ConnectionStatus.Connected && _bo.Connection.Goodbye is null)
+            .At(24, ctx => Menu(ctx).Open(), "open the system menu in town")
+            .Check(24, "in town it shows Log out but no Leave run", ctx => Menu(ctx).IsOpen && !Menu(ctx).LeaveRunButton.Visible && Menu(ctx).LogoutButton.Visible)
+            .At(24, ctx => Menu(ctx).Close(), "close it")
+            .Screenshot(25, "back_in_town");
+        WaitPlayersIn(s, 25, players: 1);
+        s.At(26, ctx => ChatBench.Say(ctx, "/remove Bo"), "Ana removes Bo from the party in town")
+            .WaitUntil(26, "the dungeon sent Bo back: returned to town", _ => _bo.Connection!.Goodbye is { Reason: DisconnectReason.ReturnedToTown }, NetSeconds)
+            .WaitUntil(27, "Bo was told he was removed", _ => BoGot(ChatChannel.System, "", RemovedText), NetSeconds)
+            .WaitUntil(27, "the dungeon logged it", _ => DungeonLogged("left the party during the run"), NetSeconds)
+            .WaitUntil(27, "Ana's frame shows no party any more", ctx => Hud(ctx).View.State.PartyId == 0, NetSeconds);
+        WaitInstanceEnded(s, 28);
+        s.At(29, _ => _bo.Connection?.QueueFree(), "close Bo")
+            .End(30);
+    }
+}
+
+/// <summary>
+/// Ana (the game) and Bo (a bot connection), a party, are handed the one dungeon process; Bo's connection reaches it but holds its
+/// join, so the dungeon holds Ana alone. Ana types <c>/remove Bo</c> in the dungeon: the town tells the dungeon, which lets Bo's
+/// character go unloaded, and the town has him back. Bo then sends his join with his token: the dungeon refuses it, back to town.
+/// His connection joins the town again under the town id he had; the dungeon still holds only Ana. She leaves with
+/// Leave run and the dungeon exits cleanly.
+/// </summary>
+public sealed class DungeonRemoveBeforeJoinScenario : DungeonLeaveScenario
+{
+    public override string Name => "dungeon_remove_before_join";
+
+    public override void Build(ScenarioScript s)
+    {
+        SetUpPartyInDungeon(s, boJoins: false);
+        s.At(17, ctx => ChatBench.Say(ctx, "/remove Bo"), "Ana removes Bo from the party in the dungeon, before his join")
+            .WaitUntil(17, "Ana is told Bo was removed", ctx => ChatBench.Shows(ctx, ChatChannel.System, "", "Bo was removed from the party."), NetSeconds)
+            .WaitUntil(17, "the dungeon let Bo's character go before it joined", _ => DungeonLogged("left the party before it joined"), NetSeconds)
+            .WaitUntil(17, "the town has Bo back", _ => Server!.LineWith($"character {_bo.Character} is the town's again") is not null, NetSeconds)
+            .Check(18, "Bo's held dungeon join is sent with his token", _ => _bo.Connection!.SendJoinDungeon(_bo.Character, _boHandoff!.Token))
+            .WaitUntil(18, "the dungeon refused it: back to town", _ => _bo.Connection!.JoinResult is { Joined: false, Refusal: JoinRefusal.BackToTown }, NetSeconds);
+        WaitPlayersIn(s, 19, players: 1);
+        s.At(20, _ => _bo.Connection!.HopTo("127.0.0.1", Server!.Port), "Bo's connection hops back to the town")
+            .WaitUntil(20, "the town welcomed Bo", _ => _bo.Connection!.Status == ConnectionStatus.Connected, NetSeconds);
+        Join(s, 21, () => _bo.Connection!, _bo.Token, () => _bo.Character);
+        s.Check(21, "Bo is in the town again under the id he had there", _ => _bo.Connection!.JoinResult is { Joined: true } r && r.PlayerId == _boTownId)
+            .Check(22, "Ana is still in the dungeon", InDungeonScene);
+        OpenMenuWithLeaveRun(s, 23);
+        s.At(25, ctx => LoginSteps.Press(Menu(ctx).LeaveRunButton), "Ana presses Leave run")
+            .WaitUntil(25, "Ana's game joined the town again on its own", BackInTown, NetSeconds);
         WaitInstanceEnded(s, 26);
         s.At(27, _ => _bo.Connection?.QueueFree(), "close Bo")
             .End(28);

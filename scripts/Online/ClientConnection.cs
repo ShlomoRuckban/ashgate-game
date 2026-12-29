@@ -133,6 +133,9 @@ public partial class ClientConnection : Node
     /// <summary>Join answers ignored because this connection had joined already.</summary>
     public int IgnoredJoinAnswers { get; private set; }
 
+    /// <summary>This connection asked its dungeon for Leave run (<see cref="SendLeaveRun"/>) and waits for the goodbye; cleared by the next connect or hop.</summary>
+    public bool LeaveRunSent { get; private set; }
+
     private bool _joinSent;
     private ulong _joinSentMs;
 
@@ -279,6 +282,7 @@ public partial class ClientConnection : Node
         OwnSkills = null;
         ChatMaxChars = null;
         IgnoredJoinAnswers = 0;
+        LeaveRunSent = false;
         _joinSent = false;
         if (hop) Hopped?.Invoke();
         else SessionStarted?.Invoke();
@@ -465,6 +469,7 @@ public partial class ClientConnection : Node
     {
         if (Status != ConnectionStatus.Connected || JoinResult is not { Joined: true }) return false;
         Send(new LeaveRunMessage());
+        LeaveRunSent = true;
         GD.Print($"{Tag} asked the dungeon to leave the run");
         return true;
     }

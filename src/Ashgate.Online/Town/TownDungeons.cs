@@ -36,7 +36,7 @@ public interface IDungeonLauncher
 /// until the run ends, even if invited back. A roster player's <c>/leave</c> or <c>/remove</c> typed in its dungeon comes over the
 /// link (<see cref="DungeonPartyCommand"/>), is run against the party and answered (<see cref="DungeonSystemLine"/>); a member
 /// who left the party or was removed while its dungeon holds it is dropped there as a Leave run (<see cref="DropPlayer"/>,
-/// <see cref="DropReason.PartyLeft"/>). Instances are keyed by id. Every handler catches and logs, so one fault can't leave a
+/// <see cref="DropReason.PartyLeft"/>), a removed one told so first (<see cref="DungeonSystemLine"/>). Instances are keyed by id. Every handler catches and logs, so one fault can't leave a
 /// character held. Driven from the town's main thread; the glue sends what <see cref="TakeLinkSends"/>, <see cref="TakeSends"/> and
 /// <see cref="TakeKicks"/> return. Cost: one pass over the live instances per tick (at most <see cref="InstanceLimits.MaxInstances"/>);
 /// a start's steps scan its roster (at most 8) (estimate, unmeasured).
@@ -435,9 +435,15 @@ public sealed class TownDungeons
             if (run.Members.FirstOrDefault(m => m.Player == player) is not { Player: not 0 } member || !run.Instance.Holds(member.Character)) continue;
             if (LinkOf(run.Instance) is not { } link) continue;
             Log($"player {player} {(reason == PartyReason.Left ? "left" : "was removed from")} the party during its run in {run.Instance}; it goes back to town");
+            // A removed member is told why ahead of its goodbye; a leaver's own command already answered it.
+            if (reason == PartyReason.Removed && RemovedText(player) is { } text) _linkSends.Add((link, new DungeonSystemLine(member.Character, text)));
             _linkSends.Add((link, new DropPlayer(member.Character, DropReason.PartyLeft)));
         }
     }
+
+    // The party's own line for the removed player, as in town.
+    private static string? RemovedText(long player) =>
+        PartyText.Notice(new PartyNoticeMessage(PartyEventKind.Left, PartyReason.Removed, player, "", 0, ""), player);
 
     // Each running dungeon hears once of every roster member no longer in its run's party, so its own routing leaves it out too.
     private void ReportPartyLeavers()

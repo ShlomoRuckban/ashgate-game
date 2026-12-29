@@ -61,7 +61,8 @@ public sealed class DungeonPlayer
 /// clear, or a test routine (<see cref="SendBack"/>); when its connection ends (a drop counts as leaving until M8.5d2's reconnect
 /// window); when the run's end timeout ran out; or when the town stops: it is frozen and its last save goes out; once that settled the dungeon reports <see cref="PlayerSaved"/>, takes the
 /// character off its roster (<see cref="JoinTokens.Remove"/>) and only then ends a sent-back player's connection. A roster
-/// character whose token ran out unused is let go unloaded and reported saved (the store holds the town's save). A character
+/// character whose token ran out unused, or that left the party before it was loaded (<see cref="Drop"/>), is let go unloaded and
+/// reported saved (the store holds the town's save). A character
 /// whose writes stopped is never reported saved. Once no roster character is left (or only ones that can't be saved) the dungeon
 /// reports <see cref="ShuttingDown"/>, after every <see cref="PlayerSaved"/>, and is <see cref="Done"/>. Driven from the main
 /// thread by <see cref="Update"/>; store calls may complete on any thread. Cost: one pass over the roster per tick (at most
@@ -83,6 +84,8 @@ public sealed class DungeonPlayers
     // Roster characters off the roster now: saved and let go, or never joined.
     private readonly HashSet<Guid> _released = [];
     private readonly HashSet<Guid> _unsavable = [];
+    // Roster characters the party's leave or removal reached before they were loaded: never loaded here, sent back at their join.
+    private readonly HashSet<Guid> _leftBeforeJoin = [];
     private JoinTokens? _tokens;
     private RosterMessage? _roster;
     private Task<BackendClient.BackendResult<BackendClient.NextItemIdResponse>>? _idStart;
@@ -164,6 +167,11 @@ public sealed class DungeonPlayers
             Refuse(peerId, _closing ? JoinRefusal.ServerStopping : JoinRefusal.ServerStarting, "the dungeon isn't taking joins");
             return;
         }
+        if (_leftBeforeJoin.Contains(join.CharacterId))
+        {
+            Refuse(peerId, JoinRefusal.BackToTown, $"character {join.CharacterId} left the party before it joined");
+            return;
+        }
         var check = _tokens.TryJoin(join.CharacterId, join.Token, tick);
         if (check != JoinCheck.Accepted)
         {
@@ -188,13 +196,19 @@ public sealed class DungeonPlayers
     }
 
     /// <summary>
-    /// The town asks the dungeon to let a player go (<see cref="DropPlayer"/>). The party's leave or removal during the run sends it
-    /// back as a Leave run; the other reasons are M8.5e's and M8.8b's. False when nothing was done.
+    /// The town asks the dungeon to let a player go (<see cref="DropPlayer"/>). The party's leave or removal during the run sends a
+    /// loaded player back as a Leave run. A roster character not loaded yet never is: with its token unused it is let go unloaded
+    /// at once (the store holds the town's save), with its read under way once the read is back; either way its join is refused
+    /// <see cref="JoinRefusal.BackToTown"/>. The other reasons are M8.5e's and M8.8b's. False when nothing was done.
     /// </summary>
     public bool Drop(Guid characterId, DropReason reason)
     {
-        if (reason != DropReason.PartyLeft || !_players.TryGetValue(characterId, out var player) || player.Leaving) return false;
-        return SendBack(player, "left the party during the run");
+        if (reason != DropReason.PartyLeft) return false;
+        if (_players.TryGetValue(characterId, out var player)) return !player.Leaving && SendBack(player, "left the party during the run");
+        if (_tokens?.OnRoster(characterId) != true || _released.Contains(characterId) || !_leftBeforeJoin.Add(characterId)) return false;
+        Log($"character {characterId} left the party before it joined");
+        if (!_loading.Values.Any(l => l.Character == characterId)) LetGoUnloaded(characterId, "it left the party before it joined");
+        return true;
     }
 
     /// <summary>Input from <paramref name="peerId"/>'s player (a pose that changed, a request, a chat line): its idle time starts again.</summary>
@@ -308,6 +322,12 @@ public sealed class DungeonPlayers
 
     private void Loaded(int peer, Guid id, Task<CharacterReadOutcome> task)
     {
+        if (_leftBeforeJoin.Contains(id))
+        {
+            Refuse(peer, JoinRefusal.BackToTown, $"character {id} left the party while its join was read");
+            LetGoUnloaded(id, "it left the party before it joined");
+            return;
+        }
         if (!task.IsCompletedSuccessfully || task.Result.Reads is not { } reads)
         {
             var why = task.IsCompletedSuccessfully ? task.Result.Message : task.Exception?.InnerException?.Message ?? "cancelled";

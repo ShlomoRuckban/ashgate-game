@@ -1,9 +1,11 @@
 using Ashgate.BackendClient;
 using Ashgate.Combat.Commands;
+using Ashgate.Combat.Progress;
 using Ashgate.Combat.Skills;
 using Ashgate.Online.Protocol;
 using Ashgate.Online.Requests;
 using Ashgate.Online.Storage;
+using Ashgate.Online.Tests.Storage;
 using Ashgate.Online.Town;
 
 namespace Ashgate.Online.Tests.Town;
@@ -222,6 +224,48 @@ public class TownCommandsTests
         Assert.Null(stored.Skills.AdvancedClass);
         Assert.False(w.Town.Joins.Saves.IsHeld(w.Hero) && !w.Town.Joins.Saves.IsSettled(w.Hero));
         Assert.Equal(LeaseState.Online, w.Lease.State);
+    }
+
+    [Fact]
+    public void Learn_refuses_a_skill_above_the_level_and_changes_nothing()
+    {
+        using var w = new World(AccountRole.Dev, level: 1);
+        var skills = PlayerStateMessages.Skills(w.Player);
+        var answer = w.Run("learn warrior.cut");
+
+        Assert.False(answer.Result!.Ok);
+        Assert.Equal("warrior.cut needs level 3; use 'level 3' first.", answer.Result!.Text);
+        Assert.Null(answer.Skills);
+        Assert.False(w.Player.Tree.IsLearned("warrior.cut"));
+        Assert.Equal(skills, PlayerStateMessages.Skills(w.Player));
+        w.Settle();
+        Assert.Equal(0, w.WritesSinceJoin);
+        Assert.DoesNotContain(w.Town.Store.Stored(w.Hero)!.Value.Skills.Skills, s => s.SkillId == "warrior.cut");
+    }
+
+    [Fact]
+    public void Learn_at_the_level_ignores_points_and_the_client_and_a_rejoin_keep_the_skill()
+    {
+        // Level 3 earns 2 points; rank 5 costs 5.
+        using var w = new World(AccountRole.Dev, level: 3);
+        var answer = w.Run("learn warrior.cut 5");
+
+        Assert.True(answer.Result!.Ok, answer.Result!.Text);
+        Assert.Equal(5, w.Player.Tree.Find("warrior.cut")!.Rank);
+        Assert.True(w.Player.Tree.PointsSpent > w.Player.Level.SkillPointsEarned);
+        Assert.NotNull(answer.Skills);
+        var rules = SaveWorld.Rules.Classes[CharacterClass.Warrior];
+        var tree = new SkillTree(rules.Tree, rules.Skills);
+        var lines = OwnState.ApplySkills(answer.Skills, new LevelProgress(SaveWorld.Rules.Levels), tree, new Skillbar(tree));
+        Assert.DoesNotContain(lines, l => l.Contains("not shown", StringComparison.Ordinal));
+        Assert.Equal(5, tree.Find("warrior.cut")!.Rank);
+
+        w.Town.Leave(Peer);
+        w.Town.RunUntil(() => w.Town.Events.OfType<LeaseEnded>().Any());
+        w.Town.Join(Peer, w.Token, w.Hero);
+        w.Town.Run();
+        Assert.Equal(2, w.Town.Events.OfType<PlayerJoined>().Count());
+        Assert.Equal(5, w.Town.Joins.LeaseOf(Peer)!.Player.Tree.Find("warrior.cut")!.Rank);
     }
 
     [Fact]

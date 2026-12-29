@@ -297,7 +297,7 @@ public sealed class TownCommands
         }));
 
         registry.Register(new ConsoleCommand("learn", "<skill> [rank]",
-            "Learns a skill or raises it to a rank, ignoring level and points (points are still spent). No rank: one rank up.", args =>
+            "Learns a skill or raises it to a rank, ignoring points (points are still spent); the skill's level is needed. No rank: one rank up.", args =>
         {
             args.ExpectCount(1, 2);
             if (Player() is not { } player) return CommandResult.Error(NoPlayer);
@@ -310,7 +310,10 @@ public sealed class TownCommands
             var rank = args.Count == 2 ? WholeNumber(args, 1) : current + 1;
             if (rank < 1 || rank > skill.MaxRank) throw new CommandArgException($"Rank must be from 1 to {skill.MaxRank}.");
             if (rank < current) return CommandResult.Error($"{id} is already rank {current}. Forget it first to go lower.");
-            var refused = Learn(tree, id, rank);
+            // The client and the next join's restore both refuse a skill above the level, so the server must not learn one.
+            var needed = tree.Data.Entries.FirstOrDefault(e => e.SkillId == id)?.RequiredLevel ?? 1;
+            if (player.Level.Level < needed) return CommandResult.Error($"{id} needs level {needed}; use 'level {needed}' first.");
+            var refused = Learn(tree, id, rank, player.Level.Level);
             player.RestoreKeptSkills();
             var now = tree.Find(id)?.Rank ?? 0;
             return refused is null ? CommandResult.Success($"{id} is rank {now}.") : CommandResult.Error($"{id} stopped at rank {now}: {refused}.");
@@ -362,16 +365,15 @@ public sealed class TownCommands
         player.PlayerFreeze is var reason and not FreezeReason.None ? CommandResult.Error($"Your character is frozen ({reason}); nothing changes now.") : null;
 
     /// <summary>
-    /// Unlocks <paramref name="skillId"/> if needed and ranks it up to <paramref name="rank"/>, with level and points out of the
-    /// way (points are still spent), as the offline console's <c>learn</c>. Returns why the tree refused a step, or null.
+    /// Unlocks <paramref name="skillId"/> if needed and ranks it up to <paramref name="rank"/> at <paramref name="level"/>, with
+    /// points out of the way (points are still spent). Returns why the tree refused a step, or null.
     /// </summary>
-    private static SkillTreeResult? Learn(SkillTree tree, string skillId, int rank)
+    private static SkillTreeResult? Learn(SkillTree tree, string skillId, int rank, int level)
     {
-        const int anyLevel = int.MaxValue;
         while ((tree.Find(skillId)?.Rank ?? 0) < rank)
         {
             var points = tree.PointsSpent + tree.ReservedPoints + tree.Data.PointsPerRank;
-            var result = tree.IsLearned(skillId) ? tree.RankUp(skillId, anyLevel, points) : tree.Unlock(skillId, anyLevel, points);
+            var result = tree.IsLearned(skillId) ? tree.RankUp(skillId, level, points) : tree.Unlock(skillId, level, points);
             if (result != SkillTreeResult.Done) return result;
         }
         return null;

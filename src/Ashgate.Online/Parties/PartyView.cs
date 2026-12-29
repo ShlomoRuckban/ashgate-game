@@ -98,10 +98,12 @@ public sealed class PartyView
 
     /// <summary>
     /// The player moved between the town and a dungeon: the invites, the answers awaited and the start belonged to the server left,
-    /// so they go; the party's last state stays.
+    /// so they go. Into a dungeon the party's last state stays; into town it goes too, since the town sends it again on the join
+    /// only while the player is still in a party (and under a new player id).
     /// </summary>
-    public void Hopped()
+    public void Hopped(Sessions.TravelLeg leg)
     {
+        if (leg == Sessions.TravelLeg.ToTown) State = NoParty;
         _invites.Clear();
         _answering.Clear();
         EndStart();

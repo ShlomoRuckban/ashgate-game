@@ -1,5 +1,6 @@
 using Ashgate.Online.Parties;
 using Ashgate.Online.Protocol;
+using Ashgate.Online.Sessions;
 
 namespace Ashgate.Online.Tests.Parties;
 
@@ -109,22 +110,43 @@ public class PartyViewTests
         Assert.Equal(0, view.Applied);
     }
 
-    [Fact]
-    public void A_hop_keeps_the_party_and_forgets_the_invites_and_the_start()
+    private static PartyView InPartyWithInviteAndCheck()
     {
         var view = new PartyView { Self = Me };
         view.Apply(new PartyStateMessage(2, Rook, PartyPhase.ReadyCheck, 9,
             [new PartyMemberEntry(Rook, "Rook", MemberPlace.Town, false, false), new PartyMemberEntry(Me, "Me", MemberPlace.Town, false, false)]));
         view.Apply(new PartyInviteMessage(Vale, "Vale", 100));
         Assert.Equal(StartView.ReadyCheck, view.Start);
+        return view;
+    }
 
-        view.Hopped();
+    [Fact]
+    public void A_hop_into_the_dungeon_keeps_the_party_and_forgets_the_invites_and_the_start()
+    {
+        var view = InPartyWithInviteAndCheck();
+
+        view.Hopped(TravelLeg.ToDungeon);
 
         Assert.True(view.InParty);
         Assert.Equal(["Rook"], view.Others.Select(m => m.Name));
         Assert.Empty(view.Invites);
         Assert.Equal((0L, StartView.None), (view.StartId, view.Start));
         Assert.Equal(2, view.Applied);
+    }
+
+    [Fact]
+    public void A_hop_into_town_forgets_the_party_too_since_the_town_sends_it_again_if_it_still_holds()
+    {
+        var view = InPartyWithInviteAndCheck();
+
+        view.Hopped(TravelLeg.ToTown);
+        // The town gives a new player id on every join.
+        view.Self = 11;
+
+        Assert.False(view.InParty);
+        Assert.Empty(view.Others);
+        Assert.Empty(view.Invites);
+        Assert.Equal((0L, StartView.None), (view.StartId, view.Start));
     }
 
     private static PartyNoticeMessage StartNotice(PartyEventKind kind, long player, string name, long start, PartyReason reason = PartyReason.None) =>

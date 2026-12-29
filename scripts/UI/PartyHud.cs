@@ -152,10 +152,10 @@ public partial class PartyHud : CanvasLayer
         _drawn = -1;
     }
 
-    // The frame stays across a hop; the town sends the party's state again when the player is back.
+    // The frame stays into a dungeon; on the way back the town rebuilds it.
     private void OnHopped()
     {
-        View.Hopped();
+        View.Hopped(WorldTravel.In(GetTree())?.Leg ?? Online.Sessions.TravelLeg.ToTown);
         _drawn = -1;
     }
 

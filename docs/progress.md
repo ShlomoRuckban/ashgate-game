@@ -65,6 +65,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 - **Agent record:**
   - Round 1 review (on ff6b95b): 2 should-fix (a leaver invited back heard one way only; the over-panel chat box covering a results panel with chests, and the width comment backwards), both fixed above. Their lows are posted as hand-offs by the orchestrator.
   - Round 2 review (on b7044f0): test-runner PASS on the round 1 logs; plan-reviewer READY with 4 lows; designer 1 should-fix (the closed chat's notice strip over a results panel with chests), fixed above, and 4 lows. The lows are posted as hand-offs by the orchestrator.
+  - Round 3 review (on b49de1a): test-runner PASS on the round 2 logs (b49de1a only adds docs) and PR CI; plan-reviewer READY with 2 paperwork lows (#52's working assumption 2 still gave the width as the reason the box is clear, now corrected there; the PR body now lists assumptions 1 and 2); designer no blocker or should-fix, 6 lows posted as hand-offs by the orchestrator.
 
 ## 2026-12-29: M8.5b3a The party across the dungeon run
 

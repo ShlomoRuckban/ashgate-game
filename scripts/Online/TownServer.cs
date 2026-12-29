@@ -22,7 +22,8 @@ namespace Ashgate.Online;
 /// The town server (<c>-- --server town</c>, ADR 0005): reads its configuration, listens with ENet, runs the
 /// handshake through <see cref="PeerRegistry"/>, takes joins through <see cref="TownJoins"/> (the store and the join check
 /// from the configuration), the joined players' item and skill requests through <see cref="TownRequests"/>, their chat lines
-/// through <see cref="TownChat"/>, their party commands through <see cref="TownParties"/> and their trades through <see cref="TownTrades"/>,
+/// through <see cref="TownChat"/>, their party commands through <see cref="TownParties"/>, their trades through <see cref="TownTrades"/>
+/// and their console lines through <see cref="TownCommands"/> (role-gated, run here),
 /// prints <c>Ashgate server OK &lt;port&gt;</c> when ready, and stops cleanly on a <c>quit</c> line,
 /// a signal or its parent exiting (<see cref="ServerConsole"/>): the stop waits for every held character's save, and a
 /// second stop request forces it. It polls the <see cref="ENetMultiplayerPeer"/> itself, with no <c>SceneMultiplayer</c>
@@ -57,6 +58,9 @@ public partial class TownServer : Node
     private TownJoins? _joins;
     private TownPresence? _presence;
     private TownRequests? _requests;
+    private TownCommands? _commands;
+    // An Admin's stop command, begun after the tick's packets.
+    private string? _commandStop;
     private TownChat? _chat;
     private TownTrades? _trades;
     private TownParties? _parties;
@@ -241,6 +245,8 @@ public partial class TownServer : Node
         GD.Print($"{Tag} presence: snapshots every {presence.SnapshotIntervalTicks} ticks, view range {presence.ViewRange:0.#} m, spawn at "
             + $"({spawn.X:0.##}, {spawn.Y:0.##}, {spawn.Z:0.##})");
         _requests = new TownRequests(_joins, config.Requests);
+        _commands = new TownCommands(_joins, _requests, line => GD.Print($"{Tag} {line}"), reason => _commandStop ??= reason, config.Console);
+        GD.Print($"{Tag} console: {string.Join(", ", _commands.Registry.Commands.Select(c => $"{c.Name} ({c.MinRole})"))}");
         var registry = new PartyRegistry(config.Parties);
         _chat = new TownChat(_joins, _presence, registry, config.Chat, log: line => GD.PushError($"{Tag} {line}"));
         _trades = new TownTrades(_joins, _presence, LootSession.Current, config.Trade, line => GD.Print($"{Tag} {line}"));
@@ -334,8 +340,14 @@ public partial class TownServer : Node
             }
         }
         _log!.Flush(_tick);
+        _commands!.Flush(_tick);
 
         while (_console!.TryReadLine(out var line)) RunCommand(line);
+        if (_commandStop is { } commandStop)
+        {
+            _commandStop = null;
+            BeginStop(_stopTick is null ? commandStop : $"second {commandStop}");
+        }
         if (_done) return;
         if (_stopTick is null && _console.StopReason is { } reason) BeginStop(reason);
         else if (_stopTick is not null && _console.ForceReason is { } force) BeginStop(force);
@@ -474,6 +486,7 @@ public partial class TownServer : Node
                     Send(joined.PeerId, joined.Items);
                     Send(joined.PeerId, joined.Skills);
                     Send(joined.PeerId, _chat!.Setup);
+                    Send(joined.PeerId, _commands!.SetupFor(joined.Lease));
                     AddPlayerNode(joined.Lease);
                     _presence!.Join(joined.Lease.PlayerId, joined.PeerId, joined.Result.CharacterName, _tick);
                     _parties!.Joined(joined.Lease, joined.Resumed, _tick);
@@ -591,6 +604,7 @@ public partial class TownServer : Node
         if (outcome.Message is JoinTownMessage join) _joins!.Join(id, join, _tick, AddressOf(id));
         else if (outcome.Message is PoseReportMessage report) OnPoseReport(id, report);
         else if (outcome.Message is PlayerRequestMessage request) Answer(id, request);
+        else if (outcome.Message is ConsoleSendMessage consoleLine) AnswerCommand(id, consoleLine);
         // The server's own tick, never one from the client: the rules reset a sender's rate window on an earlier tick.
         else if (outcome.Message is ChatSendMessage line) HandleChat(id, line);
         // A request sent as a message runs as the /trade command, so a mute and the command rate limit hold for it too.
@@ -754,6 +768,22 @@ public partial class TownServer : Node
             if (_joins!.LeaseOf(id) is { } lease) _parties!.Refresh(lease.PlayerId);
             SendParties();
         }
+    }
+
+    /// <summary>A console line, run on the server with the role it holds: the new state when the command changed the player, then the answer.</summary>
+    private void AnswerCommand(int id, ConsoleSendMessage line)
+    {
+        var answer = _commands!.Handle(id, line, _tick);
+        if (answer.Items is { } items) Send(id, items);
+        if (answer.Skills is { } skills)
+        {
+            Send(id, skills);
+            // A level or a passive can change max HP, which the party frame shows.
+            _parties!.Refresh(answer.PlayerId);
+            SendParties();
+        }
+        // None for a refused line the throttled log only counted, so a flood isn't answered line by line.
+        if (answer.Result is { } result) Send(id, result);
     }
 
     private void SendParties()

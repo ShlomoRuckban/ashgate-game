@@ -7,10 +7,14 @@ namespace Ashgate.Combat.Commands;
 /// <summary>Thrown by argument helpers; the registry turns it into an error result with the usage.</summary>
 public sealed class CommandArgException(string message) : Exception(message);
 
-/// <summary>The arguments after a command's name, with typed readers.</summary>
-public sealed class CommandArgs(string command, IReadOnlyList<string> values)
+/// <summary>The arguments after a command's name, with typed readers, and who runs it.</summary>
+public sealed class CommandArgs(string command, IReadOnlyList<string> values, CommandCaller? caller = null)
 {
     public string Command { get; } = command;
+
+    /// <summary>Who runs the line; the offline console's own player when none was given.</summary>
+    public CommandCaller Caller { get; } = caller ?? CommandCaller.Local;
+
     public IReadOnlyList<string> Values { get; } = values;
     public int Count => Values.Count;
     public string this[int index] => Values[index];

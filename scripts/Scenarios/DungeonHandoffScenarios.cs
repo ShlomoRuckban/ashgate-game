@@ -333,6 +333,12 @@ public sealed class DungeonSoloHandoffScenario : DungeonHandoffScenario
                 var last = long.Parse(parts[3], System.Globalization.CultureInfo.InvariantCulture);
                 return last >= 1 && last <= DungeonPresence(ctx)!.ReportsSent && parts[4] == "0" && parts[6] == "0";
             });
+        if (double.TryParse(System.Environment.GetEnvironmentVariable(HoldVariable), System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out var hold) && hold > 0)
+        {
+            s.WaitUntil(44, $"hold {hold} s idle in the dungeon", HoldWindow("idle", hold, walk: false), hold + NetSeconds)
+                .WaitUntil(44, $"hold {hold} s walking in the dungeon", HoldWindow("walking", hold, walk: true), hold + NetSeconds);
+        }
         WaitRoutine(s, 45, () => "gc_check", r =>
         {
             townGc = r;
@@ -350,6 +356,60 @@ public sealed class DungeonSoloHandoffScenario : DungeonHandoffScenario
                 ctx.Log($"dungeon gc_check: {DungeonReply("gc_check")}");
                 return DungeonReply("gc_check")!.Contains(" gc_check ok ", StringComparison.Ordinal);
             });
+    }
+
+    /// <summary>
+    /// Cost measurement only (unset in test runs, which then skip the holds): seconds to hold Ana in the dungeon idle, then
+    /// walking, logging the town's and the dungeon process's CPU and memory over each hold. Run with <c>--max-fps 60</c> so the
+    /// game reports at a real client's rate.
+    /// </summary>
+    public const string HoldVariable = "ASHGATE_DUNGEON_HOLD_SECONDS";
+
+    private int DungeonPid()
+    {
+        var booted = new Regex($@"dungeon process (\d+) \(instance {InstanceId}\) booted in");
+        var line = Server!.Lines.LastOrDefault(l => booted.IsMatch(l)) ?? throw new ScenarioFailure($"no boot line for instance {InstanceId}");
+        return int.Parse(booted.Match(line).Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>A wait that holds for <paramref name="seconds"/> of real time (walking forward and back every 2 s), then logs each server's CPU and memory over it.</summary>
+    private Func<ScenarioContext, bool> HoldWindow(string name, double seconds, bool walk)
+    {
+        System.Diagnostics.Stopwatch? watch = null;
+        (string Kind, System.Diagnostics.Process Process, TimeSpan Cpu)[] start = [];
+        var leg = 0;
+        return ctx =>
+        {
+            if (watch is null)
+            {
+                start = [.. new[] { ("dungeon", DungeonPid()), ("town", Server!.Pid) }.Select(k =>
+                {
+                    var p = System.Diagnostics.Process.GetProcessById(k.Item2);
+                    return (k.Item1, p, p.TotalProcessorTime);
+                })];
+                watch = System.Diagnostics.Stopwatch.StartNew();
+                if (walk) ctx.SendNextFrame(InputActions.MoveForward, true);
+                return false;
+            }
+            var elapsed = watch.Elapsed.TotalSeconds;
+            if (walk && (int)(elapsed / 2) != leg && elapsed < seconds)
+            {
+                ctx.SendNextFrame(leg % 2 == 0 ? InputActions.MoveForward : InputActions.MoveBack, false);
+                leg = (int)(elapsed / 2);
+                ctx.SendNextFrame(leg % 2 == 0 ? InputActions.MoveForward : InputActions.MoveBack, true);
+            }
+            if (elapsed < seconds) return false;
+            if (walk) ctx.SendNextFrame(leg % 2 == 0 ? InputActions.MoveForward : InputActions.MoveBack, false);
+            foreach (var (kind, process, cpu) in start)
+            {
+                process.Refresh();
+                var used = (process.TotalProcessorTime - cpu).TotalSeconds;
+                ctx.Measured(FormattableString.Invariant($"hold {name} {elapsed:0.0} s: {kind} process {process.Id}: cpu {used:0.00} s ({100 * used / elapsed:0.0} % of one core), ")
+                    + FormattableString.Invariant($"working set {process.WorkingSet64 / 1048576} MB (peak {process.PeakWorkingSet64 / 1048576} MB), private {process.PrivateMemorySize64 / 1048576} MB"));
+                process.Dispose();
+            }
+            return true;
+        };
     }
 }
 

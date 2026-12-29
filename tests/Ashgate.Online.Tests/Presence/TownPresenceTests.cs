@@ -554,6 +554,44 @@ public class SnapshotTimelineTests
     }
 
     [Fact]
+    public void A_dungeon_scenes_new_timeline_starts_the_delay_behind_its_first_snapshot_where_the_towns_would_hold_it()
+    {
+        // The town's ticks ran far ahead of a dungeon process started later; each scene builds its own timeline.
+        var town = new SnapshotTimeline(6);
+        town.Arrive(90_000);
+        var dungeon = new SnapshotTimeline(6);
+        Assert.True(dungeon.Arrive(120));
+        Assert.Equal(114, dungeon.RenderTick);
+        for (var tick = 121; tick <= 150; tick++)
+        {
+            dungeon.Advance();
+            if (tick % 3 == 0) dungeon.Arrive(tick);
+            Assert.Equal(tick - 6, dungeon.RenderTick);
+        }
+        // Kept across the hop, the town's timeline would take none of the dungeon's snapshots.
+        Assert.False(town.Arrive(123));
+    }
+
+    [Fact]
+    public void A_lag_under_the_jump_is_caught_up_at_a_tenth_of_a_tick_per_tick()
+    {
+        var timeline = new SnapshotTimeline(6);
+        timeline.Arrive(300);
+        // No snapshot for 26 server ticks: the render tick holds at the newest, 20 ticks behind its aim (the jump is at 28).
+        for (var tick = 301; tick <= 326; tick++) timeline.Advance();
+        Assert.Equal(300, timeline.RenderTick);
+        var caughtUp = 0;
+        for (var tick = 327; tick <= 900 && caughtUp == 0; tick++)
+        {
+            timeline.Advance();
+            timeline.Arrive(tick);
+            if (tick - 6 - timeline.RenderTick < 0.5) caughtUp = tick - 326;
+        }
+        // 208 ticks, about 3.5 s at 60 ticks a second, with the others shown up to 20 ticks (333 ms) later than the delay.
+        Assert.Equal(208, caughtUp);
+    }
+
+    [Fact]
     public void A_client_faster_than_the_server_holds_at_the_newest_snapshot_and_never_goes_back()
     {
         var timeline = new SnapshotTimeline(6);

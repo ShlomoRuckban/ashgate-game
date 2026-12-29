@@ -73,7 +73,9 @@ public sealed class DungeonLeaveRunScenario : DungeonLeaveScenario
             .Check(20, "Ana is still in the dungeon while her save waits", InDungeonScene);
         WaitRoutine(s, 21, () => "hold_checks", r => r == "ok holding", "the town holds join checks, so her way back waits at the town's join");
         WaitRoutine(s, 21, () => "release_writes", r => r == "ok released", "let the writes go through");
-        s.WaitUntil(21, "the dungeon said goodbye and her game is travelling back to town", ctx => WorldTravel.In(ctx.Tree) is { Leg: TravelLeg.ToTown }, NetSeconds)
+        s.WaitUntil(21, "the dungeon said goodbye and her game, travelling back, is connected to the town and waits for its join", ctx =>
+                WorldTravel.In(ctx.Tree) is { Leg: TravelLeg.ToTown } && WorldEntry.Connection(ctx.Tree) is { Status: ConnectionStatus.Connected, JoinResult: null }
+                && WorldEntry.InDungeon, NetSeconds)
             .At(21, ctx => Menu(ctx).Open(), "open the system menu during the trip")
             .Check(21, "it shows Leave run disabled", ctx => Menu(ctx).IsOpen && Menu(ctx).LeaveRunButton.Visible && Menu(ctx).LeaveRunButton.Disabled)
             .At(21, ctx => LoginSteps.Press(Menu(ctx).LeaveRunButton), "press it anyway")

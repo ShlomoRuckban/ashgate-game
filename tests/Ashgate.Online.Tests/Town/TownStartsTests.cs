@@ -37,7 +37,8 @@ public class TownStartsTests
             Requests = new TownRequests(Town.Joins);
             foreach (var joined in Town.Events.OfType<PlayerJoined>()) Parties.Joined(joined.Lease, joined.Resumed, Town.Tick);
             Town.Run(5);
-            Assert.Empty(Parties.TakeSends());
+            // Every new join hears its party, an empty one here.
+            Assert.All(Parties.TakeSends(), s => Assert.Equal(new PartyStateMessage(0, 0, PartyPhase.Open, 0, []), s.Message));
         }
 
         public TownWorld Town { get; } = new();

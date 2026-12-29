@@ -40,7 +40,10 @@ public class TownPartiesTests
                 Presence.Join(joined.Lease.PlayerId, joined.PeerId, joined.Result.CharacterName, Town.Tick);
                 Parties.Joined(joined.Lease, joined.Resumed, Town.Tick);
             }
-            Assert.Empty(Parties.TakeSends());
+            // Every new join hears its party, an empty one here.
+            var joinSends = Parties.TakeSends();
+            Assert.Equal(players, joinSends.Count);
+            Assert.All(joinSends, s => Assert.Equal(new PartyStateMessage(0, 0, PartyPhase.Open, 0, []), s.Message));
         }
 
         public TownWorld Town { get; } = new();

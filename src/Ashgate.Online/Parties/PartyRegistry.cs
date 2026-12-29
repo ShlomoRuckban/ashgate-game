@@ -437,9 +437,10 @@ public sealed class PartyRegistry : IPartyLookup
     }
 
     /// <summary>
-    /// The dungeon sent <paramref name="player"/> back (Return, Leave run, a removal, the dungeon closing). Connected: they are in
-    /// town, a member's drop is cleared, and if the party's leader is dropped the lead passes to them. Not connected: as a town disconnect, a member leaves the party. The glue calls it when the
-    /// dungeon reports the player sent back. False unless the player is in a dungeon.
+    /// The dungeon let <paramref name="player"/> go (Return, Leave run, a removal, the dungeon closing). Connected: they are in
+    /// town, a member's drop is cleared, and if the party's leader is dropped the lead passes to them. Not connected: as a town
+    /// disconnect, a member leaves the party. The town calls it once the player's town join arrives (connected), or once its
+    /// window to join passed without one (not connected); until then the player counts as in the dungeon. False unless the player is in a dungeon.
     /// </summary>
     public bool LeftDungeon(long player, bool connected, long tick)
     {

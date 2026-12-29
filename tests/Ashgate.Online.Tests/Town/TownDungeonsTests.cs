@@ -108,10 +108,36 @@ public class TownDungeonsTests
             Assert.True(done(), "timed out stepping the town");
         }
 
+        /// <summary>The town's join events to the dungeons, and each join to the parties after them, as <c>TownServer</c> hands them on.</summary>
         public void Observe()
         {
-            for (; _observed < Town.Events.Count; _observed++) Dungeons.Observe(Town.Events[_observed]);
+            for (; _observed < Town.Events.Count; _observed++)
+            {
+                var e = Town.Events[_observed];
+                Dungeons.Observe(e);
+                if (e is PlayerJoined joined) Parties.Joined(joined.Lease, joined.Resumed, Town.Tick);
+            }
         }
+
+        /// <summary>A new connection <paramref name="peer"/> of hero <paramref name="index"/>'s account joins the town; its join answer, or null if refused.</summary>
+        public JoinResultMessage? JoinAgain(int index, int peer)
+        {
+            var from = Town.Events.Count;
+            Town.Join(peer, Tokens[index], Heroes[index]);
+            JoinResultMessage? Answer() => Town.Events.Skip(from).Select(e => e switch
+            {
+                PlayerJoined j when j.PeerId == peer => j.Result,
+                JoinRefused r when r.PeerId == peer => r.Result,
+                _ => null,
+            }).LastOrDefault(r => r is not null);
+            for (var i = 0; i < 10 && Answer() is null; i++) Step();
+            Observe();
+            Take();
+            return Answer();
+        }
+
+        /// <summary>The party states sent to <paramref name="peer"/>, oldest first.</summary>
+        public List<PartyStateMessage> StatesTo(int peer) => [.. Sends.Where(s => s.PeerId == peer).Select(s => s.Message).OfType<PartyStateMessage>()];
 
         public void Take()
         {
@@ -270,8 +296,86 @@ public class TownDungeonsTests
         foreach (var (peer, _) in w.Kicks) w.Town.Leave(peer);
         w.Observe();
         w.Take();
+        w.Step();
 
         Assert.All(ids, id => Assert.Equal(0, w.Registry.PartyIdOf(id)));
+        // The early leaver left the town's parties too, so nothing is kept for either.
+        Assert.Equal(0, w.Parties.KeptPlayers);
+        Assert.Empty(w.Errors);
+    }
+
+    [Fact]
+    public void A_member_let_go_by_the_dungeon_stays_in_its_party_away_until_its_town_join_comes_back_under_the_same_id()
+    {
+        using var w = new World(players: 2);
+        w.Launch();
+        w.Ready();
+        w.StepUntil(() => w.Sends.Count(s => s.Message is DungeonHandoffMessage) == 2);
+        var ids = new[] { w.Id(0), w.Id(1) };
+        var party = w.Registry.PartyIdOf(ids[0]);
+        foreach (var i in new[] { 0, 1 }) w.Town.Leave(World.Peer(i));
+        w.Observe();
+        w.Take();
+
+        // The leader is let go first; until its join arrives it is still away.
+        w.Packet(new PlayerSaved(w.Heroes[0]));
+        w.Step(3);
+        Assert.Equal(1, w.Dungeons.Returning);
+        Assert.Equal(MemberPlace.Dungeon, w.Registry.PlaceOf(ids[0]));
+        Assert.Equal(party, w.Registry.PartyIdOf(ids[0]));
+
+        Assert.Equal(ids[0], w.JoinAgain(0, 20)!.PlayerId);
+        Assert.Equal(0, w.Dungeons.Returning);
+        Assert.Equal(MemberPlace.Town, w.Registry.PlaceOf(ids[0]));
+        var back = w.StatesTo(20).Last();
+        Assert.Equal((party, ids[0]), (back.PartyId, back.Leader));
+        Assert.Equal([(ids[0], MemberPlace.Town), (ids[1], MemberPlace.Dungeon)], back.Members.Select(m => (m.Player, m.Place)));
+        Assert.Equal(PartyRefusal.MembersAway, w.Registry.OpenReadyCheck(ids[0], w.Town.Tick));
+
+        // The other member is let go but hasn't joined yet: still kept out of a ready check.
+        w.Packet(new PlayerSaved(w.Heroes[1]));
+        w.Step(3);
+        Assert.Equal(MemberPlace.Dungeon, w.Registry.PlaceOf(ids[1]));
+        Assert.Equal(PartyRefusal.MembersAway, w.Registry.OpenReadyCheck(ids[0], w.Town.Tick));
+
+        Assert.Equal(ids[1], w.JoinAgain(1, 21)!.PlayerId);
+        Assert.All(w.StatesTo(20).Last().Members, m => Assert.Equal(MemberPlace.Town, m.Place));
+        Assert.Equal([ids[0], ids[1]], w.StatesTo(21).Last().Members.Select(m => m.Player));
+        Assert.Equal(PartyRefusal.None, w.Registry.OpenReadyCheck(ids[0], w.Town.Tick));
+        Assert.Empty(w.Errors);
+    }
+
+    [Fact]
+    public void A_member_whose_town_join_doesnt_come_within_the_window_leaves_its_party_and_later_joins_under_a_new_id_with_no_party()
+    {
+        const int expiry = 120;
+        using var w = new World(players: 3, limits: new InstanceLimits { StartTimeoutTicks = StartTimeout, TokenExpiryTicks = expiry });
+        w.Launch();
+        w.Ready();
+        w.StepUntil(() => w.Sends.Count(s => s.Message is DungeonHandoffMessage) == 3);
+        var ids = new[] { w.Id(0), w.Id(1), w.Id(2) };
+        var party = w.Registry.PartyIdOf(ids[0]);
+        for (var i = 0; i < 3; i++) w.Town.Leave(World.Peer(i));
+        w.Observe();
+        w.Take();
+        var kept = w.Parties.KeptPlayers;
+
+        w.Packet(new PlayerSaved(w.Heroes[2]));
+        w.Step(expiry - 2);
+        Assert.Equal(party, w.Registry.PartyIdOf(ids[2]));
+        Assert.Equal(MemberPlace.Dungeon, w.Registry.PlaceOf(ids[2]));
+        w.Step(2);
+
+        Assert.Equal(0, w.Registry.PartyIdOf(ids[2]));
+        Assert.Equal(MemberPlace.Town, w.Registry.PlaceOf(ids[2]));
+        Assert.Equal([ids[0], ids[1]], w.Registry.Roster(party));
+        Assert.Equal(kept - 1, w.Parties.KeptPlayers);
+        Assert.Equal(0, w.Dungeons.Returning);
+
+        var late = w.JoinAgain(2, 22)!;
+        Assert.True(late.Joined);
+        Assert.NotEqual(ids[2], late.PlayerId);
+        Assert.Equal(new PartyStateMessage(0, 0, PartyPhase.Open, 0, []), Assert.Single(w.StatesTo(22)));
         Assert.Empty(w.Errors);
     }
 

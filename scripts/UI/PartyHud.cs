@@ -15,7 +15,8 @@ namespace Ashgate.UI;
 /// Accept and Decline (hold Ctrl for the cursor; <c>/accept</c> and <c>/decline</c> in chat do the same), shown while an invite
 /// waits; and the dungeon's ready check under it (each member's answer, the countdown, Ready and Not now), shown while a start
 /// runs. Party notices and refusals go to the chat as system lines, and the chat's party tab follows <see cref="PartyView.InParty"/>.
-/// Takes no input gate. Emptied when a new session begins. Placeholder look and text (PROVENANCE.md).
+/// In a dungeon the frame stays, greyed (<see cref="Stale"/>). Takes no input gate. Emptied when a new session begins. Placeholder
+/// look and text (PROVENANCE.md).
 /// </summary>
 public partial class PartyHud : CanvasLayer
 {
@@ -108,10 +109,18 @@ public partial class PartyHud : CanvasLayer
         Prompt.Visible = PromptShown;
         ReadyPanel.Visible = shown && View.Start != StartView.None;
         if (ReadyPanel.Visible) DrawReady();
-        if (_drawn == View.Applied) return;
+        var stale = OnDungeonLink;
+        if (_drawn == View.Applied && stale == Stale) return;
         _drawn = View.Applied;
+        Stale = stale;
         Redraw();
     }
+
+    /// <summary>
+    /// The frame shows the party as the town last sent it, greyed: on a dungeon (or on the way there) no party state comes, so the
+    /// members' HP and the lead may have changed since.
+    /// </summary>
+    public bool Stale { get; private set; }
 
     public override void _PhysicsProcess(double delta) => View.Step();
 
@@ -152,10 +161,10 @@ public partial class PartyHud : CanvasLayer
         _drawn = -1;
     }
 
-    // The frame stays into a dungeon; on the way back the town rebuilds it.
+    // The frame stays both ways; the town's join state replaces it on the way back.
     private void OnHopped()
     {
-        View.Hopped(WorldTravel.In(GetTree())?.Leg ?? Online.Sessions.TravelLeg.ToTown);
+        View.Hopped();
         _drawn = -1;
     }
 
@@ -186,13 +195,20 @@ public partial class PartyHud : CanvasLayer
     private void Redraw()
     {
         var state = View.State;
-        Header.Text = HeaderText(state.Members.Count, View.IsLeader);
+        Header.Text = Stale ? $"{HeaderText(state.Members.Count, View.IsLeader)}\n{StaleNote}" : HeaderText(state.Members.Count, View.IsLeader);
+        Frame.Modulate = Stale ? StaleTint : Colors.White;
         foreach (var child in _rows.GetChildren())
         {
             _rows.RemoveChild(child);
             child.QueueFree();
         }
-        foreach (var m in View.Others) _rows.AddChild(Row(m, m.Player == state.Leader));
+        foreach (var m in View.Others)
+        {
+            var row = Row(m, m.Player == state.Leader);
+            // Trades are the town's only.
+            row.GetNode<Button>("Vitals/Trade").Disabled = Stale;
+            _rows.AddChild(row);
+        }
         if (View.Invites.Count > 0) PromptText.Text = PromptLine(View.Invites[0].InviterName);
     }
 
@@ -235,6 +251,11 @@ public partial class PartyHud : CanvasLayer
 
     /// <summary>The frame's header (placeholder text).</summary>
     public static string HeaderText(int members, bool leader) => leader ? $"Party ({members}) - you lead" : $"Party ({members})";
+
+    /// <summary>The greyed frame's second header line (placeholder text).</summary>
+    public const string StaleNote = "As last seen in town";
+
+    private static readonly Color StaleTint = new(0.6f, 0.6f, 0.65f, 0.7f);
 
     /// <summary>A member's line: name, level and a lead mark (placeholder text).</summary>
     public static string MemberLine(string name, int level, bool leads) => $"{name}  Lv {level}{(leads ? "  (leader)" : "")}";

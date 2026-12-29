@@ -1,0 +1,85 @@
+using Ashgate.Online.Chat;
+using Ashgate.Online.Protocol;
+using Ashgate.Online.Town;
+
+namespace Ashgate.Online.Dungeon;
+
+/// <summary>
+/// A dungeon process's chat: each joined player's line goes through <see cref="ChatRules"/> (place dungeon, so every line is a party
+/// line) with the dungeon's own tick, and reaches every player of the run's roster joined here and not leaving. The party lookup
+/// is the run's roster, not the town's party, so a player invited in town after the start never gets these lines. A roster
+/// member muted at the start (the roster's flag) or later (<see cref="MuteChanged"/>) is refused as in town. The town's party
+/// and trade commands answer that they work only in town. Each player's rate windows live in a <see cref="ChatSender"/> kept by
+/// player id until <see cref="Leave"/>. Driven from the dungeon's main thread. Cost per line: one pass over the dungeon's players
+/// (at most <see cref="Instances.InstanceLimits.MaxRoster"/>) (estimate, unmeasured), at most the rate limit's lines per player.
+/// </summary>
+public sealed class DungeonChat : IPartyLookup, IMuteLookup
+{
+    /// <summary>Commands that only the town runs.</summary>
+    public static readonly IReadOnlyList<string> TownOnlyCommands = ["invite", "leave", "remove", "accept", "decline", "trade"];
+
+    /// <summary>The answer to a town-only command typed in a dungeon (placeholder text).</summary>
+    public const string TownOnlyText = "That command works only in town.";
+
+    private readonly DungeonPlayers _players;
+    private readonly Dictionary<long, ChatSender> _senders = [];
+    private readonly Dictionary<Guid, bool> _mutes = [];
+
+    public DungeonChat(DungeonPlayers players, ChatLimits? limits = null)
+    {
+        _players = players ?? throw new ArgumentNullException(nameof(players));
+        Rules = new ChatRules(ChatPlace.Dungeon, this, limits, this);
+        foreach (var name in TownOnlyCommands)
+            Rules.Commands.Register(name, c => [ChatRules.SystemLine(c.SenderId, TownOnlyText)], allowWhenMuted: true);
+    }
+
+    public ChatRules Rules { get; }
+
+    /// <summary>What a joined client needs of the limits: its input line caps at the dungeon's message length.</summary>
+    public ChatSetupMessage Setup => new(Rules.Limits.MaxMessageChars);
+
+    /// <summary>Players with chat state kept (those who sent a line since they joined and haven't left).</summary>
+    public int Senders => _senders.Count;
+
+    /// <summary>
+    /// <paramref name="peerId"/>'s line at the dungeon's tick <paramref name="tick"/>: the messages to send, the sender's own line
+    /// included; empty when the connection plays no player here that is staying (one still joining, or leaving).
+    /// </summary>
+    public IReadOnlyList<TownChatSend> Handle(int peerId, ChatSendMessage message, long tick)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        if (_players.PlayerOf(peerId) is not { Leaving: false } player || player.PeerId != peerId) return [];
+        if (!_senders.TryGetValue(player.PlayerId, out var sender))
+            _senders[player.PlayerId] = sender = new ChatSender(player.PlayerId, player.Record.Name);
+        var result = Rules.Send(sender, message.Channel, message.Text, new ChatContext(tick));
+        if (!result.Ok) return [new TownChatSend(peerId, new ChatRefusedMessage(result.Refusal))];
+        var sends = new List<TownChatSend>();
+        foreach (var delivery in result.Deliveries)
+            foreach (var id in delivery.Recipients)
+                if (_players.Find(id) is { Leaving: false, PeerId: { } peer }) sends.Add(new TownChatSend(peer, delivery.Line));
+        return sends;
+    }
+
+    /// <summary>The player left the dungeon: its chat state goes with it.</summary>
+    public void Leave(long playerId) => _senders.Remove(playerId);
+
+    /// <summary>The town's word that a roster member's mute changed; it holds over the roster's flag from now on.</summary>
+    public void MuteChanged(Guid characterId, bool muted)
+    {
+        if (_players.Roster?.Members.Any(m => m.CharacterId == characterId) == true) _mutes[characterId] = muted;
+    }
+
+    /// <summary>Every roster player joined here and staying, the given one included; none for a player not playing here.</summary>
+    public IReadOnlyCollection<long> MembersOf(long playerId)
+    {
+        if (_players.Find(playerId) is not { Leaving: false } || _players.Roster is not { } roster) return [];
+        return [.. _players.Players.Where(p => p is { Leaving: false, PeerId: not null } && roster.Members.Any(m => m.CharacterId == p.CharacterId)).Select(p => p.PlayerId)];
+    }
+
+    public bool IsMuted(long playerId, long tick)
+    {
+        if (_players.Find(playerId) is not { } player) return false;
+        if (_mutes.TryGetValue(player.CharacterId, out var changed)) return changed;
+        return _players.Roster?.Members.FirstOrDefault(m => m.CharacterId == player.CharacterId)?.Muted == true;
+    }
+}

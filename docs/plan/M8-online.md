@@ -269,7 +269,7 @@ M8.2e3                         ──► M8.2g
 M8.2e (all five parts)         ──► M8.3a, M8.10b (+ M8.10a), M8.8a (+ M8.3c), M8.2f (+ BE-1)
 M8.3a + M8.3b + M8.10b         ──► M8.3c
 M8.4a + M8.3c                  ──► M8.4b
-M8.5a + M8.4b + M8.2c          ──► M8.5b ──► M8.5c, M8.5d, M8.5e (M8.5b1 needs only M8.4b and M8.2c; M8.5b1 ──► M8.5b2a ──► M8.5b2b1 ──► M8.5b2b2 ──► M8.5b3)
+M8.5a + M8.4b + M8.2c          ──► M8.5b ──► M8.5c, M8.5d, M8.5e (M8.5b1 needs only M8.4b and M8.2c; M8.5b1 ──► M8.5b2a ──► M8.5b2b1 ──► M8.5b2b2 ──► M8.5b3a ──► M8.5b3b)
 M8.6a + M8.5b + M8.5d + M8.5e  ──► M8.6b (+ question 1)
 M8.6b + M8.5d                  ──► M8.6c ──► M8.6d ──► M8.6e ──► M8.6j, M8.6i
 M8.6e + M8.6j                  ──► M8.6f (gate)
@@ -817,6 +817,30 @@ Issue: #331
 Acceptance:
 - Online scenario (client and a bot in a party): both ready and reach the same dungeon process; party chat works there; the dungeon exits after both left.
 - Online scenario: with the client back in town and the bot still in the dungeon, a party line from each reaches the other.
+
+**Split** (M8.5b3 task chat, 2026-12-29): too big for one PR, so it runs as two, the party across the run first, each with its own issue. Together they cover the bullets and acceptance above; a task that depends on M8.5b3 waits for both. #331's comments (a returning member taken out of the party, a member who left while moving or moved getting no departure on a later cancel, the town sending party state on the rejoin, the chat channel reset across the hop, the kept party frame going stale in the dungeon) go to M8.5b3a.
+
+#### M8.5b3a: The party across the dungeon run
+
+Depends on: M8.5b2  
+Gate: none  
+Issue: #331
+
+- The first bullet's whole roster in one dungeon process and party chat in the dungeon, routed by the dungeon over its run roster with the mutes the roster carries (the town-only commands answered there); the second bullet (a member back in town only once its town join arrives, under the town player id it had; one whose join doesn't come within the token expiry treated as disconnected; out of ready checks until then).
+- #331's comments: a member whose connection left while its lease was moving or moved leaves the town's parties when its start is cancelled; the town sends every new join its party state (an empty one when in none), so the client keeps the party frame across both hops; in a dungeon the frame stays, greyed as last seen in town; the chat stays on the party tab across the run.
+
+Acceptance: unit tests for the return (the same id, away until the join, out of ready checks, the window running out), the departure on a cancel, the join's party state and the dungeon's chat (roster routing, mutes, leaving players, town-only commands); the first acceptance scenario above, also checking the greyed frame in the dungeon, the town ids on the way back and the party tab kept.
+
+#### M8.5b3b: Party lines across the town and the dungeon, and the chat over panels
+
+Depends on: M8.5b3a  
+Gate: none  
+Issue: #346
+
+- The first bullet's last part: once some members are back in town and others still in the dungeon, party lines go through the town over the control link (`PartyChatLine`), both ways, and reach only the run's roster members still in the party.
+- The third bullet: the chat window in a networked dungeon (#256), typing over a run-end or revive panel keeps the last lines visible.
+
+Acceptance: the second acceptance scenario above; unit tests for the routing over the link.
 
 ## M8.5c: Item id ranges for dungeons
 

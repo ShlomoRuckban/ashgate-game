@@ -76,12 +76,12 @@ SR asked to finish M8 earlier by running the rest in parallel. For the tasks sti
 - **Exact dependencies.** For M8.6 and M8.8 the `Depends on:` lines below name the parts really needed. They win over "a task that depends on M8.5c, M8.5d or M8.5e waits for all of them" in those sections: M8.5c2b, M8.5d3b and M8.5e2 block no other task, only the release.
 - **Order when several tasks are ready:** first the longest chain, M8.5d2b, M8.6b2, M8.6c2, M8.6d2, M8.6e2, M8.6f2, with the part 1 the next of them needs; then the other part 1s; then the rest.
 - **Workers:** at most 3 at a time, plus up to 2 more on tasks that change only `src/`, `tests/` and `docs/` (they need no local scenario runs, so they add little to the shared test lock). A part 1 that changes a rule `scripts/` already uses runs the scenarios locally too.
-- **Message kinds** are reserved, so parallel PRs don't pick the same id: M8.5d2b 16, 17, 58 and 59 (control link), M8.5e2 18, 19 and 62 to 65 (control link), M8.8b 93 to 95, M8.8a2 96 to 99, M8.6b 100 to 109, M8.6c 110 to 129, M8.6d 130 to 139, M8.6e 140 to 149, M8.6f 150 to 159, M8.6h 160 to 169, M8.6g 170 to 179, M8.6i 180 to 189. `OnlineProtocol.Version` is still set by hand at each merge: the PR that merges second takes the next number.
+- **Message kinds** are reserved, so parallel PRs don't pick the same id: M8.5d2b 16 and 17 (and 58, 59 on the control link), M8.5e2 18 and 19 (and 62 to 65 on the control link), M8.8b 93 to 95, M8.8a2 96 to 99, M8.6b 100 to 109, M8.6c 110 to 129, M8.6d 130 to 139, M8.6e 140 to 149, M8.6f 150 to 159, M8.6h 160 to 169, M8.6g 170 to 179, M8.6i 180 to 189. `OnlineProtocol.Version` is still set by hand at each merge: the PR that merges second takes the next number.
 - **Shared between two tasks:** for each row below, whichever of the two merges second does the work, with the scenario named. Every task named here checks this table before its PR opens, and again after merging `dev`.
 
 | Tasks | The second to merge |
 |---|---|
-| M8.6e2, M8.6i | Connects the bosses' melee, zone and projectile hits to the hits on players, and the HP refill when a boss room seals (as solo, `RefillOnBossRoom`). Scenarios: a boss's hit lowers the bot's HP; a bot at half HP is full on the server and both clients once the mid-boss room seals, and a dead one stays dead; the client's death in a boss room with the bot dropped fails the run. |
+| M8.6e2, M8.6i | Connects the bosses' melee, zone and projectile hits to the hits on players, and the HP refill when a boss room seals (as solo, `RefillOnBossRoom`). Scenarios: a boss's hit lowers the bot's HP; a perfect guard on a mid-boss melee hit staggers it and lowers its break gauge by the same amount on both clients; a bot at half HP is full on the server and both clients once the mid-boss room seals, and a dead one stays dead; the client's death in a boss room with the bot dropped fails the run. |
 | M8.6i, M8.6f2 | Connects the MP refill when a boss room seals, checked in the same way. |
 | M8.6i, M8.6j | Predicts reactions for bosses too, both directions. Scenario: at 50 ms one-way delay the bot perfect-guards a mid-boss melee hit and a boss projectile, and the cue shows at the impact it renders. |
 | M8.6j, M8.6f2 | Predicts skill hits and skill guards too. Scenario: at 50 ms one-way delay a skill's perfect guard shows its cue at the impact the bot renders. |
@@ -89,6 +89,11 @@ SR asked to finish M8 earlier by running the rest in parallel. For the tasks sti
 | M8.6g, M8.6h2 | Connects the results panel's wait to the server's drop list. |
 | M8.8a2, M8.6e2 | Adds the god mode command on the server. |
 | M8.8a2, M8.6f2 | Adds the Wrath and MP commands on the server. |
+| M8.8a2, M8.6i | Lets `spawn_enemy` spawn the two bosses; M8.8a2 refuses them until M8.6i is merged. |
+| M8.6e2, M8.6h2 | Refuses a pick-up whose own tick falls while the server holds the player knocked down (as solo, `CanPickUp`). Scenario: a grunt knocks the bot down beside a drop and the bot presses R: refused, the drop stays; after the get-up R takes it. |
+| M8.6e1, M8.6f1 | Uses the first one's fresh-press budget for guards: one budget per player, shared by Guard (Q) and skill guards (ADR 0004). |
+| M8.5d2b, M8.5e2 | Keeps one path in the game after a lost dungeon connection: join through the town, which routes back to a live dungeon, or takes the player in with the notice once the dungeon is confirmed gone. Scenario: with the game itself as one of the players, killing the dungeon ends in town with the notice, not on the login screen. |
+| M8.5e2, M8.6g | Finishes the release of a character whose Leave-run save failed. |
 
 ## Backend requests (asked on `ashgate-backend`, not built here)
 

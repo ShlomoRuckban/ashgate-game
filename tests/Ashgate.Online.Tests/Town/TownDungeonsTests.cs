@@ -1115,6 +1115,51 @@ public class TownDungeonsTests
     private static List<IMessage> LinkMessages(World w) => [.. w.LinkSends.Where(s => s.Link == Link).Select(s => s.Message)];
 
     [Fact]
+    public void A_member_its_dungeon_dropped_is_marked_dropped_in_its_party_and_unmarked_when_it_is_back_with_the_lead_passing_on()
+    {
+        var (w, ids) = AllInDungeon(players: 3);
+        using var cleanup = w;
+        var party = w.Registry.PartyIdOf(ids[0]);
+        Assert.Equal(ids[0], w.Registry.LeaderOf(party));
+
+        w.Packet(new PlayerConnection(w.Heroes[0], false));
+        Assert.True(w.Registry.Members(party).Single(m => m.Player == ids[0]).Dropped);
+        Assert.Equal(ids[1], w.Registry.LeaderOf(party));
+        Assert.Equal(party, w.Registry.PartyIdOf(ids[0]));
+        Assert.Equal(MemberPlace.Dungeon, w.Registry.PlaceOf(ids[0]));
+
+        w.Packet(new PlayerConnection(w.Heroes[0], true));
+        Assert.False(w.Registry.Members(party).Single(m => m.Player == ids[0]).Dropped);
+        Assert.Equal([ids[0], ids[1], ids[2]], w.Registry.Roster(party));
+        Assert.Empty(w.Errors);
+    }
+
+    [Fact]
+    public void A_member_whose_reconnect_window_ended_leaves_its_party_and_its_later_town_join_finds_no_party()
+    {
+        var (w, ids) = AllInDungeon(players: 3);
+        using var cleanup = w;
+        var party = w.Registry.PartyIdOf(ids[0]);
+        var kept = w.Parties.KeptPlayers;
+
+        w.Packet(new PlayerConnection(w.Heroes[2], false));
+        w.Packet(new PlayerLeft(w.Heroes[2], LeaveReason.WindowEnded));
+
+        Assert.Equal(0, w.Registry.PartyIdOf(ids[2]));
+        Assert.Equal(MemberPlace.Town, w.Registry.PlaceOf(ids[2]));
+        Assert.Equal([ids[0], ids[1]], w.Registry.Roster(party));
+        Assert.Equal(kept - 1, w.Parties.KeptPlayers);
+
+        // Its save's report then gives it back with no window to come back to the party in.
+        w.Packet(new PlayerSaved(w.Heroes[2]));
+        w.Step(3);
+        Assert.Equal(0, w.Dungeons.Returning);
+        Assert.True(w.JoinAgain(2, 22)!.Joined);
+        Assert.Equal(new PartyStateMessage(0, 0, PartyPhase.Open, 0, []), Assert.Single(w.StatesTo(22)));
+        Assert.Empty(w.Errors);
+    }
+
+    [Fact]
     public void A_leave_typed_in_the_dungeon_leaves_the_party_and_the_dungeon_gets_the_answer_then_the_players_drop()
     {
         var (w, ids) = AllInDungeon(players: 3);

@@ -122,6 +122,16 @@ public sealed class TownParties
         Departed(playerId, tick);
     }
 
+    /// <summary>
+    /// A dropped player's reconnect window in its dungeon ended (<see cref="PartyRegistry.ReconnectWindowEnded"/>): it leaves its party
+    /// (the members hear it) and what was kept for it goes; a later town join finds it in no party. Nothing for a player not in a dungeon.
+    /// </summary>
+    public void WindowEnded(long playerId, long tick)
+    {
+        if (!Registry.ReconnectWindowEnded(playerId, tick)) return;
+        Departed(playerId, tick);
+    }
+
     /// <summary>The player left the town: they leave their party and their invites go; then what was kept for them goes.</summary>
     public void Departed(long playerId, long tick)
     {

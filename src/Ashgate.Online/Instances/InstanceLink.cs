@@ -79,17 +79,18 @@ public sealed class InstanceLink(InstanceManager manager, RefusedPacketLog log, 
             case ShuttingDown:
                 if (!manager.MarkShutdownAnnounced(instance.Id, tick)) return Refuse(RefusalReason.UnexpectedMessage, tick);
                 break;
-            // A character already reported saved is the town's again: no token, leave, chat line or party command for it may come back.
+            // A character already reported saved is the town's again: no token, leave, drop, chat line or party command for it may come back.
             case TokenIssued issued when !instance.Holds(issued.CharacterId):
             case PlayerLeft left when !instance.Holds(left.CharacterId):
+            case PlayerConnection connection when !instance.Holds(connection.CharacterId):
             case PartyChatLine line when !instance.Holds(line.SenderCharacterId):
             case DungeonPartyCommand command when !instance.Holds(command.CharacterId):
             // One holder per character: a dungeon reads and writes only the characters it holds. Its item ids come only from its ranges.
             case StoreCallMessage call when call.Call == StoreCall.NextItemId || !instance.Holds(call.CharacterId):
             // A dungeon can always issue a token for a character it holds, so "none" for one is a fault.
             case TokenIssued { Token: null }:
-            // Before ready no player is in the dungeon, so no token, leave, line, command or id use (for a refill) can come from it yet.
-            case TokenIssued or PlayerLeft or PartyChatLine or DungeonPartyCommand or IdRangeRequest when instance.State == InstanceState.Starting:
+            // Before ready no player is in the dungeon, so no token, leave, drop, line, command or id use (for a refill) can come from it yet.
+            case TokenIssued or PlayerLeft or PlayerConnection or PartyChatLine or DungeonPartyCommand or IdRangeRequest when instance.State == InstanceState.Starting:
             case LinkHello:
                 return Refuse(RefusalReason.UnexpectedMessage, tick);
         }

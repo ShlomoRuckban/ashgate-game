@@ -48,6 +48,11 @@ public sealed record ServerConfig
     /// <summary>How long before the close wait ends the console forces a stop still waiting for saves (at most half the wait).</summary>
     public const int CloseForceLeadMs = 500;
 
+    /// <summary>A connection that acknowledges nothing for this long is dropped by the transport (plan assumption 5: 10 s, estimate).</summary>
+    public const int DefaultDeadConnectionTimeoutMs = 10_000;
+    public const int MinDeadConnectionTimeoutMs = 1000;
+    public const int MaxDeadConnectionTimeoutMs = 60_000;
+
     public int Port { get; init; } = OnlinePorts.DefaultTownPort;
     public string BindAddress { get; init; } = DefaultBindAddress;
     public Uri? BackendUrl { get; init; }
@@ -58,6 +63,9 @@ public sealed record ServerConfig
     public StoreKind Store { get; init; } = StoreKind.Memory;
     public OnlineLimits Limits { get; init; } = new();
     public int StopFlushTicks { get; init; } = DefaultStopFlushTicks;
+
+    /// <summary>ENet's own peer timeout on every player connection of the town and its dungeons, in milliseconds.</summary>
+    public int DeadConnectionTimeoutMs { get; init; } = DefaultDeadConnectionTimeoutMs;
     public int CloseWaitMs { get; init; } = DefaultCloseWaitMs;
 
     /// <summary>The save queue's timing and the town's item id start retry, sanitized.</summary>
@@ -101,6 +109,9 @@ public sealed record ServerConfig
 
     /// <summary>Ticks without input after a clear before a dungeon returns a player to town (plan assumption 6: 2 minutes, estimate).</summary>
     public int DungeonIdleReturnTicks { get; init; } = Dungeon.DungeonPlayers.DefaultIdleReturnTicks;
+
+    /// <summary>Ticks a dungeon holds a dropped player for a reconnect, in all per run (plan assumption 5: 60 s, estimate).</summary>
+    public int DungeonReconnectWindowTicks { get; init; } = Dungeon.DungeonPlayers.DefaultReconnectWindowTicks;
 
     /// <summary>
     /// The town's file of live dungeon instances and their item id ranges (a path, <c>user://</c> or relative to the config file);
@@ -181,6 +192,8 @@ public static class ServerConfigReader
     public const string DungeonExitTimeoutTicks = "dungeon_exit_timeout_ticks";
     public const string DungeonEndTimeoutTicks = "dungeon_end_timeout_ticks";
     public const string DungeonIdleReturnTicks = "dungeon_idle_return_ticks";
+    public const string DungeonReconnectWindowTicks = "dungeon_reconnect_window_ticks";
+    public const string DeadConnectionTimeoutMs = "dead_connection_timeout_ms";
     public const string DungeonAddress = "dungeon_address";
     public const string DungeonIdRangeSize = "dungeon_id_range_size";
     public const string DungeonIdRefillPercent = "dungeon_id_refill_percent";
@@ -196,7 +209,7 @@ public static class ServerConfigReader
         PartyMaxMembers, PartyInviteExpiryTicks, PartyReadyCheckCooldownTicks, PartyStartCountdownTicks, PartyStartSettleTicks,
         PartyStartHandOffTicks, Dungeons, LinkPort, DungeonFirstPort, DungeonLastPort, MaxDungeons, DungeonStartTimeoutTicks,
         DungeonTokenExpiryTicks, DungeonRouteWaitTicks, DungeonExitTimeoutTicks, DungeonEndTimeoutTicks, DungeonIdleReturnTicks, DungeonAddress,
-        DungeonIdRangeSize, DungeonIdRefillPercent, IdRangeFile,
+        DungeonIdRangeSize, DungeonIdRefillPercent, IdRangeFile, DungeonReconnectWindowTicks, DeadConnectionTimeoutMs,
     ];
 
     /// <summary>
@@ -280,6 +293,9 @@ public static class ServerConfigReader
             if (!ReadInt(root, CloseWaitMs, source, notes, out var closeRaw, ServerConfig.DefaultCloseWaitMs, out error)) return Fail(error);
             var close = Clamp(closeRaw, ServerConfig.DefaultCloseWaitMs, 0, ServerConfig.MaxCloseWaitMs);
             Note(CloseWaitMs, closeRaw, close);
+            if (!ReadInt(root, DeadConnectionTimeoutMs, source, notes, out var deadRaw, ServerConfig.DefaultDeadConnectionTimeoutMs, out error)) return Fail(error);
+            var dead = Clamp(deadRaw, ServerConfig.DefaultDeadConnectionTimeoutMs, ServerConfig.MinDeadConnectionTimeoutMs, ServerConfig.MaxDeadConnectionTimeoutMs);
+            Note(DeadConnectionTimeoutMs, deadRaw, dead);
             var flushMs = flush * 1000 / OnlineLimits.TicksPerSecond;
             if (flushMs > close)
                 notes.Add($"{source}: {StopFlushTicks} {flush} ({flushMs} ms) is longer than {CloseWaitMs} {close}; a console close or shutdown can end the stop before the goodbyes are flushed");
@@ -425,6 +441,9 @@ public static class ServerConfigReader
             if (!ReadInt(root, DungeonIdleReturnTicks, source, notes, out var idleRaw, Dungeon.DungeonPlayers.DefaultIdleReturnTicks, out error)) return Fail(error);
             var idleReturn = Clamp(idleRaw, Dungeon.DungeonPlayers.DefaultIdleReturnTicks, 1, Instances.InstanceLimits.MaxTicks);
             Note(DungeonIdleReturnTicks, idleRaw, idleReturn);
+            if (!ReadInt(root, DungeonReconnectWindowTicks, source, notes, out var windowRaw, Dungeon.DungeonPlayers.DefaultReconnectWindowTicks, out error)) return Fail(error);
+            var window = Clamp(windowRaw, Dungeon.DungeonPlayers.DefaultReconnectWindowTicks, 1, Instances.InstanceLimits.MaxTicks);
+            Note(DungeonReconnectWindowTicks, windowRaw, window);
             if (!ReadText(root, DungeonAddress, source, notes, out var dungeonAddress, "", out error)) return Fail(error);
             if (System.Text.Encoding.UTF8.GetByteCount(dungeonAddress ?? "") > Protocol.DungeonHandoffMessage.MaxAddressBytes)
                 return Fail($"{source}: {DungeonAddress} is longer than {Protocol.DungeonHandoffMessage.MaxAddressBytes} bytes");
@@ -449,6 +468,8 @@ public static class ServerConfigReader
                 DungeonAddress = dungeonAddress ?? "",
                 DungeonEndTimeoutTicks = endTimeout,
                 DungeonIdleReturnTicks = idleReturn,
+                DungeonReconnectWindowTicks = window,
+                DeadConnectionTimeoutMs = dead,
                 Port = port,
                 BindAddress = bind!,
                 BackendUrl = url,

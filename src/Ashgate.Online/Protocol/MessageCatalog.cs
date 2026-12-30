@@ -49,6 +49,7 @@ public enum MessageKind : byte
     StoreAnswer = 54,
     DungeonPartyCommand = 55,
     DungeonSystemLine = 56,
+    PlayerConnection = 57,
     PartyMemberLeft = 60,
     IdRangeRequest = 61,
     // Trading uses 70 to 79.

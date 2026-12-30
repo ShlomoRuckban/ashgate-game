@@ -41,6 +41,8 @@ public class ControlLinkCodecTests
         new DungeonSystemLine(C, "You left the party."),
         new IdRangeRequest(0),
         new IdRangeRequest(9_000),
+        new PlayerConnection(C, false),
+        new PlayerConnection(C, true),
     ];
 
     public static TheoryData<IMessage> EveryMessage() => new(Messages);
@@ -66,6 +68,7 @@ public class ControlLinkCodecTests
         new DungeonPartyCommand(C, PartyCommand.Remove, new string('n', PartyWire.MaxNameBytes)),
         new DungeonSystemLine(C, new string('t', DungeonSystemLine.MaxTextBytes)),
         new IdRangeRequest(long.MaxValue),
+        new PlayerConnection(C, true),
     ];
 
     private static byte[] Encode(IMessage m)

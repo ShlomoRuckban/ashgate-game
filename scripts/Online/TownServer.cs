@@ -582,6 +582,7 @@ public partial class TownServer : Node
     {
         _connected.Add((int)id);
         EnetTransport.KeepSendingAll(_peer!.GetPeer((int)id));
+        EnetTransport.DropWhenSilent(_peer.GetPeer((int)id), Config!.DeadConnectionTimeoutMs);
         var outcome = _registry!.Connect((int)id, _tick);
         if (outcome.Dropped == PeerState.Joined) GD.Print($"{Tag} peer {id} left (replaced by a new connection with its id)");
         // The old session with this id is gone, and so is anything it joined.

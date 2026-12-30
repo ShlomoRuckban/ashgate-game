@@ -21,7 +21,8 @@ jobs:
   build-test:
     runs-on: ubuntu-latest
     # Unit tests without the freeze search (its own job below), then the scenarios.
-    timeout-minutes: 30
+    # The scenarios alone took about 29 min on 2026-12-30, so 30 cut dev's run off; the repo is public, so minutes are free.
+    timeout-minutes: 45
     steps:
       # No LFS checkout: CI downloads would eat the 10 GiB/month LFS bandwidth quota.
       - uses: actions/checkout@v4

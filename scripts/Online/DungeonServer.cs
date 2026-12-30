@@ -32,9 +32,11 @@ namespace Ashgate.Online;
 /// (<see cref="LoadScene"/>: the rooms, quiet until the server spawns their enemies) with one <see cref="TownPlayer"/> node per
 /// player under its <c>Players</c>; each player's own client simulates its body and reports its pose, which
 /// <see cref="TownPresence"/> holds to the speed caps and sends the others in snapshots, as in town. Every chat line is a party line,
-/// routed by <see cref="DungeonChat"/> over the run's roster with the mutes it carries; party commands from the prompt are ignored.
+/// routed by <see cref="DungeonChat"/> over the run's roster with the mutes it carries; the party's <c>/leave</c> and <c>/remove</c> go to the town.
 /// A player's Leave run (<see cref="LeaveRunMessage"/>), or the town's word that it left the party during the run
 /// (<see cref="DropPlayer"/>), sends it back to town; so does no input for a while after a clear (<see cref="DungeonPlayers.IdleReturnTicks"/>).
+/// A connection that says goodbye, or that ENet drops after <see cref="ServerConfig.DeadConnectionTimeoutMs"/> of silence, leaves its
+/// player held for its reconnect window (<see cref="DungeonPlayers.ReconnectWindowTicks"/>); its node stays where it was.
 /// </summary>
 public partial class DungeonServer : Node
 {
@@ -161,6 +163,7 @@ public partial class DungeonServer : Node
         {
             EndTimeoutTicks = config.DungeonEndTimeoutTicks,
             IdleReturnTicks = config.DungeonIdleReturnTicks,
+            ReconnectWindowTicks = config.DungeonReconnectWindowTicks,
         };
         _requests = new DungeonRequests(_players, config.Requests);
         _chat = new DungeonChat(_players, config.Chat);
@@ -506,6 +509,7 @@ public partial class DungeonServer : Node
     {
         _connected.Add((int)id);
         EnetTransport.KeepSendingAll(_peer!.GetPeer((int)id));
+        EnetTransport.DropWhenSilent(_peer.GetPeer((int)id), Config!.DeadConnectionTimeoutMs);
         var outcome = _registry!.Connect((int)id, _tick, AddressOf((int)id));
         if (outcome.Dropped is not null) _players!.Leave((int)id, _tick);
         Apply((int)id, outcome);

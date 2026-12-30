@@ -41,6 +41,8 @@ public class ControlLinkCodecTests
         new DungeonSystemLine(C, "You left the party."),
         new IdRangeRequest(0),
         new IdRangeRequest(9_000),
+        new PlayerConnection(C, false),
+        new PlayerConnection(C, true),
         new LinkRelink(2, Token, [C]),
         new LinkRelink(3, Token, []),
         new LinkRelinked(2),
@@ -69,6 +71,7 @@ public class ControlLinkCodecTests
         new DungeonPartyCommand(C, PartyCommand.Remove, new string('n', PartyWire.MaxNameBytes)),
         new DungeonSystemLine(C, new string('t', DungeonSystemLine.MaxTextBytes)),
         new IdRangeRequest(long.MaxValue),
+        new PlayerConnection(C, true),
         new LinkRelink(long.MaxValue, Token, [.. Enumerable.Range(0, InstanceLimits.MaxRoster).Select(_ => Guid.NewGuid())]),
         new LinkRelinked(long.MaxValue),
     ];

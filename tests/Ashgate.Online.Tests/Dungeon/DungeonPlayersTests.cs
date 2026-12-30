@@ -16,6 +16,7 @@ public class DungeonPlayersTests
 {
     private const int TokenExpiry = 300;
     private const int IdleReturn = 100;
+    private const int Window = 200;
 
     private sealed class World
     {
@@ -27,7 +28,7 @@ public class DungeonPlayersTests
             ulong seed = 70;
             Session = new ItemSession(new ItemCatalog([SaveWorld.Sword, SaveWorld.Ore]), () => ++seed);
             Players = new DungeonPlayers(gateReads ? Reads : Store, Session, SaveWorld.Rules, new InstanceLimits { TokenExpiryTicks = TokenExpiry }, secrets: new SeededSecrets(),
-                log: Log.Add) { EndTimeoutTicks = 600, IdleReturnTicks = IdleReturn };
+                log: Log.Add) { EndTimeoutTicks = 600, IdleReturnTicks = IdleReturn, ReconnectWindowTicks = Window };
         }
 
         public MemoryCharacterStore Store { get; } = new();
@@ -301,19 +302,157 @@ public class DungeonPlayersTests
     }
 
     [Fact]
-    public void A_dropped_connection_leaves_saves_and_reports_with_no_goodbye()
+    public void A_dropped_connection_keeps_its_player_for_the_reconnect_window_then_it_leaves_as_a_leave_run_saved_with_no_goodbye()
     {
         var w = new World();
         var tokens = w.Ready();
         var hero = w.Heroes[0];
-        w.Join(5, hero, tokens[hero]).Player.Player.AddExp(10);
+        var joined = w.Join(5, hero, tokens[hero]);
+        joined.Player.Player.AddExp(10);
+        w.Link.Clear();
 
         w.Players.Leave(5, w.Tick);
-        w.StepUntil(() => w.Players.Done);
+        w.Take();
+        Assert.Equal([new PlayerConnection(hero, false)], w.Link);
+        Assert.True(joined.Player.Dropped);
+        Assert.False(joined.Player.Leaving);
+        Assert.Null(w.Players.PlayerOf(5));
+        Assert.Contains(w.Log, l => l.Contains($"player {joined.Player.PlayerId} dropped; held for {Window} more ticks", StringComparison.Ordinal));
 
-        Assert.Contains(new PlayerSaved(hero), w.Link);
+        w.Step(Window - 1);
+        Assert.True(joined.Player.Dropped);
+        Assert.Empty(w.Events.OfType<DungeonPlayerLeft>());
+        w.Step();
+        Assert.False(joined.Player.Dropped);
+        Assert.True(joined.Player.Leaving);
+        Assert.Equal(new PlayerLeft(hero, LeaveReason.WindowEnded), w.Link[1]);
+
+        w.StepUntil(() => w.Players.Done);
+        // Alone in the run, its window was the last: the run fails too.
+        Assert.Equal([new PlayerConnection(hero, false), new PlayerLeft(hero, LeaveReason.WindowEnded), new RunEnded(RunOutcome.Failed), new PlayerSaved(hero),
+            new ShuttingDown(ShutdownReason.RunOver)], w.Link);
         Assert.Empty(w.Events.OfType<DungeonKick>());
         Assert.Single(w.Events.OfType<DungeonPlayerLeft>());
+        Assert.Equal(joined.Player.Player.Level.Exp, w.Store.Stored(hero)!.Value.Character.Xp);
+    }
+
+    [Fact]
+    public void A_fresh_join_within_the_window_takes_the_dropped_player_back_unread_and_a_second_drop_gets_only_what_is_left()
+    {
+        var w = new World();
+        var tokens = w.Ready();
+        var hero = w.Heroes[0];
+        var first = w.Join(5, hero, tokens[hero]);
+        var reads = w.Store.Log.Count(e => e.Call == StoreCall.GetCharacter);
+        w.Players.Leave(5, w.Tick);
+        w.Step(50);
+        Assert.Equal(Window - 50, w.Players.WindowLeft(first.Player, w.Tick));
+        w.Link.Clear();
+
+        Assert.True(w.Players.TokenRequested(hero, w.Tick));
+        w.Take();
+        var again = w.Join(6, hero, Assert.Single(w.Link.OfType<TokenIssued>()).Token!);
+
+        Assert.True(again.Resumed);
+        Assert.Same(first.Player, again.Player);
+        Assert.False(first.Player.Dropped);
+        Assert.Equal(reads, w.Store.Log.Count(e => e.Call == StoreCall.GetCharacter));
+        Assert.Contains(new PlayerConnection(hero, true), w.Link);
+        // The dropped connection is gone already, so nobody is told it was replaced.
+        Assert.Empty(w.Events.OfType<DungeonKick>());
+        Assert.Equal(Window - 50, w.Players.WindowLeft(first.Player, w.Tick));
+
+        // Connected, the window doesn't run.
+        w.Step(500);
+        Assert.Equal(Window - 50, w.Players.WindowLeft(first.Player, w.Tick));
+        w.Players.Leave(6, w.Tick);
+        Assert.Contains(w.Log, l => l.Contains($"held for {Window - 50} more ticks", StringComparison.Ordinal));
+        w.Step(Window - 51);
+        Assert.True(first.Player.Dropped);
+        w.Step();
+        Assert.True(first.Player.Leaving);
+        Assert.Contains(new PlayerLeft(hero, LeaveReason.WindowEnded), w.Link);
+    }
+
+    [Fact]
+    public void While_no_roster_player_is_connected_the_run_is_paused_and_it_fails_when_the_last_window_ends()
+    {
+        var w = new World(members: 2);
+        var tokens = w.Ready();
+        var a = w.Join(5, w.Heroes[0], tokens[w.Heroes[0]]);
+        var b = w.Join(6, w.Heroes[1], tokens[w.Heroes[1]]);
+        w.Link.Clear();
+
+        w.Players.Leave(5, w.Tick);
+        Assert.False(w.Players.Paused);
+        w.Step(20);
+        w.Players.Leave(6, w.Tick);
+        Assert.True(w.Players.Paused);
+        w.Step();
+        Assert.Contains(w.Log, l => l.Contains("the run is paused", StringComparison.Ordinal));
+
+        // The first window ends; the other player could still come back, so the run waits.
+        w.Step(Window - 20);
+        Assert.True(a.Player.Leaving);
+        Assert.True(w.Players.Paused);
+        Assert.Null(w.Players.Outcome);
+        Assert.Empty(w.Link.OfType<RunEnded>());
+
+        w.Step(20);
+        Assert.True(b.Player.Leaving);
+        Assert.False(w.Players.Paused);
+        Assert.Equal(RunOutcome.Failed, w.Players.Outcome);
+        Assert.Equal(new RunEnded(RunOutcome.Failed), Assert.Single(w.Link.OfType<RunEnded>()));
+        Assert.Contains(w.Log, l => l.Contains("the run fails", StringComparison.Ordinal));
+        w.StepUntil(() => w.Players.Done);
+        Assert.Equal(w.Heroes.ToHashSet(), w.Link.OfType<PlayerSaved>().Select(s => s.CharacterId).ToHashSet());
+    }
+
+    [Fact]
+    public void A_reconnect_ends_the_pause_and_a_window_that_ends_while_someone_is_connected_fails_nothing()
+    {
+        var w = new World(members: 2);
+        var tokens = w.Ready();
+        var a = w.Join(5, w.Heroes[0], tokens[w.Heroes[0]]);
+        w.Join(6, w.Heroes[1], tokens[w.Heroes[1]]);
+        w.Players.Leave(5, w.Tick);
+        w.Players.Leave(6, w.Tick);
+        Assert.True(w.Players.Paused);
+        w.Step();
+
+        Assert.True(w.Players.TokenRequested(w.Heroes[1], w.Tick));
+        w.Take();
+        w.Join(7, w.Heroes[1], w.Link.OfType<TokenIssued>().Last().Token!);
+        Assert.False(w.Players.Paused);
+        w.Step(Window);
+
+        Assert.True(a.Player.Leaving);
+        Assert.Null(w.Players.Outcome);
+        Assert.Empty(w.Link.OfType<RunEnded>());
+        Assert.Contains(w.Log, l => l.Contains("the run is no longer paused", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_dropped_player_is_never_returned_for_idling_and_the_towns_drop_or_the_close_lets_it_go_with_no_goodbye()
+    {
+        var w = new World(members: 2);
+        var tokens = w.Ready();
+        var a = w.Join(5, w.Heroes[0], tokens[w.Heroes[0]]);
+        var b = w.Join(6, w.Heroes[1], tokens[w.Heroes[1]]);
+        w.Players.RunEnded(w.Tick, RunOutcome.Cleared);
+        w.Players.Leave(5, w.Tick);
+        w.Players.Leave(6, w.Tick);
+        w.Step(IdleReturn + 5);
+        Assert.True(a.Player.Dropped);
+        Assert.True(b.Player.Dropped);
+
+        Assert.True(w.Players.Drop(w.Heroes[0], DropReason.PartyLeft));
+        Assert.True(a.Player.Leaving);
+        w.Players.Close("the town is stopping");
+        Assert.True(b.Player.Leaving);
+        w.StepUntil(() => w.Players.Done);
+        Assert.Empty(w.Events.OfType<DungeonKick>());
+        Assert.Empty(w.Link.OfType<PlayerLeft>());
     }
 
     [Fact]

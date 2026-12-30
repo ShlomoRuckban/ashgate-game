@@ -78,6 +78,12 @@ public sealed class CharacterSaves
     /// </summary>
     public bool IsTradeBlocked(Guid id) => _queues.TryGetValue(id, out var q) && q.TradeBlocked;
 
+    /// <summary>
+    /// An item may leave the character now (a throw): it is held, its writes haven't stopped and aren't trade-blocked.
+    /// Otherwise its stored record would still hold what it gave away, so the item would exist twice after the run or a restart.
+    /// </summary>
+    public bool CanGiveAway(Guid id) => _queues.TryGetValue(id, out var q) && q.Stop is null && !q.TradeBlocked;
+
     /// <summary>Why the character's writes stopped, or null while they run (or it isn't held).</summary>
     public string? StopReason(Guid id) => _queues.TryGetValue(id, out var q) ? q.Stop : null;
 

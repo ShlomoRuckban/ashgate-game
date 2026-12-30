@@ -1,10 +1,12 @@
 using System.Numerics;
 using Ashgate.Combat.Items;
+using Ashgate.Combat.Loot;
 using Ashgate.Online.Loot;
 using Ashgate.Online.Protocol;
 using Ashgate.Online.Requests;
 using Ashgate.Online.Storage;
 using Ashgate.Online.Tests.Requests;
+using Ashgate.Online.Tests.Trading;
 using static Ashgate.Online.Tests.Loot.LootWorld;
 
 namespace Ashgate.Online.Tests.Loot;
@@ -110,6 +112,36 @@ public class ThrownItemsTests
         Assert.Equal(free, w.Bag(A).Slots[0]);
         Assert.Equal(FreezeReason.None, w[B].ItemFreeze(helm.Id));
         Assert.Equal(ore.Id, free.Id);
+    }
+
+    [Fact]
+    public void A_throw_by_a_character_whose_saves_stopped_is_refused_before_anything_changes()
+    {
+        var w = new TradeWorld();
+        var a = w.Add(A, "Thrower", TradeWorld.Item(10, TradeWorld.Sword));
+        w.Settle();
+        Assert.True(w.Saves.CanGiveAway(a.CharacterId), "setup: a settled character can give items away");
+        // Another writer: A's next write meets a 409 and its saves stop for good.
+        w.Memory.ForeignWrite(a.CharacterId);
+        a.Player.Items.Inventory.TryMove(0, 3);
+        w.Saves.Save(a.CharacterId);
+        w.Run(5);
+        Assert.NotNull(w.Saves.StopReason(a.CharacterId));
+        var floor = new GroundLoot(w.Session.Catalog, w.Session.Ids);
+        var thrown = new ThrownItems(floor);
+        var context = new RequestContext(w.Tick)
+        {
+            InDungeon = true, RunActive = true, Thrown = thrown, SavesBlocked = !w.Saves.CanGiveAway(a.CharacterId),
+            Drop = new DropSpot(floor, Vector3.Zero, Room),
+        };
+
+        var result = new RequestHandler().Handle(a.Player, new DropRequest(10, 1), context);
+
+        Assert.Equal(RequestRefusal.SavesBlocked, result.Refusal);
+        Assert.Empty(floor.Drops);
+        Assert.Empty(thrown.Items);
+        Assert.Empty(a.Player.FrozenItems);
+        Assert.True(a.Player.Items.Inventory.Holds(10));
     }
 
     [Fact]
@@ -251,5 +283,6 @@ public class ThrownItemsTests
         var saves = new CharacterSaves(new MemoryCharacterStore());
         Assert.Equal(WriteState.Settled, ThrownItems.WriteStateOf(saves, Guid.NewGuid()));
         Assert.False(saves.IsTradeBlocked(Guid.NewGuid()));
+        Assert.False(saves.CanGiveAway(Guid.NewGuid()));
     }
 }

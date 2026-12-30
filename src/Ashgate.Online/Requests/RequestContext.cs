@@ -26,7 +26,10 @@ public sealed record RequestContext(long Tick)
     /// </summary>
     public Loot.ThrownItems? Thrown { get; init; }
 
-    /// <summary>The character's saves wait for good behind a blocked trade (<see cref="Storage.CharacterSaves.IsTradeBlocked"/>): no throw.</summary>
+    /// <summary>
+    /// The character's writes can't land (stopped, or waiting for good behind a blocked trade): no throw. Fill it from
+    /// <see cref="Storage.CharacterSaves.CanGiveAway"/>, negated.
+    /// </summary>
     public bool SavesBlocked { get; init; }
 
     /// <summary>The floor is about to be cleared (the run's end panel is open or the run failed), so a drop would be lost.</summary>

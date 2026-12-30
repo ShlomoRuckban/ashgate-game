@@ -27,9 +27,9 @@ public sealed record TownCommandAnswer(ConsoleResultMessage? Result, ItemStateMe
 /// (<c>stop</c>), Moderator for the Moderator tools (<c>kick</c>, <c>mute</c>, <c>unmute</c>, <c>logs</c>; <see cref="TownModeration"/>)
 /// and <c>help</c>, so a Player has no command and its console doesn't open. A role this build
 /// doesn't know is refused. Each player may send <see cref="ConsoleLimits.MaxPerSecond"/> lines a second; every line within
-/// that is logged with the caller, the line and the outcome. Lines past it, and lines from a connection with no character
-/// here, are refused without running: at most one is logged and answered per window, the rest are counted and named by the
-/// next line or by <see cref="Flush"/>. A changed character is sent its new state and saved through
+/// that is logged with the caller, the line and the outcome, except a line the role gate refuses: it is still answered, but
+/// logged as below. Lines past it, and lines from a connection with no character here, are refused without running: at most one
+/// is logged and answered per window, the rest are counted and named by the next line or by <see cref="Flush"/>. A changed character is sent its new state and saved through
 /// <see cref="TownRequests.Changed"/>. Driven from the server's main thread.
 /// </summary>
 public sealed class TownCommands

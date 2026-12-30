@@ -1,0 +1,85 @@
+#if DEBUG
+using System.Collections.Generic;
+using System.Linq;
+using Ashgate.Online;
+using Ashgate.Testing;
+using Godot;
+
+namespace Ashgate.Scenarios;
+
+// The measurements for #275's comments (M8.5d3b), kept out of the build: copy to scripts/Scenarios/<name>.cs to run them
+// (results in docs/measurements/m8.5d3b-closes.md), and delete the copy afterwards.
+public sealed class MeasureHalfOpenSlotScenario : OnlineScenario
+{
+    private ServerProcess? _server;
+    private ClientConnection? _probe;
+    private readonly List<ClientConnection> _half = [];
+    private ulong _t0;
+    private int _attempts;
+    private string _first = "";
+
+    public override string Name => "measure_half_open_slot";
+
+    public override void Build(ScenarioScript s)
+    {
+        StartServer(s, 0, p => _server = p, """{ "port": {port}, "store": "memory", "max_peers": 1, "spare_connections": 1 }""");
+        s.At(1, ctx =>
+            {
+                for (var i = 0; i < 2; i++)
+                {
+                    var c = AddClient(ctx, $"Half{i}");
+                    c.ConnectTo("127.0.0.1", _server!.Port);
+                    c.Quit();
+                    _half.Add(c);
+                }
+                _t0 = Time.GetTicksMsec();
+            }, "two connects closed at once")
+            .At(2, ctx =>
+            {
+                _probe = AddClient(ctx, "Probe");
+                _probe.AnswerTimeoutMs = 1000;
+                _probe.ConnectTo("127.0.0.1", _server!.Port);
+                _attempts = 1;
+            }, "probe")
+            .WaitUntil(2, "the probe is welcomed", _ =>
+            {
+                if (_probe!.Status == ConnectionStatus.Connected) return true;
+                if (_probe.Status is ConnectionStatus.Failed or ConnectionStatus.Refused)
+                {
+                    if (_first == "") _first = $"{_probe.Status} {_probe.StatusText} after {(Time.GetTicksMsec() - _t0) / 1000.0:0.0} s";
+                    _attempts++;
+                    _probe.ConnectTo("127.0.0.1", _server!.Port);
+                }
+                return false;
+            }, 70)
+            .At(3, ctx => ctx.Measured($"half-open: probe welcomed {(Time.GetTicksMsec() - _t0) / 1000.0:0.0} s after the two half-open closes, {_attempts} attempts; first attempt: {(_first == "" ? "welcomed" : _first)}"), "print")
+            .At(3, _ => _probe!.Quit(), "quit")
+            .End(4);
+    }
+}
+
+public sealed class MeasureGoodbyeLostScenario : OnlineBotScenario
+{
+    private ServerProcess? _server;
+    private BotProcess? _bot;
+    private ulong _t0;
+
+    public override string Name => "measure_goodbye_lost";
+
+    public override void Build(ScenarioScript s)
+    {
+        StartServer(s, 0, p => _server = p, """{ "port": {port}, "store": "memory", "join_deadline_ticks": 216000 }""");
+        StartBot(s, 1, "hold", b => _bot = b, () => _server!.Port);
+        WaitForReport(s, 1, () => _bot!, "connected");
+        s.At(2, _ =>
+            {
+                _bot!.MayEndEarly = true;
+                ScenarioChildren.Kill(_bot.Pid);
+                _t0 = Time.GetTicksMsec();
+            }, "kill the bot (its goodbye never goes out)")
+            .WaitUntil(2, "the server forgot it", _ => _server!.LineWith("left (connection closed)") is not null, 70)
+            .At(3, ctx => ctx.Measured($"goodbye lost: the town forgot the killed bot {(Time.GetTicksMsec() - _t0) / 1000.0:0.0} s after the kill; line: {_server!.LineWith("left (connection closed)")}"), "print")
+            .End(4);
+    }
+}
+#endif

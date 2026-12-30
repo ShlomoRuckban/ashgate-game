@@ -37,6 +37,11 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - The M4 working assumptions and designer questions are on #52, each phrased so "yes" accepts what was built. A "no" becomes a follow-up task.
   - Left for later (from the task entries): the two per-call physics queries at `scripts/Dev/DevCheats.cs:206` and `scripts/Rooms/Room.cs:473` still rely on the GC (fixed in M5.9). The wall check for the final boss's escape attacks treats the boss room as an empty square. `boss_phases_no_skip` takes its phase 3 screenshot after the kill, so `m4.5c-phase3-eruption.png` comes from `boss_multizone_shapes`.
 
+## 2026-12-30: CI's build-test timeout raised to 45 minutes
+
+- Dev CI on 3b37e4a (#366's merge, run 52768089252) was cancelled at 30m14s in "Run scenarios": the job's 30-minute `timeout-minutes` cut it off. Dev CI on a346925 (#364's merge, run 52744248660) took 28 min 53 s the same day, 25 min 42 s of it in the scenarios. `ci.yml`'s build-test now has 45 (the freeze search job already has 45). The repo is public, so Actions minutes on `ubuntu-latest` are free.
+- Follow-up for a later task: the scenarios grow with every M8 task, so splitting the scenario run across jobs may be needed before 45 runs out too.
+
 ## 2026-12-30: The parallel order for the rest of M8
 
 - SR asked how to finish M8 earlier and chose to run the remaining tasks in parallel. `plan/M8-online.md` has a new "Parallel order" section, which replaces the chat split's order for open tasks.

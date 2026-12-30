@@ -84,8 +84,15 @@ public sealed class GroundAreas
 /// </summary>
 public sealed record GroundDrop(long Id, ItemInstance Item, Vector3 Place, long LandedTick, GroundBounds Room, long? ThrownBy = null);
 
-/// <summary>One player pressing pick up: who, their inventory and where they stand.</summary>
-public sealed record GroundClaim(long PlayerId, Inventory Inventory, Vector3 Place);
+/// <summary>
+/// One player pressing pick up: who, their inventory and where they stand. <see cref="CanTake"/>, when set, names the drops
+/// this claim may take at all (a server's own checks: landed by the claim's tick, not a frozen stack); a drop it refuses is
+/// as good as absent for this claim (not in its order distance, not "full"). Null: every drop.
+/// </summary>
+public sealed record GroundClaim(long PlayerId, Inventory Inventory, Vector3 Place)
+{
+    public Func<GroundDrop, bool>? CanTake { get; init; }
+}
 
 public enum ClaimResult
 {
@@ -264,13 +271,48 @@ public sealed class GroundLoot
         if (inventory.SlotRefusal(slot) is var slotRefusal and not ItemRefusal.None) return slotRefusal;
         if (count < 1 || count > inventory.Slots[slot]!.Count) return ItemRefusal.BadCount;
         // Per room: throwing is the only way to discard, so throws left behind in earlier rooms mustn't lock a player out here.
-        if (_drops.Count(d => d.ThrownBy == playerId && d.Room == room) >= Tuning.MaxThrownDropsPerPlayer) return ItemRefusal.ThrowLimit;
+        if (AtThrowLimit(playerId, room)) return ItemRefusal.ThrowLimit;
         var refusal = inventory.TryTake(slot, count, out var item);
         if (refusal != ItemRefusal.None) return refusal;
         var place = new Vector3(Math.Clamp(feet.X, room.MinX, room.MaxX), feet.Y, Math.Clamp(feet.Z, room.MinZ, room.MaxZ));
         drop = new GroundDrop(_nextDropId++, item!, place, tick, room, playerId);
         _drops.Add(drop);
         return ItemRefusal.None;
+    }
+
+    /// <summary>True when <paramref name="playerId"/>'s own thrown drops lying in <paramref name="room"/> number <see cref="GroundLootTuning.MaxThrownDropsPerPlayer"/> already.</summary>
+    public bool AtThrowLimit(long playerId, GroundBounds room) =>
+        _drops.Count(d => d.ThrownBy == playerId && d.Room == room) >= Tuning.MaxThrownDropsPerPlayer;
+
+    /// <summary>
+    /// Lays a copy of <paramref name="item"/>, which stays where it is (a server's reserved bag slot, plan assumption 17), at
+    /// <paramref name="feet"/> (moved inside <paramref name="room"/>) as a drop thrown by <paramref name="playerId"/>, with
+    /// <see cref="DropFromInventory(long, Inventory, int, int, Vector3, GroundBounds, long, out GroundDrop?)"/>'s throw cap and
+    /// place rules. No inventory changes; the caller settles the drop with <see cref="Settle"/>.
+    /// </summary>
+    /// <exception cref="ArgumentException"><paramref name="feet"/> or <paramref name="room"/> isn't valid, or <paramref name="playerId"/> is below 1.</exception>
+    public ItemRefusal LayThrown(long playerId, ItemInstance item, Vector3 feet, GroundBounds room, long tick, out GroundDrop? drop)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        drop = null;
+        if (!float.IsFinite(feet.X) || !float.IsFinite(feet.Y) || !float.IsFinite(feet.Z)) throw new ArgumentException($"place {feet} must be finite", nameof(feet));
+        if (!room.IsValid) throw new ArgumentException($"room {room} must be finite with each min at most its max", nameof(room));
+        if (playerId < 1) throw new ArgumentOutOfRangeException(nameof(playerId), playerId, "player ids start at 1");
+        if (!Catalog.TryGet(item.DefinitionId, out _)) return ItemRefusal.UnknownItem;
+        if (AtThrowLimit(playerId, room)) return ItemRefusal.ThrowLimit;
+        var place = new Vector3(Math.Clamp(feet.X, room.MinX, room.MaxX), feet.Y, Math.Clamp(feet.Z, room.MinZ, room.MaxZ));
+        drop = new GroundDrop(_nextDropId++, item, place, tick, room, playerId);
+        _drops.Add(drop);
+        return ItemRefusal.None;
+    }
+
+    /// <summary>Takes drop <paramref name="dropId"/> off the floor without giving it to anyone. False when there is no such drop.</summary>
+    public bool Remove(long dropId)
+    {
+        var index = _drops.FindIndex(d => d.Id == dropId);
+        if (index < 0) return false;
+        _drops.RemoveAt(index);
+        return true;
     }
 
     /// <summary>Drops the whole item in <paramref name="slot"/>; see <see cref="DropFromInventory(long, Inventory, int, int, Vector3, GroundBounds, long, out GroundDrop?)"/>.</summary>
@@ -288,7 +330,8 @@ public sealed class GroundLoot
     /// material stack that fits only in part is taken in part: the part taken goes into the inventory (a new id where it lands in
     /// a new slot) and the rest stays as a smaller drop with the same id and place, open to later claims. A refused add always
     /// means "doesn't fit": the drop passes on. A claim that takes nothing is <see cref="ClaimResult.Full"/> when a drop in range
-    /// at the start of the tick didn't fit it, otherwise <see cref="ClaimResult.Nothing"/>. In M8 the server fills each claim's
+    /// at the start of the tick didn't fit it, otherwise <see cref="ClaimResult.Nothing"/>. A drop a claim's
+    /// <see cref="GroundClaim.CanTake"/> refuses is left out of everything that claim looks at. In M8 the server fills each claim's
     /// place and the tick from its own state, never from the client.
     /// </summary>
     /// <returns>One outcome per claim, in the order they settled.</returns>
@@ -315,7 +358,7 @@ public sealed class GroundLoot
             .Select(c => (
                 Claimant: c,
                 Distance: Nearest(c, _ => true) is { } d ? HorizontalDistanceSquared(c.Claim.Place, d.Place) : float.PositiveInfinity,
-                SawUnfit: _drops.Any(d => InRange(c.Claim.Place, d) && !c.Fits(d.Item))))
+                SawUnfit: _drops.Any(d => InRange(c.Claim.Place, d) && c.MayTake(d) && !c.Fits(d.Item))))
             .OrderBy(e => e.Distance)
             .ThenBy(e => e.Claimant.Claim.PlayerId)
             .ToList();
@@ -358,7 +401,7 @@ public sealed class GroundLoot
         var bestDistance = float.PositiveInfinity;
         foreach (var drop in _drops)
         {
-            if (!InRange(claimant.Claim.Place, drop) || !filter(drop) || !claimant.Fits(drop.Item)) continue;
+            if (!InRange(claimant.Claim.Place, drop) || !filter(drop) || !claimant.MayTake(drop) || !claimant.Fits(drop.Item)) continue;
             var distance = HorizontalDistanceSquared(claimant.Claim.Place, drop.Place);
             if (best is null || distance < bestDistance || (distance == bestDistance && drop.Id < best.Id))
                 (best, bestDistance) = (drop, distance);
@@ -372,6 +415,8 @@ public sealed class GroundLoot
         private readonly Dictionary<(string DefinitionId, Rarity Rarity), bool> _room = [];
 
         public GroundClaim Claim { get; } = claim;
+
+        public bool MayTake(GroundDrop drop) => Claim.CanTake?.Invoke(drop) != false;
 
         public bool Fits(ItemInstance item)
         {

@@ -71,6 +71,7 @@ public class PeerRegistryLeaveTests
         {
             [MessageKind.PoseReport] = PresenceChannels.Reports,
             [MessageKind.TownSnapshot] = PresenceChannels.Snapshots,
+            [MessageKind.EnemySnapshot] = RoomWire.SnapshotChannel,
         };
         MessageKind[] chat = [MessageKind.ChatSend, MessageKind.ChatLine, MessageKind.ChatRefused, MessageKind.ChatSetup];
         foreach (var type in MessageCatalog.Protocol.Types)
@@ -84,7 +85,7 @@ public class PeerRegistryLeaveTests
             Assert.Equal(PacketDelivery.Reliable, type.Delivery);
             Assert.Equal(chat.Contains(type.Kind) ? ChatWire.Channel : 0, type.Channel);
         }
-        Assert.Equal(3, new[] { PresenceChannels.Reports, PresenceChannels.Snapshots, ChatWire.Channel }.Distinct().Count());
+        Assert.Equal(4, new[] { PresenceChannels.Reports, PresenceChannels.Snapshots, ChatWire.Channel, RoomWire.SnapshotChannel }.Distinct().Count());
         Assert.NotEqual(0, ChatWire.Channel);
     }
 

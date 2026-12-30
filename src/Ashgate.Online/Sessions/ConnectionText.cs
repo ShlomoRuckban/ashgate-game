@@ -27,6 +27,7 @@ public static class ConnectionText
         DisconnectReason.ReturnedToTown => "You left the dungeon.",
         DisconnectReason.DungeonFailed => "The dungeon couldn't be started. Enter the world again.",
         DisconnectReason.HandoffNotFollowed => "You were sent to a dungeon but stayed in town. Enter the world again.",
+        DisconnectReason.Kicked => "A moderator removed you from the game.",
         DisconnectReason.ClientQuit => "Disconnected.",
         _ => "Disconnected by the server.",
     };

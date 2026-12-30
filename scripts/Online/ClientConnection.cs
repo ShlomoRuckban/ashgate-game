@@ -121,6 +121,12 @@ public partial class ClientConnection : Node
     /// <summary>The pose report numbers, counted again from 1 on each join (each server counts a player's reports from its join).</summary>
     public ReportSequence Reports { get; } = new();
 
+    /// <summary>
+    /// The dungeon this connection was last handed to, or null: the town's handoff at a start, or its answer to a join for a character
+    /// a dungeon holds (a relogin routed back there), which comes instead of a join result.
+    /// </summary>
+    public DungeonHandoffMessage? Handoff { get; private set; }
+
     /// <summary>The player's own item state as the server last sent it, or null.</summary>
     public ItemStateMessage? OwnItems { get; private set; }
 
@@ -287,6 +293,7 @@ public partial class ClientConnection : Node
         _pingSentUs.Clear();
         RoundTripMs = null;
         JoinResult = null;
+        Handoff = null;
         OwnItems = null;
         OwnSkills = null;
         ChatMaxChars = null;
@@ -635,8 +642,9 @@ public partial class ClientConnection : Node
             Close();
             SetStatus(ConnectionStatus.Failed, ConnectionText.CouldNotConnect);
         }
-        // A joined answer without the player's item or skill state is no answer: the game can't show the town without both.
-        else if (Status == ConnectionStatus.Connected && _joinSent && (JoinResult is null || (JoinResult.Joined && (OwnItems is null || OwnSkills is null)))
+        // A joined answer without the player's item or skill state is no answer: the game can't show the town without both. A handoff
+        // answers a join too (routed to the dungeon holding the character).
+        else if (Status == ConnectionStatus.Connected && _joinSent && Handoff is null && (JoinResult is null || (JoinResult.Joined && (OwnItems is null || OwnSkills is null)))
                  && Time.GetTicksMsec() - _joinSentMs > (ulong)JoinTimeoutMs)
         {
             GD.Print($"{Tag} no full answer to the join within {JoinTimeoutMs / 1000} s (answer {JoinResult is not null}, items {OwnItems is not null}, skills {OwnSkills is not null})");
@@ -775,6 +783,9 @@ public partial class ClientConnection : Node
                 break;
             case ChatSetupMessage setup:
                 ChatMaxChars = setup.MaxMessageChars;
+                break;
+            case DungeonHandoffMessage handoff:
+                Handoff = handoff;
                 break;
             case ConsoleSetupMessage console:
                 ConsoleCommands = [.. console.Commands];

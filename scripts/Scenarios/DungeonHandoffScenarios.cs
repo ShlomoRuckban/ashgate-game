@@ -162,8 +162,10 @@ public abstract class DungeonHandoffScenario : EnterWorldScenario
 /// At its end the town saves her, starts a dungeon process and, once it is ready, saves and lets her character go and hands her
 /// connection the dungeon's port and a token. Her own game follows it: it leaves the town, joins the dungeon with the token and
 /// loads the dungeon with her as the town held her (level 5, the EXP, the 5 stones), its rooms quiet (no run, nothing spawned, no
-/// boss prepared). A join of her account meanwhile is refused as in a dungeon. In the dungeon her split (through the windows' request path) goes
-/// through, its new stack taking an id from the dungeon's range; a drop is refused; a trade request, a trade answer and a trade action each get a "not in town" refusal. She walks and stops:
+/// boss prepared). A join of her account meanwhile is routed back to the dungeon with a fresh token (that connection doesn't
+/// follow it, so she plays on). In the dungeon her split (through the windows' request path) goes through, its new stack taking
+/// an id from the dungeon's range; a drop is refused; a trade request, a trade answer and a trade action each get a "not in town"
+/// refusal. She walks and stops:
 /// the dungeon process holds her pose where her game has her, her reports numbered again from the dungeon join with none stale, and
 /// the town and the dungeon process keep every loaded data file through a full garbage collection. She gains 3 EXP in
 /// the dungeon, which sends her back: it saves her and reports it, then says goodbye (returned to town), and her game joins the
@@ -217,9 +219,10 @@ public sealed class DungeonSoloHandoffScenario : DungeonHandoffScenario
                 && run.Rooms.All(room => room.Quiet && !room.SpawnedEnemies.Any() && !room.BossesPrepared))
             .Check(14, "the hop kept the chat log: the town's line is still there", ChatKeptTownLine);
         ConnectToTown(s, 15, "AnaEarly", c => _early = c);
-        Join(s, 16, () => _early!, FakeAccountService.TokenOf("ana"), () => Hero);
-        s.Check(17, "a join of her account while she is in the dungeon is refused as in a dungeon", _ => _early!.JoinResult is { Refusal: JoinRefusal.InDungeon })
-            .At(17, _ => _early!.QueueFree(), "close that connection");
+        s.Check(16, "a join of her account is sent while she is in the dungeon", _ => _early!.SendJoin(FakeAccountService.TokenOf("ana"), Hero))
+            .WaitUntil(16, "the town routes it back to the dungeon: its port and a fresh token, no join result", _ =>
+                _early!.Handoff is { Address: "" } h && h.Port == DungeonPort && h.Token != Handoff!.Token && _early.JoinResult is null, NetSeconds)
+            .At(17, _ => _early!.QueueFree(), "close that connection (it doesn't follow the handoff)");
         s.At(18, _ =>
             {
                 var player = PlayerController.Local!;

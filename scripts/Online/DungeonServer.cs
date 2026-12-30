@@ -31,6 +31,8 @@ namespace Ashgate.Online;
 /// player under its <c>Players</c>; each player's own client simulates its body and reports its pose, which
 /// <see cref="TownPresence"/> holds to the speed caps and sends the others in snapshots, as in town. Every chat line is a party line,
 /// routed by <see cref="DungeonChat"/> over the run's roster with the mutes it carries; party commands from the prompt are ignored.
+/// A player's Leave run (<see cref="LeaveRunMessage"/>), or the town's word that it left the party during the run
+/// (<see cref="DropPlayer"/>), sends it back to town; so does no input for a while after a clear (<see cref="DungeonPlayers.IdleReturnTicks"/>).
 /// </summary>
 public partial class DungeonServer : Node
 {
@@ -149,6 +151,7 @@ public partial class DungeonServer : Node
         _players = new DungeonPlayers(store, LootSession.Current, TownServer.Rules(), config.Instances, config.Save, log: line => GD.Print($"{Tag} {line}"))
         {
             EndTimeoutTicks = config.DungeonEndTimeoutTicks,
+            IdleReturnTicks = config.DungeonIdleReturnTicks,
         };
         _requests = new DungeonRequests(_players, config.Requests);
         _chat = new DungeonChat(_players, config.Chat);
@@ -323,6 +326,9 @@ public partial class DungeonServer : Node
             case TokenRequest request:
                 if (!_players!.TokenRequested(request.CharacterId, _tick)) GD.Print($"{Tag} no fresh token for character {request.CharacterId}: it isn't held here or is leaving");
                 break;
+            case DungeonSystemLine line:
+                foreach (var send in _chat!.FromTown(line)) Send(send.PeerId, send.Message);
+                break;
             case DropPlayer drop:
                 if (!_players!.Drop(drop.CharacterId, drop.Reason)) GD.Print($"{Tag} the town's drop of character {drop.CharacterId} ({drop.Reason}) changed nothing");
                 ApplyEvents();
@@ -436,9 +442,12 @@ public partial class DungeonServer : Node
     {
         var outcome = _registry!.Receive(id, packet, channel, delivery, _tick);
         Apply(id, outcome);
+        if (outcome.Message is PlayerRequestMessage or ChatSendMessage or LeaveRunMessage || outcome.Message is PoseReportMessage { Input.Active: true })
+            _players!.Input(id, _tick);
         if (outcome.Message is JoinDungeonMessage join) _players!.Join(id, join, _tick);
         else if (outcome.Message is PoseReportMessage report) OnPoseReport(id, report);
         else if (outcome.Message is PlayerRequestMessage request) Answer(id, request);
+        else if (outcome.Message is LeaveRunMessage) _players!.LeaveRun(id, _tick);
         else if (outcome.Message is ChatSendMessage line)
             foreach (var send in _chat!.Handle(id, line, _tick)) Send(send.PeerId, send.Message);
         else if (outcome.Message is TradeRequestMessage or TradeAnswerMessage or TradeActionMessage && _requests!.Trade(id, outcome.Message) is { } refused) Send(id, refused);

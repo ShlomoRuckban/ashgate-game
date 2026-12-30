@@ -24,6 +24,7 @@ internal static class JoinSamples
         new DungeonHandoffMessage("", 24651, Token),
         new DungeonHandoffMessage("dungeons.example.org", 1, Token),
         new JoinDungeonMessage(Character, Token),
+        new LeaveRunMessage(),
     ];
 
     public static IMessage[] Largest =>
@@ -32,5 +33,6 @@ internal static class JoinSamples
         new JoinResultMessage(JoinRefusal.None, long.MaxValue, Character, new string('n', JoinResultMessage.MaxNameBytes)),
         new DungeonHandoffMessage(new string('h', DungeonHandoffMessage.MaxAddressBytes), 65535, Token),
         new JoinDungeonMessage(Character, Token),
+        new LeaveRunMessage(),
     ];
 }

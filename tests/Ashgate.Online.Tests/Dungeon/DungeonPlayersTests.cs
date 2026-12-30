@@ -11,10 +11,11 @@ using Ashgate.Online.Tests.Storage;
 
 namespace Ashgate.Online.Tests.Dungeon;
 
-/// <summary>A dungeon process's players: the roster, the ready report, token joins, the way back and the no-show.</summary>
+/// <summary>A dungeon process's players: the roster, the ready report, token joins, the way back (Leave run, the party's leave, idling after a clear) and the no-show.</summary>
 public class DungeonPlayersTests
 {
     private const int TokenExpiry = 300;
+    private const int IdleReturn = 100;
 
     private sealed class World
     {
@@ -26,7 +27,7 @@ public class DungeonPlayersTests
             ulong seed = 70;
             Session = new ItemSession(new ItemCatalog([SaveWorld.Sword, SaveWorld.Ore]), () => ++seed);
             Players = new DungeonPlayers(gateReads ? Reads : Store, Session, SaveWorld.Rules, new InstanceLimits { TokenExpiryTicks = TokenExpiry }, secrets: new SeededSecrets(),
-                log: Log.Add) { EndTimeoutTicks = 600 };
+                log: Log.Add) { EndTimeoutTicks = 600, IdleReturnTicks = IdleReturn };
         }
 
         public MemoryCharacterStore Store { get; } = new();
@@ -351,7 +352,7 @@ public class DungeonPlayersTests
         var w = new World();
         var tokens = w.Ready();
         w.Join(5, w.Heroes[0], tokens[w.Heroes[0]]);
-        w.Players.RunEnded(w.Tick);
+        w.Players.RunEnded(w.Tick, RunOutcome.Failed);
 
         w.Step(598);
         Assert.False(w.Players.Players.First().Leaving);
@@ -561,4 +562,172 @@ public class DungeonPlayersTests
     [InlineData(60, true, 2, true)]
     public void A_done_dungeon_exits_once_the_link_and_every_game_connection_closed_or_the_flush_time_passed(long since, bool linkOpen, int connections, bool due) =>
         Assert.Equal(due, DungeonExit.Due(since, linkOpen, connections, 60));
+
+    [Fact]
+    public void Leave_run_sends_only_that_player_back_saved_reported_then_told_returned_to_town()
+    {
+        var w = new World(members: 2);
+        var tokens = w.Ready();
+        var leaver = w.Join(5, w.Heroes[0], tokens[w.Heroes[0]]);
+        var stayer = w.Join(6, w.Heroes[1], tokens[w.Heroes[1]]);
+        leaver.Player.Player.AddExp(25);
+        w.Link.Clear();
+
+        Assert.True(w.Players.LeaveRun(5, w.Tick));
+        Assert.False(w.Players.LeaveRun(5, w.Tick));
+        Assert.True(leaver.Player.Leaving);
+        w.StepUntil(() => w.Events.OfType<DungeonKick>().Any());
+
+        Assert.Equal([new PlayerSaved(w.Heroes[0])], w.Link);
+        Assert.Equal(new DungeonKick(5, DisconnectReason.ReturnedToTown), Assert.Single(w.Events.OfType<DungeonKick>()));
+        Assert.Equal(leaver.Player.Player.Level.Exp, w.Store.Stored(w.Heroes[0])!.Value.Character.Xp);
+        // The party carries on: the other player stays in the run, and the dungeon with it.
+        Assert.False(stayer.Player.Leaving);
+        Assert.Same(stayer.Player, Assert.Single(w.Players.Players));
+        Assert.False(w.Players.Done);
+    }
+
+    [Fact]
+    public void Leave_run_from_a_connection_with_no_player_here_does_nothing()
+    {
+        var w = new World();
+        var tokens = w.Ready();
+        w.Join(5, w.Heroes[0], tokens[w.Heroes[0]]);
+
+        Assert.False(w.Players.LeaveRun(9, w.Tick));
+
+        Assert.False(w.Players.Players.Single().Leaving);
+    }
+
+    [Fact]
+    public void The_towns_drop_for_a_party_leave_sends_the_player_back_and_an_unknown_drop_reason_changes_nothing()
+    {
+        var w = new World(members: 2);
+        var tokens = w.Ready();
+        var dropped = w.Join(5, w.Heroes[0], tokens[w.Heroes[0]]);
+        var other = w.Join(6, w.Heroes[1], tokens[w.Heroes[1]]);
+
+        Assert.False(w.Players.Drop(w.Heroes[1], (DropReason)99));
+        Assert.False(w.Players.Drop(Guid.NewGuid(), DropReason.PartyLeft));
+        Assert.True(w.Players.Drop(w.Heroes[0], DropReason.PartyLeft));
+        Assert.False(w.Players.Drop(w.Heroes[0], DropReason.PartyLeft));
+        w.StepUntil(() => w.Events.OfType<DungeonKick>().Any());
+
+        Assert.Equal(new DungeonKick(5, DisconnectReason.ReturnedToTown), Assert.Single(w.Events.OfType<DungeonKick>()));
+        Assert.True(dropped.Player.Leaving);
+        Assert.False(other.Player.Leaving);
+    }
+
+    [Fact]
+    public void A_party_leave_before_the_join_lets_the_character_go_at_once_and_its_join_is_refused_back_to_town_unread()
+    {
+        var w = new World(members: 2);
+        var tokens = w.Ready();
+        w.Join(5, w.Heroes[0], tokens[w.Heroes[0]]);
+        w.Link.Clear();
+
+        Assert.True(w.Players.Drop(w.Heroes[1], DropReason.PartyLeft));
+        Assert.False(w.Players.Drop(w.Heroes[1], DropReason.PartyLeft));
+        w.Take();
+        Assert.Equal([new PlayerSaved(w.Heroes[1])], w.Link);
+
+        w.Players.Join(6, new JoinDungeonMessage(w.Heroes[1], tokens[w.Heroes[1]]), w.Tick);
+        w.Step(3);
+
+        var refused = Assert.Single(w.Events.OfType<DungeonJoinRefused>());
+        Assert.Equal((6, JoinRefusal.BackToTown), (refused.PeerId, refused.Refusal));
+        Assert.DoesNotContain(w.Store.Log, e => e.Id == w.Heroes[1] && e.Call == StoreCall.GetCharacter);
+        Assert.DoesNotContain(w.Players.Players, p => p.CharacterId == w.Heroes[1]);
+        Assert.Equal([new PlayerSaved(w.Heroes[1])], w.Link);
+        Assert.False(w.Players.Done);
+    }
+
+    [Fact]
+    public void A_party_leave_while_the_join_is_read_refuses_it_back_to_town_once_read_and_lets_the_character_go_unloaded()
+    {
+        var w = new World();
+        var tokens = w.Ready();
+        var hero = w.Heroes[0];
+        w.Link.Clear();
+        w.Players.Join(5, new JoinDungeonMessage(hero, tokens[hero]), w.Tick);
+
+        Assert.True(w.Players.Drop(hero, DropReason.PartyLeft));
+        Assert.False(w.Players.Drop(hero, DropReason.PartyLeft));
+        w.Take();
+        // Held until its read is back: the dungeon reads only characters it holds.
+        Assert.Empty(w.Link);
+        w.StepUntil(() => w.Players.Done);
+
+        var refused = Assert.Single(w.Events.OfType<DungeonJoinRefused>());
+        Assert.Equal((5, JoinRefusal.BackToTown), (refused.PeerId, refused.Refusal));
+        Assert.Empty(w.Events.OfType<DungeonJoined>());
+        Assert.Empty(w.Players.Players);
+        Assert.False(w.Players.Saves.IsHeld(hero));
+        Assert.Equal([new PlayerSaved(hero), new ShuttingDown(ShutdownReason.RunOver)], w.Link);
+    }
+
+    [Fact]
+    public void After_a_clear_a_player_with_no_input_for_the_idle_time_is_returned_to_town_counted_from_the_clear_or_its_last_input()
+    {
+        var w = new World(members: 2);
+        var tokens = w.Ready();
+        var idle = w.Join(5, w.Heroes[0], tokens[w.Heroes[0]]);
+        var busy = w.Join(6, w.Heroes[1], tokens[w.Heroes[1]]);
+
+        // Before the clear nobody is returned for idling, however long.
+        w.Step(IdleReturn * 2);
+        Assert.False(idle.Player.Leaving);
+
+        w.Players.RunEnded(w.Tick, RunOutcome.Cleared);
+        w.Step(IdleReturn / 2);
+        w.Players.Input(6, w.Tick);
+        w.Step(IdleReturn / 2 - 1);
+        Assert.False(idle.Player.Leaving);
+        w.Step();
+        Assert.True(idle.Player.Leaving);
+        Assert.False(busy.Player.Leaving);
+        Assert.Contains(w.Log, l => l.Contains($"player {idle.Player.PlayerId} had no input for {IdleReturn} ticks after the clear", StringComparison.Ordinal));
+
+        w.Step(IdleReturn / 2 - 1);
+        Assert.False(busy.Player.Leaving);
+        w.Step();
+        Assert.True(busy.Player.Leaving);
+        w.StepUntil(() => w.Players.Done);
+        Assert.Equal([new DungeonKick(5, DisconnectReason.ReturnedToTown), new DungeonKick(6, DisconnectReason.ReturnedToTown)], w.Events.OfType<DungeonKick>());
+    }
+
+    [Fact]
+    public void A_relogin_takeover_after_a_clear_counts_as_input_so_the_idle_time_starts_again_from_it()
+    {
+        var w = new World();
+        var tokens = w.Ready();
+        var hero = w.Heroes[0];
+        var first = w.Join(5, hero, tokens[hero]);
+        w.Players.RunEnded(w.Tick, RunOutcome.Cleared);
+        w.Step(IdleReturn - 2);
+        Assert.True(w.Players.TokenRequested(hero, w.Tick));
+        w.Take();
+        var fresh = Assert.Single(w.Link.OfType<TokenIssued>());
+
+        var again = w.Join(6, hero, fresh.Token!);
+        Assert.True(again.Resumed);
+
+        w.Step(IdleReturn - 1);
+        Assert.False(first.Player.Leaving);
+        w.Step();
+        Assert.True(first.Player.Leaving);
+    }
+
+    [Fact]
+    public void After_a_failed_run_nobody_is_returned_for_idling()
+    {
+        var w = new World();
+        var tokens = w.Ready();
+        var player = w.Join(5, w.Heroes[0], tokens[w.Heroes[0]]);
+
+        w.Players.RunEnded(w.Tick, RunOutcome.Failed);
+        w.Step(IdleReturn * 3);
+
+        Assert.False(player.Player.Leaving);
+    }
 }

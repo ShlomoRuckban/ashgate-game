@@ -45,6 +45,9 @@ public sealed class TownParties
     /// <summary>The dungeon starts: the archway, the freeze, the countdown and the launch's saves.</summary>
     public TownStarts Starts { get; }
 
+    /// <summary>A player left its party, with the reason (the dungeons send a member who left or was removed during a run back to town).</summary>
+    public Action<long, PartyReason>? MemberLeft { get; set; }
+
     /// <summary>
     /// <paramref name="playerId"/>'s server pose is in the archway's trigger or not: walking in opens the ready check, and a player
     /// who may not open one is told why with a system line.
@@ -180,6 +183,38 @@ public sealed class TownParties
         _sends.Insert(at, new TownChatSend(peerId, new PartyCommandResultMessage(message.Sequence, message.Command, refusal)));
     }
 
+    /// <summary>
+    /// A party command a roster player typed in its dungeon (<see cref="Instances.DungeonPartyCommand"/>, plan assumption 6): <c>/leave</c>,
+    /// or the leader's <c>/remove</c> with the name looked up among the party, run as in town. Returns the player's answer: the
+    /// refusal's text, or what the command did; a command that throws is logged and answered as failed.
+    /// </summary>
+    public string CommandFromDungeon(long playerId, PartyCommand command, string targetName, long tick)
+    {
+        var party = Registry.PartyIdOf(playerId);
+        var target = command == PartyCommand.Remove && party != 0 ? Registry.Roster(party).FirstOrDefault(id => NameMatches(id, targetName)) : 0;
+        PartyRefusal refusal;
+        try
+        {
+            refusal = command switch
+            {
+                PartyCommand.Leave => Registry.Leave(playerId, tick),
+                PartyCommand.Remove => Registry.Remove(playerId, target, tick),
+                _ => PartyRefusal.Failed,
+            };
+            Drain(tick);
+        }
+        catch (Exception e)
+        {
+            _log?.Invoke($"party command {command} from player {playerId} in a dungeon failed: {e.GetType().Name}: {e.Message}");
+            refusal = PartyRefusal.Failed;
+        }
+        if (refusal != PartyRefusal.None) return PartyText.Refusal(refusal);
+        var left = command == PartyCommand.Leave
+            ? new PartyNoticeMessage(PartyEventKind.Left, PartyReason.Left, playerId, "", 0, "", 0)
+            : new PartyNoticeMessage(PartyEventKind.Left, PartyReason.Removed, target, NameOf(target), 0, "", 0);
+        return PartyText.Notice(left, playerId) ?? PartyText.CommandFailed;
+    }
+
     private PartyRefusal Apply(long player, PartyCommand command, long target, long tick) => command switch
     {
         // An invite to a player who isn't in town here (or doesn't exist) is refused like one in a dungeon.
@@ -289,6 +324,7 @@ public sealed class TownParties
                     Notify(e, [.. Registry.Roster(e.PartyId)]);
                     break;
                 case PartyEventKind.Left:
+                    MemberLeft?.Invoke(e.Player, e.Reason);
                     changed.Add(e.Player);
                     changed.AddRange(Registry.Roster(e.PartyId));
                     Notify(e, [e.Player, .. Registry.Roster(e.PartyId)]);

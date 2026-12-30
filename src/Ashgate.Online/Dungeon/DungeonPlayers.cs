@@ -46,6 +46,8 @@ public sealed class DungeonPlayer
     public int? PeerId { get; internal set; }
     /// <summary>Leaving: frozen, its last save out; <see cref="PlayerSaved"/> follows once it settled.</summary>
     public bool Leaving { get; internal set; }
+    /// <summary>The dungeon tick of its last input (<see cref="DungeonPlayers.Input"/>), from its join on.</summary>
+    public long LastInputTick { get; internal set; }
     /// <summary>
     /// Made to leave by the dungeon (not a drop): the goodbye its connection hears once it is saved, <see cref="DisconnectReason.ReturnedToTown"/>
     /// for a send back or the run's end, <see cref="DisconnectReason.ServerShutdown"/> when the dungeon closes because the town stops or is gone,
@@ -63,12 +65,14 @@ public sealed class DungeonPlayer
 /// loaded under a new player id by the same rules as the town (<see cref="CharacterSaves.TryLoad"/>, one <see cref="ServerPlayer"/>
 /// from the record and the session's generator). The town may ask for a fresh token for a roster character (<see cref="TokenRequested"/>,
 /// a relogin it routed here); a join with it for a player already in the dungeon takes it over from its older connection with no
-/// read (<see cref="DungeonJoined.Resumed"/>). A player leaves when the dungeon sends it back (<see cref="SendBack"/>), when the town
-/// drops it (<see cref="Drop"/>: a same-account join elsewhere, a kick), when its
-/// connection ends (a drop counts as leaving until M8.5d's reconnect window), when the run's end timeout ran out, or when the town
-/// stops: it is frozen and its last save goes out; once that settled the dungeon reports <see cref="PlayerSaved"/>, takes the
+/// read (<see cref="DungeonJoined.Resumed"/>), its idle time starting again. A player leaves when the dungeon sends it back: its Leave run
+/// (<see cref="LeaveRun"/>), the party's leave or removal (<see cref="Drop"/>), no input for <see cref="IdleReturnTicks"/> after a
+/// clear, or a test routine (<see cref="SendBack"/>); when the town drops it (<see cref="Drop"/>: a same-account join elsewhere, a
+/// kick); when its connection ends (a drop counts as leaving until M8.5d2's reconnect window); when the run's end timeout ran out;
+/// or when the town stops: it is frozen and its last save goes out; once that settled the dungeon reports <see cref="PlayerSaved"/>, takes the
 /// character off its roster (<see cref="JoinTokens.Remove"/>) and only then ends a sent-back player's connection. A roster
-/// character whose token ran out unused is let go unloaded and reported saved (the store holds the town's save). A character
+/// character whose token ran out unused, or that left the party before it was loaded (<see cref="Drop"/>), is let go unloaded and
+/// reported saved (the store holds the town's save). A character
 /// whose writes stopped is never reported saved. Once no roster character is left (or only ones that can't be saved) the dungeon
 /// reports <see cref="ShuttingDown"/>, after every <see cref="PlayerSaved"/>, and is <see cref="Done"/>. Driven from the main
 /// thread by <see cref="Update"/>; store calls may complete on any thread. Cost: one pass over the roster per tick (at most
@@ -90,6 +94,8 @@ public sealed class DungeonPlayers
     // Roster characters off the roster now: saved and let go, or never joined.
     private readonly HashSet<Guid> _released = [];
     private readonly HashSet<Guid> _unsavable = [];
+    // Roster characters the party's leave or removal reached before they were loaded: never loaded here, sent back at their join.
+    private readonly HashSet<Guid> _leftBeforeJoin = [];
     private JoinTokens? _tokens;
     private RosterMessage? _roster;
     private long _lastRange;
@@ -98,6 +104,7 @@ public sealed class DungeonPlayers
     private long _nextPlayerId = 1;
     private long _tick;
     private long? _runEndedTick;
+    private long? _clearedTick;
     private bool _closing;
 
     public DungeonPlayers(ICharacterStore store, ItemSession session, CharacterRules rules, InstanceLimits? limits = null, SaveTuning? tuning = null,
@@ -125,6 +132,11 @@ public sealed class DungeonPlayers
     public int EndTimeoutTicks { get; init; } = DefaultEndTimeoutTicks;
 
     public const int DefaultEndTimeoutTicks = 10 * 60 * 60;
+
+    /// <summary>Ticks without input after a clear before a player is returned to town (plan assumption 6: 2 minutes, estimate).</summary>
+    public int IdleReturnTicks { get; init; } = DefaultIdleReturnTicks;
+
+    public const int DefaultIdleReturnTicks = 2 * 60 * 60;
 
     /// <summary>The players in the dungeon now, leaving ones included.</summary>
     public IReadOnlyCollection<DungeonPlayer> Players => _players.Values;
@@ -166,6 +178,11 @@ public sealed class DungeonPlayers
             Refuse(peerId, _closing ? JoinRefusal.ServerStopping : JoinRefusal.ServerStarting, "the dungeon isn't taking joins");
             return;
         }
+        if (_leftBeforeJoin.Contains(join.CharacterId))
+        {
+            Refuse(peerId, JoinRefusal.BackToTown, $"character {join.CharacterId} left the party before it joined");
+            return;
+        }
         var check = _tokens.TryJoin(join.CharacterId, join.Token, tick);
         if (check != JoinCheck.Accepted)
         {
@@ -175,7 +192,7 @@ public sealed class DungeonPlayers
         var id = join.CharacterId;
         if (_players.TryGetValue(id, out var held))
         {
-            Resume(peerId, held);
+            Resume(peerId, held, tick);
             return;
         }
         // The newest join wins: an older connection's read for the character is dropped, so the character is loaded once.
@@ -189,7 +206,7 @@ public sealed class DungeonPlayers
 
     // A relogin (the town routed it here with a fresh token): the player goes on with the new connection from its in-memory record,
     // and the older connection, if any, is told why and ended. A leaving player's save is out: it goes back to the town as stored.
-    private void Resume(int peerId, DungeonPlayer player)
+    private void Resume(int peerId, DungeonPlayer player, long tick)
     {
         if (player.Leaving)
         {
@@ -199,6 +216,8 @@ public sealed class DungeonPlayers
         if (player.PeerId is { } old) Kick(player, old, DisconnectReason.ReplacedByNewerJoin);
         player.PeerId = peerId;
         _byPeer[peerId] = player;
+        // The relogin counts as input, so the idle return after a clear can't send the player back right after it resumed.
+        player.LastInputTick = tick;
         Log($"peer {peerId} plays character {player.CharacterId} as player {player.PlayerId} again (resumed, nothing read)");
         _events.Add(new DungeonJoined(peerId, player, new JoinResultMessage(JoinRefusal.None, player.PlayerId, player.CharacterId, player.Record.Name),
             PlayerStateMessages.Items(player.Player), PlayerStateMessages.Skills(player.Player), Resumed: true));
@@ -221,13 +240,33 @@ public sealed class DungeonPlayers
     }
 
     /// <summary>
-    /// The town asks the dungeon to save and let a player go (<see cref="DropPlayer"/>): its account joined with another character
-    /// (<see cref="DropReason.SameAccountJoin"/>), or a Moderator kicked it (<see cref="DropReason.Kicked"/>). Its connection hears why
-    /// once it is saved. A roster character not loaded here is let go at once. False when nothing was done (not held, or already leaving).
+    /// The town asks the dungeon to let a player go (<see cref="DropPlayer"/>). The party's leave or removal during the run
+    /// (<see cref="DropReason.PartyLeft"/>) sends a loaded player back as a Leave run. A roster character not loaded yet never is: with
+    /// its token unused it is let go unloaded at once (the store holds the town's save), with its read under way once the read is back;
+    /// either way its join is refused <see cref="JoinRefusal.BackToTown"/>. Its account's join with another character
+    /// (<see cref="DropReason.SameAccountJoin"/>) or a Moderator's kick (<see cref="DropReason.Kicked"/>) saves and lets a loaded player
+    /// go, its connection hearing why once it is saved; a roster character not loaded here is let go at once, its read dropped. False
+    /// when nothing was done (not held, or already leaving).
     /// </summary>
-    public bool Drop(Guid characterId, DropReason reason)
+    public bool Drop(Guid characterId, DropReason reason) => reason switch
     {
-        if (reason is not (DropReason.SameAccountJoin or DropReason.Kicked) || _released.Contains(characterId) || _tokens?.OnRoster(characterId) != true) return false;
+        DropReason.PartyLeft => PartyLeft(characterId),
+        DropReason.SameAccountJoin or DropReason.Kicked => LetGo(characterId, reason),
+        _ => false,
+    };
+
+    private bool PartyLeft(Guid characterId)
+    {
+        if (_players.TryGetValue(characterId, out var player)) return !player.Leaving && SendBack(player, "left the party during the run");
+        if (_tokens?.OnRoster(characterId) != true || _released.Contains(characterId) || !_leftBeforeJoin.Add(characterId)) return false;
+        Log($"character {characterId} left the party before it joined");
+        if (!_loading.Values.Any(l => l.Character == characterId)) LetGoUnloaded(characterId, "it left the party before it joined");
+        return true;
+    }
+
+    private bool LetGo(Guid characterId, DropReason reason)
+    {
+        if (_released.Contains(characterId) || _tokens?.OnRoster(characterId) != true) return false;
         var why = reason == DropReason.Kicked ? "kicked" : "its account joined with another character";
         if (_players.TryGetValue(characterId, out var player))
         {
@@ -253,13 +292,28 @@ public sealed class DungeonPlayers
     }
 
     /// <summary>
-    /// The dungeon sends the player back to the town (until M8.5d's Leave run, a test routine): frozen, saved, then
+    /// The dungeon sends the player back to the town (a test routine standing in for the run's Return): frozen, saved, then
     /// <see cref="PlayerSaved"/> and the goodbye. False unless it is in the dungeon and not leaving.
     /// </summary>
-    public bool SendBack(long playerId)
+    public bool SendBack(long playerId) => Find(playerId) is { Leaving: false } player && SendBack(player, "sent back");
+
+    /// <summary><paramref name="peerId"/>'s player used Leave run: sent back as <see cref="SendBack(long)"/>. False unless the connection plays a player here that isn't leaving.</summary>
+    public bool LeaveRun(int peerId, long tick)
     {
-        if (Find(playerId) is not { Leaving: false } player) return false;
+        _tick = tick;
+        return PlayerOf(peerId) is { Leaving: false } player && player.PeerId == peerId && SendBack(player, "used Leave run");
+    }
+
+    /// <summary>Input from <paramref name="peerId"/>'s player (a pose that changed, a request, a chat line): its idle time starts again.</summary>
+    public void Input(int peerId, long tick)
+    {
+        if (PlayerOf(peerId) is { } player && tick > player.LastInputTick) player.LastInputTick = tick;
+    }
+
+    private bool SendBack(DungeonPlayer player, string why)
+    {
         player.Goodbye = DisconnectReason.ReturnedToTown;
+        Log($"player {player.PlayerId} {why}");
         Depart(player);
         return true;
     }
@@ -274,8 +328,16 @@ public sealed class DungeonPlayers
         Depart(player);
     }
 
-    /// <summary>The run ended (cleared or failed); after <see cref="EndTimeoutTicks"/> everyone still in is saved and the dungeon closes.</summary>
-    public void RunEnded(long tick) => _runEndedTick ??= tick;
+    /// <summary>
+    /// The run ended (cleared or failed); after <see cref="EndTimeoutTicks"/> everyone still in is saved and the dungeon closes. After a
+    /// clear, a connected player with no input for <see cref="IdleReturnTicks"/> (counted from the clear at the earliest) is sent back.
+    /// </summary>
+    public void RunEnded(long tick, RunOutcome outcome)
+    {
+        if (_runEndedTick is not null) return;
+        _runEndedTick = tick;
+        if (outcome == RunOutcome.Cleared) _clearedTick = tick;
+    }
 
     /// <summary>
     /// The dungeon closes: everyone still in is saved and let go first. Each connection then hears <see cref="DisconnectReason.ReturnedToTown"/>
@@ -320,6 +382,9 @@ public sealed class DungeonPlayers
                 if (_tokens.ExpiresAt(id) is null || tick >= _tokens.ExpiresAt(id)) LetGoUnloaded(id, "its join token ran out unused");
             }
         }
+        if (_clearedTick is { } cleared)
+            foreach (var player in _players.Values.Where(p => p is { Leaving: false, PeerId: not null } && tick - Math.Max(p.LastInputTick, cleared) >= IdleReturnTicks).ToList())
+                SendBack(player, $"had no input for {IdleReturnTicks} ticks after the clear");
         if (_runEndedTick is { } ended && tick - ended >= EndTimeoutTicks) Close("the run's end timeout ran out", backToTown: true);
         CheckDone();
     }
@@ -373,6 +438,12 @@ public sealed class DungeonPlayers
 
     private void Loaded(int peer, Guid id, Task<CharacterReadOutcome> task)
     {
+        if (_leftBeforeJoin.Contains(id))
+        {
+            Refuse(peer, JoinRefusal.BackToTown, $"character {id} left the party while its join was read");
+            LetGoUnloaded(id, "it left the party before it joined");
+            return;
+        }
         if (!task.IsCompletedSuccessfully || task.Result.Reads is not { } reads)
         {
             var why = task.IsCompletedSuccessfully ? task.Result.Message : task.Exception?.InnerException?.Message ?? "cancelled";
@@ -409,7 +480,7 @@ public sealed class DungeonPlayers
             return;
         }
         var server = new ServerPlayer(record.Items, record.Progress, record.Tree, record.Skillbar, _session.EnhancementOf(playerId));
-        var player = new DungeonPlayer(record, server, peer);
+        var player = new DungeonPlayer(record, server, peer) { LastInputTick = _tick };
         _players[id] = player;
         _byPeer[peer] = player;
         Log($"peer {peer} plays character {id} as player {playerId}");

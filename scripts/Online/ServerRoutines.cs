@@ -63,6 +63,20 @@ public static class ServerRoutines
                 var (connected, closing) = server.TransportCounts;
                 return $"{server.Registry?.Count ?? 0} {connected} {closing}";
             },
+            // "goodbye_force_close <peer> <reason>": forgets the peer, sends it that goodbye and force-closes it in the same tick; answers "sent".
+            ["goodbye_force_close"] = (server, args) =>
+            {
+                if (args.Length != 2 || !int.TryParse(args[0], out var peer) || !Enum.TryParse<DisconnectReason>(args[1], ignoreCase: false, out var reason)
+                    || !Enum.IsDefined(reason))
+                    throw new ArgumentException("expected <peer id> <disconnect reason>");
+                return server.GoodbyeAndForceCloseForTest(peer, reason) ? "sent" : throw new ArgumentException($"peer {peer} isn't held");
+            },
+            // "goodbye_clock <peer>": when the peer's goodbye was read, in microseconds of the PC's shared clock, or "none".
+            ["goodbye_clock"] = (server, args) =>
+            {
+                if (args.Length != 1 || !int.TryParse(args[0], out var peer)) throw new ArgumentException("expected <peer id>");
+                return server.GoodbyeHeardUs.TryGetValue(peer, out var us) ? us.ToString(System.Globalization.CultureInfo.InvariantCulture) : "none";
+            },
             // "seed <account> <token> <name> <level> <items> [<skills> [<bar> [<extra> [<chests>]]]]": stores a Warrior at <level>
             // holding the first <items> gear items of the loaded data, owned by a new account whose session is <token>; answers
             // "<account id> <character id>". <skills> is "id:rank,..." stored as given (a row the load keeps as stored included),

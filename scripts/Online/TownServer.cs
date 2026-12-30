@@ -13,6 +13,9 @@ using Ashgate.Online.Presence;
 using Ashgate.Online.Protocol;
 using Ashgate.Online.Sessions;
 using Ashgate.Online.Storage;
+#if DEBUG
+using Ashgate.Online.Testing;
+#endif
 using Ashgate.Online.Town;
 using Ashgate.Skills;
 using Godot;
@@ -79,6 +82,7 @@ public partial class TownServer : Node
     // Ids ENet holds a connection for (its signals, minus force-closes): the glue never asks ENet about any other.
     private readonly HashSet<int> _connected = [];
     private readonly HashSet<int> _closing = [];
+    private ForcedCloses? _forced;
 
     public const int MaxWarnedDataVersions = DataRefusalWarnings.DefaultMaxPerWindow;
 
@@ -103,6 +107,22 @@ public partial class TownServer : Node
 
     /// <summary>Test only: ENet's peer for connection <paramref name="id"/> (its statistics), or null.</summary>
     public ENetPacketPeer? EnetPeerForTest(int id) => _connected.Contains(id) ? _peer?.GetPeer(id) : null;
+
+    /// <summary>Test only: when each peer's goodbye was read, on the clock every process of the PC shares (<see cref="MachineClock"/>).</summary>
+    public Dictionary<int, long> GoodbyeHeardUs { get; } = [];
+
+    /// <summary>
+    /// Test only: forgets peer <paramref name="id"/>, sends it a <paramref name="reason"/> goodbye and force-closes it, all in this
+    /// tick (what a kick that forces the close does); false when the registry doesn't hold it.
+    /// </summary>
+    public bool GoodbyeAndForceCloseForTest(int id, DisconnectReason reason)
+    {
+        if (_registry?.StateOf(id) is null || !_connected.Contains(id)) return false;
+        if (_registry.Remove(id) == PeerState.Joined) _connections!.Line($"peer {id} left (kicked by a test routine)", _tick);
+        Send(id, new Disconnect(reason, ""));
+        ForceClose(id);
+        return true;
+    }
 #endif
 
     // Disconnects seen during a poll are applied after that poll's packets, so a goodbye queued before the drop is read.
@@ -312,6 +332,7 @@ public partial class TownServer : Node
         _log = new RefusedPacketLog(line => GD.Print($"{Tag} {line}"));
         _registry = new PeerRegistry(config.Limits, DataVersion.Current, _log);
         _connections = new ConnectionLog(line => GD.Print($"{Tag} {line}"), _registry.Limits.ConnectionLogLines);
+        _forced = new ForcedCloses(_registry.Limits.LeavingTimeoutTicks);
         GD.Print($"{Tag} {LimitsLine(_registry.Limits)}");
 
         // Kept only once it listens: _ExitTree then disconnects only signals that were connected.
@@ -371,6 +392,7 @@ public partial class TownServer : Node
                 CloseLater(expiry.PeerId);
             }
         }
+        foreach (var id in _forced!.Due(_tick)) ForceCloseNow(id);
         _log!.Flush(_tick);
         _connections!.Flush(_tick);
         _commands!.Flush(_tick);
@@ -609,6 +631,7 @@ public partial class TownServer : Node
     private void OnPeerConnected(long id)
     {
         _connected.Add((int)id);
+        _forced!.Forget((int)id);
         EnetTransport.KeepSendingAll(_peer!.GetPeer((int)id));
         EnetTransport.DropWhenSilent(_peer.GetPeer((int)id), Config!.DeadConnectionTimeoutMs);
         var outcome = _registry!.Connect((int)id, _tick, AddressOf((int)id));
@@ -629,6 +652,7 @@ public partial class TownServer : Node
     {
         if (_connected.Contains(id)) return; // reconnected with the same id in the same poll
         _closing.Remove(id);
+        _forced!.Forget(id);
         if (_registry!.Remove(id) == PeerState.Joined) _connections!.Line($"peer {id} left (connection closed)", _tick);
         _joins!.Leave(id, _tick);
     }
@@ -638,7 +662,13 @@ public partial class TownServer : Node
         // A peer refused at the limit isn't held; its packets until the close are expected, not counted.
         if (_closing.Contains(id) && _registry!.StateOf(id) is null) return;
         var outcome = _registry!.Receive(id, packet, channel, delivery, _tick);
-        if (outcome.Message is Disconnect) _connections!.Line($"peer {id} left (said goodbye)", _tick);
+        if (outcome.Message is Disconnect)
+        {
+            _connections!.Line($"peer {id} left (said goodbye)", _tick);
+#if DEBUG
+            GoodbyeHeardUs[id] = MachineClock.NowUs();
+#endif
+        }
         Apply(id, outcome);
         if (outcome.Message is JoinTownMessage join)
         {
@@ -853,6 +883,7 @@ public partial class TownServer : Node
         }
         _peer!.SetTargetPeer(id);
         EnetTransport.Put(_peer, bytes, type);
+        if (message is Protocol.Disconnect or HelloRefused) _forced!.GoodbyeSent(id, _tick);
     }
 
     /// <summary>Closes after the queued packets (a refusal or goodbye) are sent.</summary>
@@ -863,12 +894,27 @@ public partial class TownServer : Node
     }
 
     /// <summary>
-    /// Drops a connection the registry already forgot, freeing its ENet slot at once. No disconnect signal follows: Godot 4.8's
-    /// forced <c>disconnect_peer</c> erases the peer, and its later disconnect event is skipped for a peer it no longer holds.
+    /// Drops a connection the registry already forgot, freeing its ENet slot at once, unless the peer heard a goodbye within the
+    /// leaving timeout (<see cref="ForcedCloses"/>): then it closes after the goodbye and is forced only once that time passed.
     /// </summary>
     private void ForceClose(int id)
     {
         _joins!.Leave(id, _tick);
+        if (_connected.Contains(id) && !_forced!.CloseNow(id, _tick))
+        {
+            _closing.Remove(id);
+            CloseLater(id);
+            return;
+        }
+        ForceCloseNow(id);
+    }
+
+    /// <summary>
+    /// No disconnect signal follows: Godot 4.8's forced <c>disconnect_peer</c> erases the peer, and its later disconnect event is
+    /// skipped for a peer it no longer holds.
+    /// </summary>
+    private void ForceCloseNow(int id)
+    {
         _closing.Remove(id);
         if (!_connected.Remove(id)) return;
         _connections!.Line($"peer {id} {ForceClosedLine}", _tick);

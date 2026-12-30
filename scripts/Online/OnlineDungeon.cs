@@ -23,13 +23,13 @@ public partial class OnlineDungeon : Node
         if (connection.Goodbye is { Reason: DisconnectReason.ReturnedToTown })
         {
             GD.Print("[world] the dungeon sent the player back to town");
-            WorldTravel.ToTown(tree);
+            WorldTravel.ToTown(tree, chosen: true);
             return;
         }
         if (connection is { Goodbye: null, Status: ConnectionStatus.Lost })
         {
             GD.Print("[world] the connection to the dungeon was lost without a goodbye; returning to town");
-            WorldTravel.ToTown(tree);
+            WorldTravel.ToTown(tree, chosen: false);
             return;
         }
         WorldEntry.Leave(tree, connection.StatusText.Length > 0 ? connection.StatusText : ConnectionText.Lost, logout: false);

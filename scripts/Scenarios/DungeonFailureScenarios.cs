@@ -2,8 +2,11 @@
 using System;
 using System.Linq;
 using System.Text.RegularExpressions;
+using Ashgate.Controls;
+using Ashgate.Login;
 using Ashgate.Online;
 using Ashgate.Online.Chat;
+using Ashgate.Online.Parties;
 using Ashgate.Online.Protocol;
 using Ashgate.Online.Town;
 using Ashgate.Testing;
@@ -118,6 +121,90 @@ public sealed class DungeonProcessHungScenario : DungeonHandoffScenario
         WaitRoutine(s, 22, () => $"store_log {Hero}", r => Regex.IsMatch(Calls(r), "^RRRW+RRRRRR$"), "the store log: no write after the dungeon's reads, then the town's reads");
         WaitRoutine(s, 22, () => "instances", r => r == "ok 0", "the town holds no instance any more");
         s.End(23);
+    }
+}
+
+/// <summary>
+/// Ana starts a run alone and presses Leave run as soon as she is in the dungeon, three times in a row, with the default travel
+/// settle time: each trip was the player's own choice (the town's handoff, the dungeon's goodbye), so none counts against the
+/// travels' leg limit. Each start enters the dungeon, each Leave run brings her back to town, and the login screen never comes up.
+/// </summary>
+public sealed class TravelLegsQuickRunsScenario : EnterWorldScenario
+{
+    private const int Runs = 3;
+    private int _firstPort;
+
+    public override string Name => "travel_legs_quick_runs";
+
+    private static bool InDungeonScene(ScenarioContext ctx) =>
+        ctx.Tree.CurrentScene is Dungeon.DungeonRun { Online: true } && WorldEntry.InDungeon && Characters.PlayerController.Local is { } p && p.IsNodeReady()
+        && !WorldTravel.Active(ctx.Tree);
+
+    private static bool BackInTown(ScenarioContext ctx) => InTown(ctx) && WorldEntry.InTown && !WorldTravel.Active(ctx.Tree);
+
+    // The login screen coming back at any point means a trip was refused (the leg limit's text) or failed.
+    private static bool NotAtLogin(ScenarioContext ctx) => CurrentScreen(ctx) is not { } screen ? true
+        : throw new ScenarioFailure($"the login screen came back: '{screen.LoginMessage.Text}' '{screen.ServersMessage.Text}' '{screen.SelectMessage.Text}'"
+            + (screen.SelectMessage.Text.Contains(WorldTravel.LegsText, StringComparison.Ordinal) || screen.LoginMessage.Text.Contains(WorldTravel.LegsText, StringComparison.Ordinal)
+                ? " (the leg limit)" : ""));
+
+    // One port a run, so a start never waits on the last run's process to exit.
+    private static int FreeUdpRange(int count)
+    {
+        for (var attempt = 0; attempt < 50; attempt++)
+        {
+            var first = ServerProcess.FreeUdpPort();
+            if (first + count > 65535) continue;
+            var free = true;
+            for (var p = first + 1; p < first + count && free; p++)
+            {
+                try
+                {
+                    using var probe = new System.Net.Sockets.UdpClient(new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, p));
+                }
+                catch (System.Net.Sockets.SocketException)
+                {
+                    free = false;
+                }
+            }
+            if (free) return first;
+        }
+        throw new ScenarioSetupError($"no {count} free UDP ports in a row");
+    }
+
+    public override void Build(ScenarioScript s)
+    {
+        int link;
+        _firstPort = FreeUdpRange(Runs);
+        do link = ServerProcess.FreeUdpPort(); while (link >= _firstPort && link < _firstPort + Runs);
+        SetUpAndLogIn(s, "ana", "Ana", 5, 0, config: $$"""
+            { "port": {port}, "store": "memory", "dungeons": true, "link_port": {{link}}, "dungeon_first_port": {{_firstPort}},
+              "dungeon_last_port": {{_firstPort + Runs - 1}}, "party_start_countdown_ticks": 240, "party_ready_check_cooldown_ticks": 60 }
+            """);
+        EnterTown(s, 4);
+        for (var run = 1; run <= Runs; run++)
+        {
+            var f = 5 + (run - 1) * 6;
+            var n = run;
+            s.Press(f, InputActions.MoveForward)
+                .WaitUntil(f + 1, $"run {n}: walking into the archway opened Ana's ready check", ctx =>
+                    NotAtLogin(ctx) && StartBench.Hud(ctx).View.Start == StartView.ReadyCheck, NetSeconds)
+                .Release(f + 2, InputActions.MoveForward)
+                .At(f + 2, ctx => LoginSteps.Press(StartBench.Hud(ctx).ReadyButton), $"run {n}: Ana presses Ready")
+                .WaitUntil(f + 3, $"run {n}: Ana's game followed the handoff into the dungeon", ctx => NotAtLogin(ctx) && InDungeonScene(ctx), BootSeconds)
+                .At(f + 3, ctx => ctx.Log($"run {n} in the dungeon at tick {World.WorldClock.Tick}, legs {WorldEntry.Legs.Taken}"), $"run {n}: log the tick and the legs")
+                // The headless game ticks faster than real time, so the settle time may pass while the dungeon boots: check the count itself.
+                .Check(f + 3, $"run {n}: the start counted no leg", _ => WorldEntry.Legs.Taken == 0)
+                .At(f + 3, ctx =>
+                {
+                    SystemMenuScenario.Menu(ctx).Open();
+                    LoginSteps.Press(SystemMenuScenario.Menu(ctx).LeaveRunButton);
+                }, $"run {n}: Ana presses Leave run on her first frame in the dungeon")
+                .WaitUntil(f + 4, $"run {n}: Ana's game joined the town again on its own", ctx => NotAtLogin(ctx) && BackInTown(ctx), NetSeconds)
+                .At(f + 5, ctx => ctx.Log($"run {n} back in town at tick {World.WorldClock.Tick}, legs {WorldEntry.Legs.Taken}"), $"run {n}: log the tick and the legs")
+                .Check(f + 5, $"run {n}: she is still in the world, in town, and Leave run counted no leg", ctx => NotAtLogin(ctx) && WorldEntry.InTown && WorldEntry.Legs.Taken == 0);
+        }
+        s.End(5 + Runs * 6);
     }
 }
 #endif

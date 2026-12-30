@@ -10,7 +10,7 @@ namespace Ashgate.Online;
 /// (<see cref="FromLogin"/>), starts one to the dungeon, the dungeon's
 /// <see cref="DisconnectReason.ReturnedToTown"/> goodbye or a lost dungeon connection (<see cref="OnlineDungeon"/>) one back to the
 /// town, and a town that routes that join to the dungeon still holding the character one there again (at most <see cref="MaxLegs"/>
-/// legs, across travels, until the player stays in one scene for a while). It drives the
+/// legs the game takes on its own, across travels, until the player stays in one scene for a while or chooses a trip). It drives the
 /// engine-free <see cref="Travel"/> on the <c>OnlineConnection</c> autoload: the town is left with a goodbye, the dungeon joined
 /// with the handoff's token, or the town joined again with the login's session token, on the server picked at login
 /// (<see cref="WorldEntry.Server"/>). The current scene stays up (the player was frozen by the start) until the next one is
@@ -25,7 +25,8 @@ public partial class WorldTravel : CanvasLayer
     private const string Tag = "[world]";
 
     /// <summary>
-    /// Legs the travels may take before the player stays in one scene for the settle time (<see cref="WorldEntry.Legs"/>,
+    /// Legs the game may take on its own (after a lost connection, a routed join or a dungeon's refusal) before the player stays in
+    /// one scene for the settle time or takes a trip of their own (<see cref="WorldEntry.Legs"/>,
     /// <see cref="Hosting.ClientConfig.TravelSettleMs"/>), before they give up (estimate: there, back, there again, back again).
     /// </summary>
     public const int MaxLegs = 4;
@@ -64,7 +65,7 @@ public partial class WorldTravel : CanvasLayer
         }
 #endif
         if (!WorldEntry.InTown || WorldEntry.Server is not { } server || Active(tree)) return;
-        Start(tree, TravelLeg.ToDungeon, address.Length > 0 ? address : server.Address, port, token);
+        Start(tree, TravelLeg.ToDungeon, address.Length > 0 ? address : server.Address, port, token, chosen: true);
     }
 
     /// <summary>
@@ -76,14 +77,17 @@ public partial class WorldTravel : CanvasLayer
     {
         if (WorldEntry.Online || Active(tree)) return;
         WorldEntry.BeginRouted(server, characterId);
-        Start(tree, TravelLeg.ToDungeon, handoff.Address.Length > 0 ? handoff.Address : server.Address, handoff.Port, handoff.Token);
+        Start(tree, TravelLeg.ToDungeon, handoff.Address.Length > 0 ? handoff.Address : server.Address, handoff.Port, handoff.Token, chosen: false);
     }
 
-    /// <summary>The dungeon gave the player back: travel to the login server's town and join it again.</summary>
-    public static void ToTown(SceneTree tree)
+    /// <summary>
+    /// The dungeon gave the player back: travel to the login server's town and join it again. <paramref name="chosen"/>: the
+    /// dungeon said goodbye (Leave run, the run's end), so the count of legs starts afresh; false for a connection lost without one.
+    /// </summary>
+    public static void ToTown(SceneTree tree, bool chosen)
     {
         if (!WorldEntry.Online || WorldEntry.Server is not { } server || Active(tree)) return;
-        Start(tree, TravelLeg.ToTown, server.Address, server.Port, "");
+        Start(tree, TravelLeg.ToTown, server.Address, server.Port, "", chosen);
     }
 
     /// <summary>Ends the travel under way, if any (the world is left).</summary>
@@ -94,9 +98,11 @@ public partial class WorldTravel : CanvasLayer
         travel.QueueFree();
     }
 
-    private static void Start(SceneTree tree, TravelLeg leg, string address, int port, string token)
+    // Only the trips the game takes on its own count as legs; one the player or a server chose starts the count afresh.
+    private static void Start(SceneTree tree, TravelLeg leg, string address, int port, string token, bool chosen)
     {
-        if (!TakeLeg(tree))
+        if (chosen) WorldEntry.Legs.Reset();
+        else if (!TakeLeg(tree))
         {
             GD.Print($"{Tag} travel {(leg == TravelLeg.ToDungeon ? "to the dungeon" : "back to town")} not started: {LegsText}");
             WorldEntry.Leave(tree, LegsText, logout: false);

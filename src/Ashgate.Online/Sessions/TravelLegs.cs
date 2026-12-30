@@ -4,7 +4,8 @@ namespace Ashgate.Online.Sessions;
 /// The legs the game's travels between the town and a dungeon take, counted across travels (each travel is a new node, and a
 /// dungeon that drops the player without a goodbye starts a new one): past <see cref="MaxLegs"/> the next leg is refused, so a
 /// town and a dungeon that keep sending the character back and forth can't loop. The count starts afresh once the player stayed
-/// in one scene for the settle time, and when the world is left. Counted in game ticks, never the wall clock.
+/// in one scene for the settle time, when the player or a server chooses a trip, and when the world is left. Counted in game
+/// ticks, never the wall clock.
 /// </summary>
 public sealed class TravelLegs(int maxLegs)
 {
@@ -31,7 +32,7 @@ public sealed class TravelLegs(int maxLegs)
     /// <summary>The player entered the town or a dungeon at <paramref name="tick"/>.</summary>
     public void Entered(long tick) => _enteredTick = tick;
 
-    /// <summary>The world was left: the next travel counts from 0.</summary>
+    /// <summary>The world was left, or the player or a server chose the next trip: the count starts from 0.</summary>
     public void Reset()
     {
         Taken = 0;

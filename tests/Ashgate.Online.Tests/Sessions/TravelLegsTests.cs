@@ -28,6 +28,28 @@ public class TravelLegsTests
     }
 
     [Fact]
+    public void A_chosen_trip_starts_the_count_afresh_and_a_bounce_after_it_still_stops_at_the_maximum()
+    {
+        var legs = new TravelLegs(4);
+        long tick = 0;
+        for (var i = 0; i < 4; i++)
+        {
+            Assert.True(legs.TryLeg(tick += 60, Settle));
+            legs.Entered(tick += 60);
+        }
+
+        // The player starts a run (the town's handoff) well within the settle time: chosen, so the count starts afresh.
+        legs.Reset();
+        legs.Entered(tick += 60);
+        for (var i = 0; i < 4; i++)
+        {
+            Assert.True(legs.TryLeg(tick += 60, Settle));
+            legs.Entered(tick += 60);
+        }
+        Assert.False(legs.TryLeg(tick + 60, Settle));
+    }
+
+    [Fact]
     public void A_player_settled_in_a_scene_for_the_settle_time_counts_its_next_travel_afresh()
     {
         var legs = new TravelLegs(4);

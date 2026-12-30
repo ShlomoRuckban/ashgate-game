@@ -123,6 +123,25 @@ public class TownPresenceTests
     }
 
     [Fact]
+    public void A_join_given_a_start_begins_there_a_new_one_and_a_takeover_alike_and_reports_are_judged_from_it()
+    {
+        var start = new PresencePose(3, 0, 2, 1.2f, PoseState.Idle, PoseFlags.None);
+        var town = Town();
+        town.Join(1, 11, "Ann", 0, start);
+        Assert.Equal(start, town.PoseOf(1));
+
+        town.Report(1, Report(1, 3, 2.1f), 1);
+        var other = start with { X = -4 };
+        town.Join(1, 12, "Ann", 2, other);
+        Assert.Equal(other, town.PoseOf(1));
+        Assert.Equal(0u, town.LastSequenceOf(1));
+        // A step from the new start is taken; the old one would be a jump of 7 m.
+        Assert.Equal(ReportOutcome.Taken, town.Report(1, Report(1, -4, 2.1f), 3));
+        town.Join(1, 13, "Ann", 4);
+        Assert.Equal(Spawn, town.PoseOf(1));
+    }
+
+    [Fact]
     public void A_report_from_no_player_or_an_older_one_is_not_taken()
     {
         var town = Town();

@@ -704,6 +704,19 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         BuildHitboxes(attacks);
         _motorBuilt = true;
         MatchRun();
+        if (StartsDead && Life.IsLiving) ArriveDead();
+    }
+
+    /// <summary>
+    /// Set before the player enters the tree: it starts dead where it stands (a networked dungeon holding it dead on a reconnect),
+    /// with the revive panel offered as after any death.
+    /// </summary>
+    public bool StartsDead { get; set; }
+
+    private void ArriveDead()
+    {
+        var life = Life.TakeDamage(Life.Hp, WorldClock.Tick, RunState.Current);
+        if ((life & LifeEvents.Died) != 0) OnDied((life & LifeEvents.Out) != 0);
     }
 
     /// <summary>

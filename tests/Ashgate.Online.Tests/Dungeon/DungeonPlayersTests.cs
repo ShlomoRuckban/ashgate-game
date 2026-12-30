@@ -375,6 +375,50 @@ public class DungeonPlayersTests
     }
 
     [Fact]
+    public void A_player_starts_living_and_the_life_set_for_it_comes_back_with_a_reconnect_and_a_relogin_takeover()
+    {
+        var w = new World();
+        var tokens = w.Ready();
+        var hero = w.Heroes[0];
+        var first = w.Join(5, hero, tokens[hero]);
+        Assert.Equal(DungeonLife.Living, first.Player.Life);
+
+        Assert.True(w.Players.SetLife(hero, new DungeonLife(true, 2)));
+        w.Players.Leave(5, w.Tick);
+        w.Step(10);
+        Assert.True(w.Players.TokenRequested(hero, w.Tick));
+        w.Take();
+        var back = w.Join(6, hero, w.Link.OfType<TokenIssued>().Last().Token!);
+        Assert.True(back.Resumed);
+        Assert.Equal(new DungeonLife(true, 2), back.Player.Life);
+
+        // A takeover from a connection still up keeps it as well.
+        Assert.True(w.Players.TokenRequested(hero, w.Tick));
+        w.Take();
+        var takeover = w.Join(7, hero, w.Link.OfType<TokenIssued>().Last().Token!);
+        Assert.True(takeover.Resumed);
+        Assert.Equal(new DungeonLife(true, 2), takeover.Player.Life);
+    }
+
+    [Fact]
+    public void A_life_is_refused_for_a_character_not_in_the_dungeon_a_leaving_player_or_a_count_a_start_pose_cant_carry()
+    {
+        var w = new World();
+        var tokens = w.Ready();
+        var hero = w.Heroes[0];
+        var joined = w.Join(5, hero, tokens[hero]);
+
+        Assert.False(w.Players.SetLife(Guid.NewGuid(), new DungeonLife(true, 1)));
+        Assert.False(w.Players.SetLife(hero, new DungeonLife(true, -1)));
+        Assert.False(w.Players.SetLife(hero, new DungeonLife(true, StartPoseMessage.MaxRevives + 1)));
+        Assert.Equal(DungeonLife.Living, joined.Player.Life);
+        Assert.True(w.Players.SetLife(hero, new DungeonLife(false, StartPoseMessage.MaxRevives)));
+        Assert.True(w.Players.SendBack(joined.Player.PlayerId));
+        Assert.False(w.Players.SetLife(hero, new DungeonLife(true, 0)));
+        Assert.Equal(new DungeonLife(false, StartPoseMessage.MaxRevives), joined.Player.Life);
+    }
+
+    [Fact]
     public void While_no_roster_player_is_connected_the_run_is_paused_and_it_fails_when_the_last_window_ends()
     {
         var w = new World(members: 2);

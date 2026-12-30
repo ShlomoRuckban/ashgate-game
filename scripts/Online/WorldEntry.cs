@@ -64,7 +64,7 @@ public static class WorldEntry
     /// can't be loaded.
     /// </summary>
     public static bool Enter(SceneTree tree, Hosting.ServerEntry server, JoinResultMessage joined, ItemStateMessage items, SkillStateMessage skills, out string? problem) =>
-        EnterScene(tree, TownScene, server, joined, items, skills, dungeon: false, out problem);
+        EnterScene(tree, TownScene, server, joined, items, skills, start: null, out problem);
 
     /// <summary>
     /// Enter world's join was answered with a dungeon's handoff (a relogin routed back to the dungeon holding the character): the server
@@ -78,21 +78,25 @@ public static class WorldEntry
 
     /// <summary>
     /// Loads the dungeon a dungeon process let the player into, as <see cref="Enter"/> loads the town, on the login's server
-    /// (<see cref="Server"/>). The scene is quiet: no run, no enemies, nothing decided on this client.
+    /// (<see cref="Server"/>). The scene is quiet: no run, no enemies, nothing decided on this client. The player starts where the
+    /// dungeon put it (<paramref name="start"/>: its entry, or the pose it held for a reconnect), dead when the dungeon holds it dead.
     /// </summary>
-    public static bool EnterDungeon(SceneTree tree, JoinResultMessage joined, ItemStateMessage items, SkillStateMessage skills, out string? problem)
+    public static bool EnterDungeon(SceneTree tree, JoinResultMessage joined, ItemStateMessage items, SkillStateMessage skills, StartPoseMessage start,
+        out string? problem)
     {
+        ArgumentNullException.ThrowIfNull(start);
         if (Server is not { } server)
         {
             problem = "no server: the world was left";
             return false;
         }
-        return EnterScene(tree, DungeonRun.DungeonScene, server, joined, items, skills, dungeon: true, out problem);
+        return EnterScene(tree, DungeonRun.DungeonScene, server, joined, items, skills, start, out problem);
     }
 
     private static bool EnterScene(SceneTree tree, string path, Hosting.ServerEntry server, JoinResultMessage joined, ItemStateMessage items,
-        SkillStateMessage skills, bool dungeon, out string? problem)
+        SkillStateMessage skills, StartPoseMessage? start, out string? problem)
     {
+        var dungeon = start is not null;
         var playerId = joined.PlayerId;
         void Log(string line) => GD.Print($"{Tag} {line}");
         if (LootSession.UseServerItems(playerId, OwnState.ToStored(items), OwnState.NextIdAbove(items), Log, out problem) is null)
@@ -117,6 +121,14 @@ public static class WorldEntry
         }
         player.PlayerId = playerId;
         if (scene.GetNodeOrNull<Node3D>("SpawnPoint") is { } spawn) player.Transform = spawn.Transform;
+        if (start is { Pose: var pose })
+        {
+            // Set before it enters the tree, so the body, its motor's facing and the camera start there.
+            player.Transform = new Transform3D(Basis.FromEuler(new Vector3(0, pose.Yaw, 0)), new Vector3(pose.X, pose.Y, pose.Z));
+            player.StartsDead = start.Dead;
+            Log(FormattableString.Invariant($"the dungeon puts the player at ({pose.X:0.###}, {pose.Y:0.###}, {pose.Z:0.###}), ")
+                + $"{(start.Dead ? "dead" : "living")}{(start.RevivesLeft is { } left ? $", {left} revives left" : "")}");
+        }
         if (scene is DungeonRun run)
         {
             // Set before it enters the tree: the run and its rooms stay quiet from their first tick.

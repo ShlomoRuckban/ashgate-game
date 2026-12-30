@@ -20,8 +20,36 @@ public class DungeonMessageTests
         Assert.Equal(PacketDelivery.Reliable, join.Delivery);
     }
 
+    [Fact]
+    public void Only_the_server_sends_a_start_pose_reliably_on_the_join_channel_and_it_keeps_the_life_state()
+    {
+        var type = MessageCatalog.Protocol.Find((byte)MessageKind.StartPose)!;
+        Assert.False(type.ClientMaySend);
+        Assert.True(type.ServerMaySend);
+        Assert.Equal(PacketDelivery.Reliable, type.Delivery);
+        Assert.Equal(MessageCatalog.Protocol.Find((byte)MessageKind.ItemState)!.Channel, type.Channel);
+
+        var pose = new PresencePose(1, 0, 19.5f, 1.2f, PoseState.Idle, PoseFlags.None);
+        foreach (var sent in new[] { new StartPoseMessage(pose, true, 2), new StartPoseMessage(pose, false, null), new StartPoseMessage(pose, true, 0) })
+        {
+            Assert.True(MessageCodec.TryEncode(sent, out var bytes, out _));
+            Assert.Equal(sent, MessageCodec.Decode(bytes).Message);
+        }
+    }
+
+    [Fact]
+    public void A_start_pose_life_byte_above_dead_is_refused_when_read()
+    {
+        Assert.True(MessageCodec.TryEncode(new StartPoseMessage(new PresencePose(0, 0, 0, 0, PoseState.Idle, PoseFlags.None), true, 1), out var bytes, out _));
+        bytes[1 + PresencePose.Bytes] = 2;
+        Assert.Equal(RefusalReason.OutOfRange, MessageCodec.Decode(bytes).Refusal);
+    }
+
     public static TheoryData<IMessage> OutOfRange() =>
     [
+        new StartPoseMessage(new PresencePose(0, 0, 0, 0, PoseState.Idle, PoseFlags.None), true, -1),
+        new StartPoseMessage(new PresencePose(0, 0, 0, 0, PoseState.Idle, PoseFlags.None), true, StartPoseMessage.MaxRevives + 1),
+        new StartPoseMessage(new PresencePose(PresencePose.MaxCoordinate * 2, 0, 0, 0, PoseState.Idle, PoseFlags.None), false, null),
         new DungeonHandoffMessage("", 0, Token),
         new DungeonHandoffMessage("", 65536, Token),
         new DungeonHandoffMessage(new string('h', DungeonHandoffMessage.MaxAddressBytes + 1), 1, Token),

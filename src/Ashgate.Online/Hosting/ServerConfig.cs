@@ -114,6 +114,15 @@ public sealed record ServerConfig
     public int DungeonReconnectWindowTicks { get; init; } = Dungeon.DungeonPlayers.DefaultReconnectWindowTicks;
 
     /// <summary>
+    /// Whole metres below a returning player's held pose a dungeon looks for floor; with none that far down it comes back at the
+    /// dungeon's entry (plan assumption 5; estimate: well past a jump's height).
+    /// </summary>
+    public int DungeonFloorCheckM { get; init; } = DefaultDungeonFloorCheckM;
+
+    public const int DefaultDungeonFloorCheckM = 10;
+    public const int MaxDungeonFloorCheckM = 100;
+
+    /// <summary>
     /// The town's file of live dungeon instances and their item id ranges (a path, <c>user://</c> or relative to the config file);
     /// null: none is kept (the memory store's fallback).
     /// </summary>
@@ -200,6 +209,7 @@ public static class ServerConfigReader
     public const string DungeonEndTimeoutTicks = "dungeon_end_timeout_ticks";
     public const string DungeonIdleReturnTicks = "dungeon_idle_return_ticks";
     public const string DungeonReconnectWindowTicks = "dungeon_reconnect_window_ticks";
+    public const string DungeonFloorCheckM = "dungeon_floor_check_m";
     public const string DeadConnectionTimeoutMs = "dead_connection_timeout_ms";
     public const string DungeonAddress = "dungeon_address";
     public const string DungeonIdRangeSize = "dungeon_id_range_size";
@@ -218,7 +228,7 @@ public static class ServerConfigReader
         PartyStartHandOffTicks, Dungeons, LinkPort, DungeonFirstPort, DungeonLastPort, MaxDungeons, DungeonStartTimeoutTicks,
         DungeonTokenExpiryTicks, DungeonRouteWaitTicks, DungeonExitTimeoutTicks, DungeonEndTimeoutTicks, DungeonIdleReturnTicks, DungeonAddress,
         DungeonIdRangeSize, DungeonIdRefillPercent, IdRangeFile, DungeonRelinkTicks, DungeonRelinkRetryTicks,
-        DungeonReconnectWindowTicks, DeadConnectionTimeoutMs,
+        DungeonReconnectWindowTicks, DungeonFloorCheckM, DeadConnectionTimeoutMs,
     ];
 
     /// <summary>
@@ -473,6 +483,9 @@ public static class ServerConfigReader
             if (!ReadInt(root, DungeonReconnectWindowTicks, source, notes, out var windowRaw, Dungeon.DungeonPlayers.DefaultReconnectWindowTicks, out error)) return Fail(error);
             var window = Clamp(windowRaw, Dungeon.DungeonPlayers.DefaultReconnectWindowTicks, 1, Instances.InstanceLimits.MaxTicks);
             Note(DungeonReconnectWindowTicks, windowRaw, window);
+            if (!ReadInt(root, DungeonFloorCheckM, source, notes, out var floorRaw, ServerConfig.DefaultDungeonFloorCheckM, out error)) return Fail(error);
+            var floorCheck = Clamp(floorRaw, ServerConfig.DefaultDungeonFloorCheckM, 1, ServerConfig.MaxDungeonFloorCheckM);
+            Note(DungeonFloorCheckM, floorRaw, floorCheck);
             if (!ReadText(root, DungeonAddress, source, notes, out var dungeonAddress, "", out error)) return Fail(error);
             if (System.Text.Encoding.UTF8.GetByteCount(dungeonAddress ?? "") > Protocol.DungeonHandoffMessage.MaxAddressBytes)
                 return Fail($"{source}: {DungeonAddress} is longer than {Protocol.DungeonHandoffMessage.MaxAddressBytes} bytes");
@@ -498,6 +511,7 @@ public static class ServerConfigReader
                 DungeonEndTimeoutTicks = endTimeout,
                 DungeonIdleReturnTicks = idleReturn,
                 DungeonReconnectWindowTicks = window,
+                DungeonFloorCheckM = floorCheck,
                 DeadConnectionTimeoutMs = dead,
                 Port = port,
                 BindAddress = bind!,

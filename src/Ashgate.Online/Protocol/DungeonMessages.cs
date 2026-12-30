@@ -86,3 +86,36 @@ public sealed record LeaveRunMessage : IMessage
 
     public static IMessage? Read(PacketReader r) => new LeaveRunMessage();
 }
+
+/// <summary>
+/// Where a dungeon puts a player that joined (plan assumption 5), sent right after the join result and before its item and skill
+/// state, so the client has it before it enters the scene. A first join starts at the dungeon's entry; a reconnect or a relogin
+/// takeover at the pose the dungeon held (the entry when that pose has no floor below it), <see cref="Dead"/> when the dungeon
+/// holds the player dead, with <see cref="RevivesLeft"/> (null: the dungeon doesn't count them).
+/// </summary>
+public sealed record StartPoseMessage(PresencePose Pose, bool Dead, int? RevivesLeft) : IMessage
+{
+    /// <summary>The most revives a start pose carries; the byte above it means "not counted".</summary>
+    public const int MaxRevives = 254;
+
+    private const byte NotCounted = 255;
+
+    public const int MaxBytes = 1 + PresencePose.Bytes + 1 + 1;
+
+    public MessageKind Kind => MessageKind.StartPose;
+
+    public void Write(PacketWriter w)
+    {
+        if (RevivesLeft is < 0 or > MaxRevives) w.Fail(RefusalReason.OutOfRange);
+        Pose.Write(w);
+        w.U8(Dead ? (byte)1 : (byte)0);
+        w.U8(RevivesLeft is { } left ? (byte)Math.Clamp(left, 0, MaxRevives) : NotCounted);
+    }
+
+    public static IMessage? Read(PacketReader r)
+    {
+        if (!PresencePose.Read(r, out var pose) || !r.U8(out var dead) || !r.U8(out var revives)) return null;
+        if (dead > 1) { r.Fail(RefusalReason.OutOfRange); return null; }
+        return new StartPoseMessage(pose, dead == 1, revives == NotCounted ? null : revives);
+    }
+}

@@ -1,8 +1,10 @@
 #if DEBUG
 using System;
+using System.Globalization;
 using System.Linq;
 using System.Text.RegularExpressions;
 using Ashgate.Characters;
+using Ashgate.Combat.Players;
 using Ashgate.Dungeon;
 using Ashgate.Login;
 using Ashgate.Online;
@@ -18,12 +20,16 @@ namespace Ashgate.Scenarios;
 /// acknowledging nothing, as a killed process's does (closing the transport would send ENet's disconnect). Ana's game, still in town with the handoff it didn't follow, goes back to the login
 /// screen and enters the world again as Ana. The town routes that join back to the dungeon with a fresh token instead of
 /// answering it, the game follows it from the login screen, and the dungeon takes Ana over from the dead connection with her
-/// state as it held it, reading nothing. The store sees no town read or write for her in between; once the dungeon sends her
+/// state as it held it, reading nothing: at the pose it held (a routine put her on the entrance hall's floor, away from the entry)
+/// and dead with 2 revives left, as a routine set her. The store sees no town read or write for her in between; once the dungeon sends her
 /// back, her game joins the town again on its own, and the instance ends with every character saved.
 /// </summary>
 public sealed class ReloginDuringDungeonWindowScenario : DungeonHandoffScenario
 {
     private const int DungeonExp = 3;
+    // A pose on the Dungeon scene's entrance hall floor, 2.7 m from its entry (0, 0, 22), where the dungeon holds Ana.
+    private static readonly Vector3 HeldAt = new(1, 0, 19.5f);
+    private const float HeldYaw = 1.2f;
     private DungeonHandoffMessage? _routed;
     private Action<IMessage>? _watch;
 
@@ -36,7 +42,12 @@ public sealed class ReloginDuringDungeonWindowScenario : DungeonHandoffScenario
         SetUpToHandoff(s);
         JoinDungeonByHand(s);
         WaitRoutine(s, 16, () => $"store_log {Hero}", r => Regex.IsMatch(Calls(r), "^RRRW+RRR$"), "the dungeon read Ana once: the town's reads, its saves, the dungeon's reads");
-        s.At(17, _ => Dungeon!.HoldForTest = true, "the dungeon client's process is killed: its connection goes silent")
+        WaitRoutine(s, 16, () => $"dungeon_routine {InstanceId} place {Hero} 1 0 19.5 {HeldYaw.ToString(CultureInfo.InvariantCulture)}", r => r == "ok sent",
+            "the dungeon holds Ana on the entrance hall's floor, away from the entry");
+        s.WaitUntil(16, "it placed her", _ => DungeonLine($"{DungeonRoutines.ReplyPrefix} place ok placed"), NetSeconds);
+        WaitRoutine(s, 16, () => $"dungeon_routine {InstanceId} life {Hero} dead 2", r => r == "ok sent", "and holds her dead with 2 revives left");
+        s.WaitUntil(16, "it set her life", _ => DungeonLine($"{DungeonRoutines.ReplyPrefix} life ok dead 2"), NetSeconds)
+            .At(17, _ => Dungeon!.HoldForTest = true, "the dungeon client's process is killed: its connection goes silent")
             .At(17, ctx => WorldEntry.Leave(ctx.Tree, "", logout: false), "Ana's game leaves the town for the login screen")
             .WaitUntil(18, "the select view shows Ana again", ctx => CurrentScreen(ctx) is { Shown: LoginScreen.View.Select, Busy: false } screen
                 && screen.Selected?.Id == Hero, NetSeconds)
@@ -58,6 +69,11 @@ public sealed class ReloginDuringDungeonWindowScenario : DungeonHandoffScenario
                 Connection(ctx).JoinResult is { Joined: true, CharacterName: "Ana" } r && r.CharacterId == Hero && HasStartState(Connection(ctx)))
             .WaitUntil(20, "the dungeon took her over from the dead connection, reading nothing", _ =>
                 DungeonLine("again (resumed, nothing read)") && DungeonLine("(resumed)"), NetSeconds)
+            .WaitUntil(20, "the dungeon put her back at the pose it held, dead with 2 revives left", _ => DungeonLine("comes back at its held pose (1, 0, 19.5), dead, 2 revives left"), NetSeconds)
+            .Check(20, "her game's player is there, not at the dungeon's entry", _ => PlayerController.Local is { } p
+                && new Vector2(p.GlobalPosition.X - HeldAt.X, p.GlobalPosition.Z - HeldAt.Z).Length() < 0.1f && Mathf.Abs(p.GlobalPosition.Y - HeldAt.Y) < 0.2f
+                && p.GlobalPosition.DistanceTo(new Vector3(0, 0, 22)) > 2 && Mathf.Abs(Mathf.AngleDifference(p.Rotation.Y, HeldYaw)) < 0.01f)
+            .Check(20, "and dead", _ => PlayerController.Local is { Life.State: LifeState.Dead })
             .At(20, _ => Dungeon?.QueueFree(), "close the dead connection");
         WaitRoutine(s, 21, () => $"store_log {Hero}", r => Regex.IsMatch(Calls(r), "^RRRW+RRR$"),
             "the store still holds only those calls: no town read or write for Ana, no second dungeon read");

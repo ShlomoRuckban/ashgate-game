@@ -18,6 +18,7 @@ public enum MessageKind : byte
     DungeonHandoff = 13,
     JoinDungeon = 14,
     LeaveRun = 15,
+    StartPose = 16,
     // Chat uses 20 to 29.
     ChatSend = 20,
     ChatLine = 21,
@@ -167,6 +168,7 @@ public sealed class MessageCatalog
         new MessageType(MessageKind.DungeonHandoff, DungeonHandoffMessage.MaxBytes, MessageDirection.ServerToClient, DungeonHandoffMessage.Read),
         new MessageType(MessageKind.JoinDungeon, JoinDungeonMessage.MaxBytes, MessageDirection.ClientToServer, JoinDungeonMessage.Read),
         new MessageType(MessageKind.LeaveRun, LeaveRunMessage.MaxBytes, MessageDirection.ClientToServer, LeaveRunMessage.Read),
+        new MessageType(MessageKind.StartPose, StartPoseMessage.MaxBytes, MessageDirection.ServerToClient, StartPoseMessage.Read),
         // Chat has its own reliable channel, so a line never queues behind an item or skill state on channel 0.
         new MessageType(MessageKind.ChatSend, ChatSendMessage.MaxBytes, MessageDirection.ClientToServer, ChatSendMessage.Read,
             PacketDelivery.Reliable, ChatWire.Channel),

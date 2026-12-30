@@ -54,6 +54,8 @@ public sealed class DungeonPlayer
     public long WindowUsed { get; internal set; }
     /// <summary>Its connection ended and it is held for the rest of its reconnect window.</summary>
     public bool Dropped => DroppedTick is not null;
+    /// <summary>Its life as the dungeon holds it; a reconnect or a takeover comes back with it (<see cref="StartPoseMessage"/>).</summary>
+    public DungeonLife Life { get; internal set; } = DungeonLife.Living;
     /// <summary>
     /// Made to leave by the dungeon (not a drop): the goodbye its connection hears once it is saved, <see cref="DisconnectReason.ReturnedToTown"/>
     /// for a send back or the run's end, <see cref="DisconnectReason.ServerShutdown"/> when the dungeon closes because the town stops or is gone,
@@ -345,6 +347,18 @@ public sealed class DungeonPlayers
     {
         _tick = tick;
         return PlayerOf(peerId) is { Leaving: false } player && player.PeerId == peerId && SendBack(player, "used Leave run");
+    }
+
+    /// <summary>
+    /// Sets the life the dungeon holds for <paramref name="characterId"/>'s player (a test routine, until the server decides deaths
+    /// and revives). False when it isn't in the dungeon, is leaving, or the revives count doesn't fit a start pose.
+    /// </summary>
+    public bool SetLife(Guid characterId, DungeonLife life)
+    {
+        if (!life.IsInRange || !_players.TryGetValue(characterId, out var player) || player.Leaving) return false;
+        player.Life = life;
+        Log($"player {player.PlayerId} is held {(life.Dead ? "dead" : "living")}{(life.RevivesLeft is { } left ? $" with {left} revives left" : "")}");
+        return true;
     }
 
     /// <summary>Input from <paramref name="peerId"/>'s player (a pose that changed, a request, a chat line): its idle time starts again.</summary>

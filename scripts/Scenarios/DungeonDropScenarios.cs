@@ -2,6 +2,7 @@
 using System;
 using System.Globalization;
 using System.Linq;
+using Ashgate.Combat.Input;
 using Ashgate.Login;
 using Ashgate.Online;
 using Ashgate.Online.Dungeon;
@@ -147,6 +148,89 @@ public sealed class DungeonDropReconnectScenario : DungeonDropScenario
         s.At(29, _ => _bo.Connection?.QueueFree(), "close Bo")
             .End(30);
     }
+}
+
+/// <summary>
+/// Bo comes back from three drops with the state the dungeon held (plan assumption 5). He reports a step away from the entry; his
+/// packets stop, the dungeon drops him after the dead-connection timeout, and his routed return starts at that pose (its start pose
+/// message), living. A routine then moves his held pose off the floor; after a goodbye his return starts at the dungeon's entry. A
+/// routine then holds him dead with 2 revives left at a pose on the floor; after a goodbye he comes back dead there with 2 revives
+/// left. Each time the dungeon holds him at the pose it sent. Bo is sent back and Ana leaves with Leave run; the dungeon exits.
+/// </summary>
+public sealed class DungeonReconnectStateScenario : DungeonDropScenario
+{
+    // The Dungeon scene's entry (its Player node; it has no SpawnPoint), a pose 40 m to the side of every floor, and one on the entrance hall's floor.
+    private static readonly Vector3 Entry = new(0, 0, 22);
+    private static readonly Vector3 OffFloor = new(40, 0, 0);
+    private static readonly Vector3 OnFloor = new(1, 0, 19.5f);
+    private const float OnFloorYaw = 1.2f;
+    private Vector3 _held;
+
+    public override string Name => "dungeon_reconnect_state";
+
+    public override void Build(ScenarioScript s)
+    {
+        SetUpPartyInDungeon(s);
+        NoteDungeonIds(s);
+        s.Check(17, "Bo reports a step away from the entry", _ => _bo.Connection!.SendPoseReport(new PoseReportMessage(1,
+            new PresencePose(1.2f, 0, 20.4f, 0.8f, PoseState.Moving, PoseFlags.None), new ReportedInput(1, 0, 0, 0, HeldButtons.None, 0, ValueList<ReportedPress>.Empty))));
+        WaitDungeon(s, 17, () => $"presence {_bo.Character}", r =>
+        {
+            if (Pose(r) is not { } at || at.DistanceTo(Entry) < 1) return false;
+            _held = at;
+            return true;
+        }, "the dungeon holds Bo's reported pose, away from the entry");
+
+        s.At(18, ctx =>
+            {
+                ctx.Log(FormattableString.Invariant($"the dungeon holds Bo at ({_held.X:0.###}, {_held.Y:0.###}, {_held.Z:0.###})"));
+                _bo.Connection!.HoldForTest = true;
+            }, "Bo's packets stop")
+            .WaitUntil(18, "the dungeon dropped Bo once his connection was ended for its silence", _ => DropCount() == 1, NetSeconds);
+        ReconnectBo(s, 19);
+        s.WaitUntil(23, "Bo's new connection has its start pose", _ => _bo.Connection!.StartPose is not null, NetSeconds)
+            .Check(23, "Bo is back at the pose he dropped at, living", _ => _bo.Connection!.StartPose is { Dead: false, RevivesLeft: null } start && At(start.Pose).DistanceTo(_held) < 0.01f)
+            .WaitUntil(23, "the dungeon logged it", _ => DungeonLogged($"player {_boDungeonId} comes back at its held pose"), NetSeconds);
+        WaitDungeon(s, 23, () => $"presence {_bo.Character}", r => Pose(r) is { } at && at.DistanceTo(_held) < 0.01f, "the dungeon holds him there");
+
+        WaitDungeon(s, 24, () => $"place {_bo.Character} {F(OffFloor.X)} {F(OffFloor.Y)} {F(OffFloor.Z)} 0", r => r == "ok placed", "a routine moves Bo's held pose off the floor");
+        s.At(25, _ => _bo.Connection!.Quit(), "Bo's game says goodbye")
+            .WaitUntil(25, "the dungeon dropped Bo again", _ => DropCount() == 2, NetSeconds);
+        ReconnectBo(s, 26);
+        s.WaitUntil(30, "Bo's new connection has its start pose", _ => _bo.Connection!.StartPose is not null, NetSeconds)
+            .Check(30, "Bo is back at the dungeon's entry, living", _ => _bo.Connection!.StartPose is { Dead: false } start && At(start.Pose).DistanceTo(Entry) < 0.01f)
+            .WaitUntil(30, "the dungeon logged that his pose had no floor below it", _ => DungeonLogged($"player {_boDungeonId}'s held pose (40, 0, 0) has no floor within"), NetSeconds);
+        WaitDungeon(s, 30, () => $"presence {_bo.Character}", r => Pose(r) is { } at && at.DistanceTo(Entry) < 0.01f, "the dungeon holds him at the entry");
+
+        WaitDungeon(s, 31, () => $"place {_bo.Character} {F(OnFloor.X)} {F(OnFloor.Y)} {F(OnFloor.Z)} {F(OnFloorYaw)}", r => r == "ok placed", "a routine moves Bo's held pose onto the hall's floor");
+        WaitDungeon(s, 31, () => $"life {_bo.Character} dead 2", r => r == "ok dead 2", "a routine holds Bo dead with 2 revives left");
+        s.At(32, _ => _bo.Connection!.Quit(), "Bo's game says goodbye")
+            .WaitUntil(32, "the dungeon dropped Bo a third time", _ => DropCount() == 3, NetSeconds);
+        ReconnectBo(s, 33);
+        s.WaitUntil(37, "Bo's new connection has its start pose", _ => _bo.Connection!.StartPose is not null, NetSeconds)
+            .Check(37, "Bo is back dead at his body's pose with 2 revives left", _ => _bo.Connection!.StartPose is { Dead: true, RevivesLeft: 2 } start
+                && At(start.Pose).DistanceTo(OnFloor) < 0.01f && Math.Abs(start.Pose.Yaw - OnFloorYaw) < 0.001f);
+
+        WaitRoutine(s, 38, () => $"dungeon_routine {InstanceId} send_back {_bo.Character}", r => r == "ok sent", "ask the dungeon to send Bo back");
+        s.WaitUntil(38, "the dungeon sent Bo back: returned to town", _ => _bo.Connection!.Goodbye is { Reason: DisconnectReason.ReturnedToTown }, NetSeconds);
+        AnaLeavesRun(s, 39);
+        WaitInstanceEnded(s, 42);
+        s.At(43, _ => _bo.Connection?.QueueFree(), "close Bo")
+            .End(44);
+    }
+
+    private int DropCount() => Server!.Lines.Count(l => l.Contains($"[dungeon {InstanceId}]", StringComparison.Ordinal)
+        && l.Contains($"player {_boDungeonId} dropped; held for", StringComparison.Ordinal));
+
+    // The first three numbers of a "presence" answer ("ok <x> <y> <z> ..."), or null.
+    private static Vector3? Pose(string reply) =>
+        reply.Split(' ') is ["ok", var x, var y, var z, ..] ? new Vector3(P(x), P(y), P(z)) : null;
+
+    private static Vector3 At(PresencePose pose) => new(pose.X, pose.Y, pose.Z);
+
+    private static float P(string text) => float.Parse(text, CultureInfo.InvariantCulture);
+
+    private static string F(float value) => value.ToString(CultureInfo.InvariantCulture);
 }
 
 /// <summary>

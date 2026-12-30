@@ -80,7 +80,11 @@ public sealed class WalkPathBot : OnlineBotRoutine
     }
 }
 
-/// <summary>Connects and sends 20 pings one after another, reporting each round trip in real time.</summary>
+/// <summary>
+/// Connects and sends 20 pings one after another, reporting each round trip in real time. Then it says goodbye, reports
+/// <c>bye_us</c>, when it sent the goodbye (its last packet) on the PC's shared clock (<see cref="Ashgate.Online.Testing.MachineClock"/>),
+/// and keeps running until its connection closed, so the goodbye goes out as late as its conditions delay it.
+/// </summary>
 public sealed class PingRttBot : OnlineBotRoutine
 {
     public const int Pings = 20;
@@ -111,9 +115,15 @@ public sealed class PingRttBot : OnlineBotRoutine
                 Report("rtt_ms", string.Join(",", _rtts.Select(Ms)));
                 Report("rtt_median_ms", Ms(Median(_rtts)));
                 Report("handed_between_frames", _handedBetweenFrames.ToString(CultureInfo.InvariantCulture));
-            }, "report the round trips");
-        Quit(s, 2);
-        s.At(3, _ => Report("done", Name), "report done").End(3);
+            }, "report the round trips")
+            .At(2, _ =>
+            {
+                var sentUs = Ashgate.Online.Testing.MachineClock.NowUs();
+                Client!.Quit();
+                Report("bye_us", sentUs.ToString(CultureInfo.InvariantCulture));
+            }, "say goodbye and note when")
+            .WaitUntil(2, "the connection closed after the goodbye", _ => !Client!.TransportOpen, NetSeconds)
+            .At(3, _ => Report("done", Name), "report done").End(3);
     }
 
     public static double Median(IReadOnlyList<double> values)

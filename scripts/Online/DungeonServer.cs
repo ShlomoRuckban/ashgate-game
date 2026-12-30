@@ -62,6 +62,7 @@ public partial class DungeonServer : Node
     private readonly System.Diagnostics.Stopwatch _presenceWatch = new();
     private (int Port, long Instance, string Secret, string LinkHost, int LinkPort) _args;
     private readonly HashSet<int> _connected = [];
+    private ForcedCloses? _forced;
     private readonly List<int> _dropped = [];
     private long _tick;
     private long? _closeTick;
@@ -173,6 +174,7 @@ public partial class DungeonServer : Node
         _log = new RefusedPacketLog(line => GD.Print($"{Tag} {line}"));
         _registry = new PeerRegistry(config.Limits, DataVersion.Current, _log);
         _connections = new ConnectionLog(line => GD.Print($"{Tag} {line}"), _registry.Limits.ConnectionLogLines);
+        _forced = new ForcedCloses(_registry.Limits.LeavingTimeoutTicks);
         GD.Print($"{Tag} {TownServer.LimitsLine(_registry.Limits)}");
         var peer = new ENetMultiplayerPeer();
         peer.SetBindIP(config.BindAddress);
@@ -225,6 +227,7 @@ public partial class DungeonServer : Node
                 CloseLater(expiry.PeerId);
             }
         }
+        foreach (var id in _forced!.Due(_tick)) ForceCloseNow(id);
         _log!.Flush(_tick);
         _connections!.Flush(_tick);
 
@@ -505,6 +508,7 @@ public partial class DungeonServer : Node
     private void OnPeerConnected(long id)
     {
         _connected.Add((int)id);
+        _forced!.Forget((int)id);
         EnetTransport.KeepSendingAll(_peer!.GetPeer((int)id));
         var outcome = _registry!.Connect((int)id, _tick, AddressOf((int)id));
         if (outcome.Dropped is not null) _players!.Leave((int)id, _tick);
@@ -520,6 +524,7 @@ public partial class DungeonServer : Node
     private void Forget(int id)
     {
         if (_connected.Contains(id)) return;
+        _forced!.Forget(id);
         _registry!.Remove(id);
         _players!.Leave(id, _tick);
     }
@@ -672,6 +677,7 @@ public partial class DungeonServer : Node
         }
         _peer!.SetTargetPeer(id);
         EnetTransport.Put(_peer, bytes, type);
+        if (message is Protocol.Disconnect or HelloRefused) _forced!.GoodbyeSent(id, _tick);
     }
 
     /// <summary>The connection's remote IP address, or null when ENet doesn't hold it.</summary>
@@ -683,9 +689,20 @@ public partial class DungeonServer : Node
         if (_connected.Contains(id)) _peer!.GetPeer(id)?.PeerDisconnectLater();
     }
 
+    /// <summary>As the town's: a peer told goodbye within the leaving timeout closes after the goodbye and is forced once that time passed.</summary>
     private void ForceClose(int id)
     {
         _players!.Leave(id, _tick);
+        if (_connected.Contains(id) && !_forced!.CloseNow(id, _tick))
+        {
+            CloseLater(id);
+            return;
+        }
+        ForceCloseNow(id);
+    }
+
+    private void ForceCloseNow(int id)
+    {
         if (!_connected.Remove(id)) return;
         var enet = _peer!.GetPeer(id);
         _peer.DisconnectPeer(id, true);

@@ -36,6 +36,7 @@ public sealed class RequestHandler
         var before = Stamp(player);
         var result = request switch
         {
+            DropRequest r when context.Thrown is { } thrown => Throw(player, r, context, thrown),
             DropRequest when context.InDungeon => Refused(player, request, RequestRefusal.DropInDungeon),
             EquipRequest r => Equip(player, r),
             UnequipRequest r => Unequip(player, r),
@@ -97,12 +98,16 @@ public sealed class RequestHandler
             ? Refused(player, request, RequestRefusal.ItemFrozen) with { Freeze = reason }
             : null;
 
-    /// <summary>A frozen bag stack of one of <paramref name="definitionIds"/> (a material a cost or an add would change), or null.</summary>
-    private static RequestResult? FrozenStackOf(ServerPlayer player, PlayerRequest request, IEnumerable<string> definitionIds)
+    /// <summary>
+    /// A frozen bag stack of one of <paramref name="definitionIds"/> (a material a cost or an add would change), or null. For an
+    /// add (<paramref name="adding"/>), a thrown item's reserved slot doesn't count: nothing merges into it.
+    /// </summary>
+    private static RequestResult? FrozenStackOf(ServerPlayer player, PlayerRequest request, IEnumerable<string> definitionIds, bool adding = false)
     {
         var ids = definitionIds.ToHashSet(StringComparer.Ordinal);
         foreach (var item in player.Items.Inventory.Slots)
-            if (item is not null && ids.Contains(item.DefinitionId) && Frozen(player, request, item.Id) is { } refused) return refused;
+            if (item is not null && ids.Contains(item.DefinitionId) && !(adding && player.IsReservedForThrow(item.Id))
+                && Frozen(player, request, item.Id) is { } refused) return refused;
         return null;
     }
 
@@ -141,6 +146,20 @@ public sealed class RequestHandler
         return Result(player, r, RefusalMap.From(refusal)) with { Dropped = refusal == ItemRefusal.None ? drop : null };
     }
 
+    /// <summary>A drop that keeps the item in a reserved, frozen bag slot with a copy on the floor (plan assumption 17).</summary>
+    private static RequestResult Throw(ServerPlayer player, DropRequest r, RequestContext context, Loot.ThrownItems thrown)
+    {
+        if (CheckItem(player, r, r.ItemId, out _, out var slot, out _, Place.Bag) is { } refused) return refused;
+        if (context.InTown) return Refused(player, r, RequestRefusal.DropInTown);
+        if (context.SavesBlocked) return Refused(player, r, RequestRefusal.SavesBlocked);
+        if (context.FloorClosing) return Refused(player, r, RequestRefusal.FloorClosing);
+        if (context.Drop is not { Area: { IsValid: true } area } spot || !float.IsFinite(spot.Feet.X) || !float.IsFinite(spot.Feet.Y)
+            || !float.IsFinite(spot.Feet.Z)) return Refused(player, r, RequestRefusal.NoGroundHere);
+        if (!ReferenceEquals(spot.Floor, thrown.Floor)) throw new ArgumentException("the drop spot's floor isn't the thrown items' floor", nameof(context));
+        var refusal = thrown.Throw(player, slot, r.Count, spot.Feet, area, context.Tick, out var drop);
+        return Result(player, r, refusal) with { Dropped = drop };
+    }
+
     private static RequestResult Enhance(ServerPlayer player, EnhanceRequest r, RequestContext context)
     {
         var items = player.Items;
@@ -176,7 +195,7 @@ public sealed class RequestHandler
     }
 
     private static RequestResult? FrozenChestStack(ServerPlayer player, PlayerRequest r, int index) =>
-        FrozenStackOf(player, r, player.Items.PendingChests.Chests[index].Contents.Select(c => c.DefinitionId));
+        FrozenStackOf(player, r, player.Items.PendingChests.Chests[index].Contents.Select(c => c.DefinitionId), adding: true);
 
     /// <summary>
     /// The oldest pending chest that fits and touches no frozen stack, as the inventory window chose. When none does: 0 (the

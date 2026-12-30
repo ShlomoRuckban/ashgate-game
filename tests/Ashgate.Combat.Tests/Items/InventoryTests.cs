@@ -57,6 +57,28 @@ public class InventoryTests
     }
 
     [Fact]
+    public void A_stack_marked_no_merge_is_passed_over_by_every_add_and_room_check()
+    {
+        var inventory = New(slots: 3);
+        var kept = NewOre(inventory, 5);
+        Assert.True(inventory.TryAdd(kept).Done);
+        Assert.True(inventory.TryAdd(NewSword(inventory)).Done);
+        Assert.True(inventory.HasRoomFor([(Ore.Id, kept.Rarity, 20), (Ore.Id, kept.Rarity, 1)]));
+        inventory.NoMergeInto = id => id == kept.Id;
+
+        Assert.Equal(20, inventory.RoomFor(NewOre(inventory, 20)));
+        Assert.False(inventory.HasRoomFor([(Ore.Id, kept.Rarity, 20), (Ore.Id, kept.Rarity, 1)]));
+        Assert.True(inventory.TryAdd(NewOre(inventory, 2)).Done);
+        Assert.Equal([5, 1, 2], Counts(inventory));
+        Assert.Equal(kept, inventory.Slots[0]);
+        Assert.Equal(18, inventory.RoomFor(NewOre(inventory, 20)));
+
+        inventory.NoMergeInto = null;
+        Assert.True(inventory.HasRoomFor([(Ore.Id, kept.Rarity, 20), (Ore.Id, kept.Rarity, 13)]));
+        Assert.False(inventory.HasRoomFor([(Ore.Id, kept.Rarity, 20), (Ore.Id, kept.Rarity, 14)]));
+    }
+
+    [Fact]
     public void A_full_stack_takes_nothing_more_and_gear_and_runes_never_stack()
     {
         var inventory = New();

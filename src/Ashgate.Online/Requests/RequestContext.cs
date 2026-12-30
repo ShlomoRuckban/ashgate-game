@@ -17,8 +17,20 @@ public sealed record RequestContext(long Tick)
     /// <summary>The player is in town, where nothing can be dropped.</summary>
     public bool InTown { get; init; }
 
-    /// <summary>The player is in a networked dungeon: no drop until M8.6h's reserved slot.</summary>
+    /// <summary>The player is in a networked dungeon: a drop is refused unless <see cref="Thrown"/> keeps it in a reserved slot.</summary>
     public bool InDungeon { get; init; }
+
+    /// <summary>
+    /// The floor's thrown items (plan assumption 17): when set, a drop stays in its bag slot, reserved and frozen, with a copy
+    /// on the floor (<see cref="Loot.ThrownItems.Throw"/>). Null: today's drop, which takes the item out of the bag.
+    /// </summary>
+    public Loot.ThrownItems? Thrown { get; init; }
+
+    /// <summary>
+    /// The character's writes can't land (stopped, or waiting for good behind a blocked trade): no throw. Fill it from
+    /// <see cref="Storage.CharacterSaves.CanGiveAway"/>, negated.
+    /// </summary>
+    public bool SavesBlocked { get; init; }
 
     /// <summary>The floor is about to be cleared (the run's end panel is open or the run failed), so a drop would be lost.</summary>
     public bool FloorClosing { get; init; }

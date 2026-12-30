@@ -955,4 +955,68 @@ public class GroundLootTests
         Assert.True(took > 20, $"only {took} pickups: the run didn't exercise claims");
         Assert.True(partial > 0, "no partial pickup happened: the run didn't exercise remainders");
     }
+
+    [Fact]
+    public void A_drop_a_claims_filter_refuses_is_left_out_of_its_order_and_its_take_and_another_player_still_gets_it()
+    {
+        var w = new World();
+        var near = w.Lay(ItemDataTests.Sword.Id, 0, 0);
+        var far = w.Lay(ItemDataTests.Sword.Id, 1.2f, 0);
+        var (filtered, other) = (w.NewInventory(), w.NewInventory());
+
+        var outcomes = w.Floor.Claim(5, [At(1, filtered, 0.1f) with { CanTake = d => d.Id != near.Id }, At(2, other, 0.5f)]);
+
+        Assert.Equal(new ClaimOutcome(1, 5, ClaimResult.Took, far, 1), For(outcomes, 1));
+        Assert.Equal(new ClaimOutcome(2, 5, ClaimResult.Took, near, 1), For(outcomes, 2));
+        Assert.Equal([2L, 1L], outcomes.Select(o => o.PlayerId));
+    }
+
+    [Fact]
+    public void A_refused_drop_that_wouldnt_fit_doesnt_make_the_claim_full()
+    {
+        var w = new World(slots: 1);
+        w.Lay(ItemDataTests.Sword.Id, 0, 0);
+        var bag = w.NewInventory();
+        w.FillWithSwords(bag);
+
+        var outcomes = w.Floor.Claim(5, [At(1, bag, 0) with { CanTake = _ => false }]);
+
+        Assert.Equal(new ClaimOutcome(1, 5, ClaimResult.Nothing), outcomes.Single());
+        Assert.Single(w.Floor.Drops);
+    }
+
+    [Fact]
+    public void Laying_a_thrown_copy_leaves_the_bag_as_it_was_and_counts_toward_the_throw_cap()
+    {
+        var w = new World(tuning: new GroundLootTuning { MaxThrownDropsPerPlayer = 2 });
+        var bag = w.NewInventory();
+        Assert.True(w.Catalog.TryGet(ItemDataTests.Sword.Id, out var sword));
+        var item = w.Ids.Issue(sword, Rarity.Rare);
+        Assert.True(bag.TryAdd(item).Done);
+        var revision = bag.Revision;
+
+        Assert.Equal(ItemRefusal.None, w.Floor.LayThrown(1, item, new Vector3(30, 0, 0), Room, 7, out var drop));
+        Assert.Equal(new GroundDrop(drop!.Id, item, new Vector3(10, 0, 0), 7, Room, 1), drop);
+        Assert.Equal(item, bag.Slots[0]);
+        Assert.Equal(revision, bag.Revision);
+        Assert.Equal(ItemRefusal.None, w.Floor.LayThrown(1, item, Vector3.Zero, Room, 7, out _));
+        Assert.True(w.Floor.AtThrowLimit(1, Room));
+        Assert.Equal(ItemRefusal.ThrowLimit, w.Floor.LayThrown(1, item, Vector3.Zero, Room, 7, out var refused));
+        Assert.Null(refused);
+        Assert.False(w.Floor.AtThrowLimit(2, Room));
+        Assert.Equal(ItemRefusal.ThrowLimit, w.Floor.DropFromInventory(1, bag, 0, Vector3.Zero, Room, 7, out _));
+    }
+
+    [Fact]
+    public void Laying_an_unknown_item_is_refused_and_removing_a_drop_takes_it_off_the_floor_once()
+    {
+        var w = new World();
+        Assert.Equal(ItemRefusal.UnknownItem, w.Floor.LayThrown(1, new ItemInstance(5, "no.such", Rarity.Common), Vector3.Zero, Room, 0, out var none));
+        Assert.Null(none);
+        var drop = w.Lay(ItemDataTests.Sword.Id, 0, 0);
+
+        Assert.True(w.Floor.Remove(drop.Id));
+        Assert.Empty(w.Floor.Drops);
+        Assert.False(w.Floor.Remove(drop.Id));
+    }
 }

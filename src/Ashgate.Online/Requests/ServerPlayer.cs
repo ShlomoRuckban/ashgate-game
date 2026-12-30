@@ -33,6 +33,7 @@ public sealed class ServerPlayer
         Tree = tree;
         Bar = bar;
         Enhancement = enhancement;
+        items.Inventory.NoMergeInto = IsReservedForThrow;
         SyncItemLevel();
     }
 
@@ -143,6 +144,12 @@ public sealed class ServerPlayer
 
     /// <summary>Why item <paramref name="itemId"/> is frozen (the lowest reason when several hold), or <see cref="FreezeReason.None"/>.</summary>
     public FreezeReason ItemFreeze(long itemId) => _frozenItems.TryGetValue(itemId, out var reasons) ? reasons.Min() : FreezeReason.None;
+
+    /// <summary>
+    /// True when item <paramref name="itemId"/> is a thrown item's reserved bag slot (<see cref="FreezeReason.ThrownDrop"/>):
+    /// nothing is added into it (<see cref="Inventory.NoMergeInto"/>), so it never blocks a pick-up or a chest of its kind.
+    /// </summary>
+    public bool IsReservedForThrow(long itemId) => _frozenItems.TryGetValue(itemId, out var reasons) && reasons.Contains(FreezeReason.ThrownDrop);
 
     /// <summary>The ids of every frozen item.</summary>
     public IReadOnlyCollection<long> FrozenItems => _frozenItems.Keys;

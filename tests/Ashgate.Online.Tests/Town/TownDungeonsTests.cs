@@ -32,13 +32,21 @@ public class TownDungeonsTests
         }
 
         public void Stop(long instanceId) => Stopped.Add(instanceId);
+
+        public Dictionary<long, ProcessIdentity> Watched { get; } = [];
+
+        /// <summary>Each started instance's process, as the glue would report it (its id times 1000).</summary>
+        public ProcessIdentity? IdentityOf(long instanceId) => Started.Any(i => i.Id == instanceId) ? new ProcessIdentity((int)instanceId * 1000, 1_767_000_000_000) : null;
+
+        public void Watch(long instanceId, ProcessIdentity process) => Watched[instanceId] = process;
     }
 
     private sealed class World : IDisposable
     {
         private int _observed;
 
-        public World(int players = 1, InstanceLimits? limits = null, IdRangeFile? ranges = null)
+        /// <param name="join">False: the heroes have accounts but haven't joined (a restarted town before its first join).</param>
+        public World(int players = 1, InstanceLimits? limits = null, IdRangeFile? ranges = null, bool join = true)
         {
             for (var i = 0; i < players; i++)
             {
@@ -46,7 +54,7 @@ public class TownDungeonsTests
                 var (token, account) = Town.Account($"acc{i}", Heroes[i]);
                 Tokens.Add(token);
                 Accounts.Add(account);
-                Town.Join(Peer(i), token, Heroes[i]);
+                if (join) Town.Join(Peer(i), token, Heroes[i]);
             }
             Town.Run();
             Registry = new PartyRegistry(new PartyLimits { ReadyCheckCooldownTicks = 1, StartCountdownTicks = Countdown, StartSettleTicks = Settle });
@@ -1311,5 +1319,251 @@ public class TownDungeonsTests
 
         Assert.DoesNotContain(w.LinkSends, s => s.Message is StoreAnswerMessage);
         Assert.Equal(calls, w.Town.Store.Log.Count(e => e.Call == StoreCall.NextItemId));
+    }
+
+    private const string OldSecret = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    private const long OldInstance = 5;
+    private const int OldPort = 24652;
+    private static readonly ProcessIdentity OldProcess = new(4242, 1_766_000_000_000);
+
+    /// <summary>
+    /// A town restarted while a dungeon of the town before held every hero: the range file names that instance, and this town adopted
+    /// it before any join. The heroes have accounts but haven't joined. The caller deletes <paramref name="path"/>.
+    /// </summary>
+    private static World Restarted(string path, int players = 1, InstanceLimits? limits = null)
+    {
+        var w = new World(players, limits, new IdRangeFile(path), join: false);
+        var entry = new LiveInstanceRanges(OldInstance, 77, OldPort, [new IdSpan(900_000, 100)], [.. w.Heroes])
+        {
+            SecretHash = Secrets.Hash(OldSecret),
+            Process = OldProcess,
+            Accounts = [.. w.Heroes.Select((h, i) => new HeldAccount(h, w.Accounts[i].AccountId))],
+        };
+        Assert.True(new IdRangeFile(path).TryPut(entry, out _));
+        Assert.True(w.Dungeons.Ranges.TryLoad(out var error), error);
+        Assert.Equal(1, w.Dungeons.AdoptInherited(w.Town.Tick));
+        return w;
+    }
+
+    private static DungeonInstance Adopted(World w) => Assert.Single(w.Dungeons.Manager.Live, i => i.Adopted);
+
+    private static void Relink(World w, params Guid[] held)
+    {
+        w.Dungeons.LinkConnected(Link);
+        w.Packet(new LinkRelink(OldInstance, OldSecret, held));
+    }
+
+    [Fact]
+    public void A_restarted_town_holds_its_adopted_dungeons_characters_and_routes_a_join_to_it_once_it_relinked_never_reading_it()
+    {
+        var path = TempRangeFile();
+        try
+        {
+            using var w = Restarted(path);
+            var hero = w.Heroes[0];
+            var adopted = Adopted(w);
+            Assert.Equal((OldInstance, OldPort), (adopted.Id, adopted.Port));
+            Assert.Same(adopted, w.Dungeons.InstanceOf(hero));
+            Assert.Equal(OldProcess, w.Launcher.Watched[OldInstance]);
+            Assert.Empty(w.Dungeons.Ranges.Inherited);
+
+            // The join comes before the dungeon relinked: it waits, and nothing is read.
+            w.Town.Join(9, w.Tokens[0], hero);
+            w.Step(3);
+            Assert.DoesNotContain(w.LinkSends, s => s.Message is TokenRequest);
+            Assert.DoesNotContain(w.Town.Events, e => e is JoinRefused or PlayerJoined);
+
+            Relink(w, hero);
+            Assert.True(adopted.Linked);
+            Assert.Equal([new LinkRelinked(OldInstance), new TokenRequest(hero)], w.LinkSends.Select(s => s.Message));
+            w.Packet(new TokenIssued(hero, Fresh('r')));
+            w.Step();
+
+            var routed = w.Town.Single<JoinRouted>();
+            Assert.Equal((9, hero), (routed.PeerId, routed.CharacterId));
+            Assert.Equal(new DungeonHandoffMessage("", OldPort, Fresh('r')), routed.Handoff);
+            Assert.Equal(0, w.Town.ReadsOf(hero));
+            Assert.Null(w.Lease(0));
+
+            // Linked again, a later join is routed at once, and the dungeon's ranges come from this town's counter.
+            w.LinkSends.Clear();
+            w.Town.Leave(9);
+            w.Town.Join(10, w.Tokens[0], hero);
+            w.Step();
+            Assert.Equal(new TokenRequest(hero), Assert.Single(w.LinkSends).Message);
+            w.LinkSends.Clear();
+            w.Packet(new IdRangeRequest(3));
+            var range = Assert.IsType<IdRange>(Assert.Single(w.LinkSends).Message);
+            Assert.Equal([new IdSpan(900_000, 100), new IdSpan(range.First, range.Count)], w.Dungeons.Ranges.Find(OldInstance)!.Ranges);
+            Assert.Equal(0, w.Town.ReadsOf(hero));
+            Assert.Empty(w.Errors);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void A_join_for_a_character_the_relink_says_was_let_go_meanwhile_is_read_in_town()
+    {
+        var path = TempRangeFile();
+        try
+        {
+            using var w = Restarted(path, players: 2);
+            w.Town.Join(9, w.Tokens[0], w.Heroes[0]);
+            w.Step();
+
+            Relink(w, w.Heroes[1]);
+            Assert.Null(w.Dungeons.InstanceOf(w.Heroes[0]));
+            Assert.DoesNotContain(w.LinkSends, s => s.Message is TokenRequest);
+            w.StepUntil(() => w.Lease(0) is { State: LeaseState.Online });
+            var file = new IdRangeFile(path);
+            Assert.True(file.TryLoad(out _));
+            Assert.Equal(new[] { w.Heroes[1] }, Assert.Single(file.Inherited).Held);
+            Assert.Empty(w.Errors);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void An_adopted_dungeon_that_never_relinks_is_stopped_and_its_characters_are_the_towns_once_its_process_is_gone()
+    {
+        var path = TempRangeFile();
+        try
+        {
+            var limits = new InstanceLimits { StartTimeoutTicks = StartTimeout, RelinkTicks = 20, ExitTimeoutTicks = 30 };
+            using var w = Restarted(path, limits: limits);
+            var hero = w.Heroes[0];
+            w.Step(limits.AdoptedRelinkWaitTicks - 2);
+            Assert.Empty(w.Launcher.Stopped);
+            Assert.NotNull(w.Dungeons.InstanceOf(hero));
+            w.Step(2);
+            Assert.Equal(new[] { OldInstance }, w.Launcher.Stopped);
+            Assert.Equal(InstanceFailure.NotRelinked, Adopted(w).Failure);
+            Assert.Same(Adopted(w), w.Dungeons.InstanceOf(hero));
+
+            w.Dungeons.ProcessExited(OldInstance, w.Town.Tick);
+            Assert.Null(w.Dungeons.InstanceOf(hero));
+            Assert.Empty(w.Dungeons.Manager.Live);
+            var file = new IdRangeFile(path);
+            Assert.True(file.TryLoad(out _));
+            Assert.Empty(file.Inherited);
+
+            Assert.Equal(JoinRefusal.None, w.JoinAgain(0, 9)!.Refusal);
+            Assert.True(w.Town.ReadsOf(hero) > 0);
+            Assert.Empty(w.Errors);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void An_adopted_dungeon_is_never_told_its_roster_left_the_party_and_its_party_commands_are_answered_from_here()
+    {
+        var path = TempRangeFile();
+        try
+        {
+            using var w = Restarted(path, players: 2);
+            Relink(w, [.. w.Heroes]);
+            w.Step(5);
+            Assert.DoesNotContain(w.LinkSends, s => s.Message is PartyMemberLeft or PartyChatLine);
+
+            w.LinkSends.Clear();
+            w.Packet(new DungeonPartyCommand(w.Heroes[0], PartyCommand.Leave, ""));
+            Assert.Equal(new DungeonSystemLine(w.Heroes[0], "You are not in a party."), Assert.Single(w.LinkSends).Message);
+            w.Packet(new PartyChatLine(w.Heroes[0], "Hero0", "still here"));
+            Assert.DoesNotContain(w.Sends, s => s.Message is ChatLineMessage);
+            Assert.Empty(w.Errors);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void A_join_for_another_character_of_an_adopted_characters_account_asks_that_dungeon_to_let_the_first_go()
+    {
+        var path = TempRangeFile();
+        try
+        {
+            using var w = Restarted(path);
+            var (alt, token) = w.Alt(0);
+            Relink(w, w.Heroes[0]);
+            w.LinkSends.Clear();
+
+            w.Town.Join(9, token, alt);
+            w.Step();
+            Assert.Equal(new DropPlayer(w.Heroes[0], DropReason.SameAccountJoin), Assert.Single(w.LinkSends).Message);
+            Assert.Equal(0, w.Town.ReadsOf(alt));
+
+            w.Packet(new PlayerSaved(w.Heroes[0]));
+            w.StepUntil(() => w.Town.Joins.Leases.Any(l => l.CharacterId == alt && l.State == LeaseState.Online));
+            Assert.Empty(w.Errors);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void A_stopping_town_neither_waits_for_nor_stops_an_adopted_dungeon_that_never_relinked_and_keeps_its_entry()
+    {
+        var path = TempRangeFile();
+        try
+        {
+            using var w = Restarted(path);
+            w.Dungeons.BeginShutdown(w.Town.Tick);
+            Assert.True(w.Dungeons.ShutdownDone(w.Town.Tick));
+            w.Step(StartTimeout);
+            Assert.Empty(w.Launcher.Stopped);
+            var file = new IdRangeFile(path);
+            Assert.True(file.TryLoad(out _));
+            Assert.Equal(OldInstance, Assert.Single(file.Inherited).InstanceId);
+            Assert.Empty(w.Errors);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void The_range_file_records_what_a_restarted_town_needs_to_adopt_a_started_instance()
+    {
+        var path = TempRangeFile();
+        try
+        {
+            using var w = new World(players: 2, ranges: new IdRangeFile(path));
+            w.InDungeon();
+            var file = new IdRangeFile(path);
+            Assert.True(file.TryLoad(out _));
+            var entry = Assert.Single(file.Inherited);
+            Assert.Equal(Secrets.Hash(w.Instance.Secret), entry.SecretHash);
+            Assert.DoesNotContain(w.Instance.Secret, File.ReadAllText(path));
+            Assert.Equal(w.Launcher.IdentityOf(w.Instance.Id), entry.Process);
+            Assert.Equal(w.Heroes.Select((h, i) => new HeldAccount(h, w.Accounts[i].AccountId)).OrderBy(a => a.Character), entry.Accounts);
+
+            // A later town adopts it under the same id, with the same accounts, and watches the same process.
+            using var later = new World(players: 0, ranges: new IdRangeFile(path), join: false);
+            Assert.True(later.Dungeons.Ranges.TryLoad(out _));
+            Assert.Equal(1, later.Dungeons.AdoptInherited(later.Town.Tick));
+            var adopted = Assert.Single(later.Dungeons.Manager.Live);
+            Assert.Equal((w.Instance.Id, w.Instance.Port), (adopted.Id, adopted.Port));
+            Assert.Equal(w.Heroes.ToHashSet(), adopted.Held.ToHashSet());
+            Assert.Equal(entry.Process, later.Launcher.Watched[adopted.Id]);
+            Assert.Equal(entry.Accounts, later.Dungeons.Ranges.Find(adopted.Id)!.Accounts);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
     }
 }

@@ -49,7 +49,7 @@ public class DungeonLayoutTests
         var rooms = new RoomPlace?[] { new RoomPlace(Box, At(0, 9)), new RoomPlace(Box with { Center = new Vector3(0, 0, 30) }, At(0, 29)) };
         var layout = DungeonLayout.Create(rooms, At(0, 0), out var problems);
         Assert.Empty(problems);
-        Assert.Equal(rooms, layout.Rooms);
+        Assert.Equal(rooms.Select(r => r!), layout.Rooms);
         Assert.Equal(At(0, 0), layout.Entry);
     }
 

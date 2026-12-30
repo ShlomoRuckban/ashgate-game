@@ -33,6 +33,8 @@ public static class ControlLink
         new MessageType(MessageKind.DungeonPartyCommand, DungeonPartyCommand.MaxBytes, MessageDirection.ClientToServer, DungeonPartyCommand.Read),
         new MessageType(MessageKind.DungeonSystemLine, DungeonSystemLine.MaxBytes, MessageDirection.ServerToClient, DungeonSystemLine.Read),
         new MessageType(MessageKind.IdRangeRequest, IdRangeRequest.MaxBytes, MessageDirection.ClientToServer, IdRangeRequest.Read),
+        new MessageType(MessageKind.LinkRelink, LinkRelink.MaxBytes, MessageDirection.ClientToServer, LinkRelink.Read),
+        new MessageType(MessageKind.LinkRelinked, LinkRelinked.MaxBytes, MessageDirection.ServerToClient, LinkRelinked.Read),
     ]);
 }
 
@@ -128,6 +130,64 @@ public sealed record LinkHello(long InstanceId, string Secret) : IMessage
         if (!r.I64(out var id) || !LinkWire.Token(r, out var secret)) return null;
         if (id < 1) { r.Fail(RefusalReason.OutOfRange); return null; }
         return new LinkHello(id, secret);
+    }
+}
+
+/// <summary>
+/// A running dungeon's first message on a new link after its old one dropped (its town went away): which instance it is, proved by
+/// its secret, and the roster characters it still holds. Only a town that adopted the instance from its range file takes it.
+/// </summary>
+public sealed record LinkRelink(long InstanceId, string Secret, IReadOnlyList<Guid> Held) : IMessage
+{
+    public const int MaxBytes = 1 + 8 + LinkWire.TokenField + 1 + InstanceLimits.MaxRoster * LinkWire.GuidBytes;
+
+    public IReadOnlyList<Guid> Held { get; init; } = ValueList<Guid>.Of(Held);
+
+    public MessageKind Kind => MessageKind.LinkRelink;
+
+    public override string ToString() => $"LinkRelink {{ InstanceId = {InstanceId}, Secret = (hidden), Held = [{string.Join(", ", Held)}] }}";
+
+    public void Write(PacketWriter w)
+    {
+        if (InstanceId < 1) w.Fail(RefusalReason.OutOfRange);
+        w.I64(InstanceId);
+        LinkWire.Token(w, Secret);
+        LinkWire.Count(w, Held.Count, 0, InstanceLimits.MaxRoster);
+        foreach (var c in Held) LinkWire.Guid(w, c);
+    }
+
+    public static IMessage? Read(PacketReader r)
+    {
+        if (!r.I64(out var id) || !LinkWire.Token(r, out var secret) || !LinkWire.Count(r, 0, InstanceLimits.MaxRoster, out var count)) return null;
+        if (id < 1) { r.Fail(RefusalReason.OutOfRange); return null; }
+        var held = new List<Guid>(count);
+        for (var i = 0; i < count; i++)
+        {
+            if (!LinkWire.Guid(r, out var c)) return null;
+            held.Add(c);
+        }
+        return new LinkRelink(id, secret, held);
+    }
+}
+
+/// <summary>The town's answer to an accepted <see cref="LinkRelink"/>: the dungeon is linked again and may send what it kept.</summary>
+public sealed record LinkRelinked(long InstanceId) : IMessage
+{
+    public const int MaxBytes = 1 + 8;
+
+    public MessageKind Kind => MessageKind.LinkRelinked;
+
+    public void Write(PacketWriter w)
+    {
+        if (InstanceId < 1) w.Fail(RefusalReason.OutOfRange);
+        w.I64(InstanceId);
+    }
+
+    public static IMessage? Read(PacketReader r)
+    {
+        if (!r.I64(out var id)) return null;
+        if (id < 1) { r.Fail(RefusalReason.OutOfRange); return null; }
+        return new LinkRelinked(id);
     }
 }
 

@@ -269,7 +269,7 @@ M8.2e3                         ──► M8.2g
 M8.2e (all five parts)         ──► M8.3a, M8.10b (+ M8.10a), M8.8a (+ M8.3c), M8.2f (+ BE-1)
 M8.3a + M8.3b + M8.10b         ──► M8.3c
 M8.4a + M8.3c                  ──► M8.4b
-M8.5a + M8.4b + M8.2c          ──► M8.5b ──► M8.5c, M8.5d, M8.5e (M8.5b1 needs only M8.4b and M8.2c; M8.5b1 ──► M8.5b2a ──► M8.5b2b1 ──► M8.5b2b2 ──► M8.5b3a ──► M8.5b3b; M8.5c1 ──► M8.5c2; M8.5d1 ──► M8.5d2, and M8.5d3a ──► M8.5d3b alone)
+M8.5a + M8.4b + M8.2c          ──► M8.5b ──► M8.5c, M8.5d, M8.5e (M8.5b1 needs only M8.4b and M8.2c; M8.5b1 ──► M8.5b2a ──► M8.5b2b1 ──► M8.5b2b2 ──► M8.5b3a ──► M8.5b3b; M8.5c1 ──► M8.5c2a ──► M8.5c2b; M8.5d1 ──► M8.5d2, and M8.5d3a ──► M8.5d3b alone)
 M8.6a + M8.5b + M8.5d + M8.5e  ──► M8.6b (+ question 1)
 M8.6b + M8.5d                  ──► M8.6c ──► M8.6d ──► M8.6e ──► M8.6j, M8.6i
 M8.6e + M8.6j                  ──► M8.6f (gate)
@@ -878,6 +878,28 @@ Issue: #354
 - The first bullet's last part: a restarted town reattaches to each live dungeon over its control link, or stops it and waits for its saves before reloading those characters; meanwhile a join for a character that dungeon holds is routed to it. #259's comments (the adopt API and relinking hello from M8.5a; a reattached dungeon not told every roster member left the party, from M8.5b3b) go here.
 
 Acceptance: the second part of the online scenario (a town restarted while the dungeon runs issues no id inside its range, and a join for a character it holds is routed to it); unit tests for the reattach (or the stop and wait) and the routing.
+
+**Split** (M8.5c2 task chat, 2026-12-30): too big for one PR, so it runs as two, each with its own issue. Together they cover the bullet and acceptance above; a task that depends on M8.5c2 waits for both.
+
+##### M8.5c2a: The reattach on the servers
+
+Depends on: M8.5c1  
+Gate: none  
+Issue: #354
+
+- The bullet above on the servers: a dungeon whose link drops without the town's shutdown keeps its run and relinks for a window (data); a restarted town adopts each live instance of its file (its id, port, held characters and accounts; a secret's hash and the process to watch are recorded in the file), takes its relink, holds its characters meanwhile and routes their joins to it, and stops it and waits for it to be gone when no relink comes. An adopted dungeon is never told its roster left the party. #259's and #354's comments (old entries dropped once gone, a failed removal not written back, a range at or below one held refused).
+
+Acceptance: unit tests for the reattach, the stop and wait and the routing.
+
+##### M8.5c2b: A restarted town in a scenario
+
+Depends on: M8.5c2a  
+Gate: none  
+Issue: #363
+
+- The online scenario: the town killed and started again with the same configuration while the dungeon runs, and the harness it needs (the town restarted with its range file, the memory store's accounts and characters seeded again under the same ids, the old dungeon process ended with the scenario). Fixes the scenario finds in the dungeon's relink glue.
+
+Acceptance: the second part of the online scenario above.
 
 ## M8.5d: Leaving, dropped players and reconnects
 

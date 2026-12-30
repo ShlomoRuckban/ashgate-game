@@ -176,6 +176,33 @@ public class DungeonPlayersTests
     }
 
     [Fact]
+    public void A_range_starting_below_the_end_of_one_held_before_is_refused_even_once_that_one_is_used_up()
+    {
+        var w = new World();
+        Assert.True(w.Players.IdsGranted(new IdRange(1000, 1000)));
+        for (var i = 0; i < 500; i++) w.Session.Ids.Issue();
+        Assert.True(w.Players.IdsGranted(new IdRange(2000, 10)));
+        // Neither overlaps what is still unissued, but both lie below the end of a range held before (ids 1000 to 1499 are issued).
+        Assert.False(w.Players.IdsGranted(new IdRange(1000, 100)));
+        Assert.False(w.Players.IdsGranted(new IdRange(1500, 10)));
+        Assert.Equal(510, w.Session.Ids.Remaining);
+        Assert.True(w.Players.IdsGranted(new IdRange(2010, 10)));
+    }
+
+    [Fact]
+    public void Held_lists_the_roster_characters_not_let_go_yet_for_a_relink()
+    {
+        var w = new World(members: 2);
+        Assert.Empty(w.Players.Held);
+        var tokens = w.Ready();
+        Assert.Equal(w.Heroes.ToHashSet(), w.Players.Held.ToHashSet());
+        var joined = w.Join(5, w.Heroes[0], tokens[w.Heroes[0]]);
+        Assert.True(w.Players.SendBack(joined.Player.PlayerId));
+        w.StepUntil(() => w.Link.OfType<PlayerSaved>().Any());
+        Assert.Equal(new[] { w.Heroes[1] }, w.Players.Held);
+    }
+
+    [Fact]
     public void A_join_with_its_token_loads_the_stored_character_once_and_sends_its_state()
     {
         var w = new World();

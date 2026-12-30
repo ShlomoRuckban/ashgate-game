@@ -10,7 +10,7 @@ namespace Ashgate.Online;
 /// <summary>
 /// What can ask a server process to stop, gathered for its main thread: a <c>quit</c> line (or any other command) on
 /// standard input, a signal, and the parent process exiting (<c>--exit-with-parent</c>, so a test run that is killed
-/// leaves no server behind). Godot itself turns no signal into a close request (checked in its 4.8 source: it only
+/// leaves no server behind; a dungeon only hears of it, and ends once its relink window passed with no town). Godot itself turns no signal into a close request (checked in its 4.8 source: it only
 /// uses Ctrl+C for the script debugger). On Windows .NET maps the console events to signals (its 10.0 source,
 /// <c>PosixSignalRegistration.Windows.cs</c>): Ctrl+C is SIGINT, Ctrl+Break SIGQUIT, the console window closing
 /// SIGHUP and a system shutdown SIGTERM.
@@ -27,10 +27,17 @@ public sealed class ServerConsole : IDisposable
     private volatile string? _forceReason;
     private int _signalCount;
 
+    private readonly bool _stopWithParent;
+
     /// <param name="closeWaitMs">How long a Windows console close or shutdown holds the process for the clean stop.</param>
-    public ServerConsole(int? parentPid, int closeWaitMs)
+    /// <param name="stopWithParent">
+    /// False: the parent exiting is only reported (<see cref="ParentExited"/>), not a stop (a dungeon outlives its town to relink).
+    /// A parent already gone at the start stops the process either way.
+    /// </param>
+    public ServerConsole(int? parentPid, int closeWaitMs, bool stopWithParent = true)
     {
         _closeWaitMs = closeWaitMs;
+        _stopWithParent = stopWithParent;
         if (parentPid is { } pid)
         {
             try
@@ -60,10 +67,13 @@ public sealed class ServerConsole : IDisposable
     {
         get
         {
-            if (_stopReason is null && _parent is { HasExited: true }) _stopReason = $"parent process {_parent.Id} exited";
+            if (_stopReason is null && _stopWithParent && ParentExited) _stopReason = $"parent process {_parent!.Id} exited";
             return _stopReason;
         }
     }
+
+    /// <summary>The parent process (<c>--exit-with-parent</c>) has exited.</summary>
+    public bool ParentExited => _parent is { HasExited: true };
 
     /// <summary>Signals received so far; one after the stop began asks to force it (a hung save can't keep the process up).</summary>
     public int SignalCount => Volatile.Read(ref _signalCount);

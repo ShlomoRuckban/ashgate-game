@@ -282,10 +282,18 @@ public partial class TownServer : Node
             _dungeons = new TownDungeons(_joins, _parties, _processes, instances, served, config.DungeonAddress, line => GD.Print($"{Tag} {line}"),
                 error: line => GD.PushError($"{Tag} {line}"), ranges: ranges);
             _chat.PartyLineSent = _dungeons.RelayPartyLine;
+            if (ranges.Inherited.Count is var inherited and > 0)
+                GD.Print($"{Tag} adopted {_dungeons.AdoptInherited(_tick)} of {inherited} live instance(s) from the last town; "
+                    + $"each has {instances.AdoptedRelinkWaitTicks} ticks to relink");
             GD.Print($"{Tag} dungeons: ports {instances.FirstPort}..{instances.LastPort}, up to {instances.MaxInstances} at once, control link on "
                 + $"127.0.0.1:{config.LinkPort}, starts hand off within {registry.Limits.StartHandOffTicks} ticks");
         }
-        else GD.Print($"{Tag} dungeons: off (a start ends at its countdown)");
+        else
+        {
+            GD.Print($"{Tag} dungeons: off (a start ends at its countdown)");
+            if (ranges.Inherited.Count > 0)
+                GD.PushWarning($"{Tag} the id range file lists {ranges.Inherited.Count} live instance(s) from the last town, but dungeons are off: their characters aren't held for them");
+        }
 
         _log = new RefusedPacketLog(line => GD.Print($"{Tag} {line}"));
         _registry = new PeerRegistry(config.Limits, DataVersion.Current, _log);

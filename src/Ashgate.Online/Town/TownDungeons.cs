@@ -14,6 +14,17 @@ public interface IDungeonLauncher
 
     /// <summary>Stops the instance's process if it still runs; <see cref="TownDungeons.ProcessExited"/> follows once it is gone.</summary>
     void Stop(long instanceId);
+
+    /// <summary>The process started for the instance, for the range file (a restarted town watches it); null when unknown.</summary>
+    ProcessIdentity? IdentityOf(long instanceId) => null;
+
+    /// <summary>
+    /// Watches an adopted instance's process, which another town started: <see cref="TownDungeons.ProcessExited"/> follows once it is
+    /// gone (at once when it already is), and <see cref="Stop"/> stops it.
+    /// </summary>
+    void Watch(long instanceId, ProcessIdentity process)
+    {
+    }
 }
 
 /// <summary>
@@ -42,7 +53,10 @@ public interface IDungeonLauncher
 /// goes once its process is gone. A town join for a character a handed-off run's dungeon holds is routed back to that dungeon with
 /// a fresh token (<see cref="RouteJoin"/>, the one place such joins are routed), and a join for another character of the same
 /// account makes the town ask that dungeon to save and let the first go (<see cref="Drop"/>, <see cref="DropReason.SameAccountJoin"/>)
-/// before the second is read. Instances are keyed by id. Every handler catches and logs, so one fault can't leave a
+/// before the second is read. A restarted town adopts the live instances its range file kept (<see cref="AdoptInherited"/>): their
+/// characters stay held and their joins are routed to them, also while they relink; they relink with <see cref="LinkRelink"/>, are
+/// never told their roster left the party (this town has no party of theirs; their party lines stay in the dungeon), and are stopped
+/// and waited for when no relink comes. Instances are keyed by id. Every handler catches and logs, so one fault can't leave a
 /// character held. Driven from the town's main thread; the glue sends what <see cref="TakeLinkSends"/>, <see cref="TakeSends"/> and
 /// <see cref="TakeKicks"/> return. Cost: one pass over the live instances per tick (at most <see cref="InstanceLimits.MaxInstances"/>);
 /// a start's steps scan its roster (at most 8) (estimate, unmeasured).
@@ -77,6 +91,9 @@ public sealed class TownDungeons
     private readonly List<long> _departLater = [];
     // Token requests sent per character and not answered yet: only the answer to the last one carries the token that works.
     private readonly Dictionary<Guid, int> _tokenAsks = [];
+    // Adopted instances (no run of this town's): their characters' accounts, and the characters whose joins wait for their relink.
+    private readonly Dictionary<long, IReadOnlyList<HeldAccount>> _adoptedAccounts = [];
+    private readonly Dictionary<long, HashSet<Guid>> _routesAfterRelink = [];
     private long _tick;
     private long? _stoppingAt;
     private bool _stopGaveUp;
@@ -150,6 +167,37 @@ public sealed class TownDungeons
     /// <summary>The instance a character's start or run is with, if any.</summary>
     public DungeonInstance? InstanceOf(Guid characterId) => Manager.HolderOf(characterId);
 
+    /// <summary>
+    /// A restarted town's first step, before any join is taken: each live instance the range file kept from the town before is
+    /// adopted (<see cref="InstanceManager.Adopt"/>), so its characters stay the dungeon's and their joins are routed to it, and its
+    /// process is watched when the file names it. The dungeon relinks with <see cref="LinkRelink"/>; one that doesn't is stopped once
+    /// <see cref="InstanceLimits.AdoptedRelinkWaitTicks"/> passed, and its characters are the town's again once its process is gone
+    /// (the store then holds their last saves). Returns how many were adopted.
+    /// </summary>
+    public int AdoptInherited(long tick)
+    {
+        _tick = tick;
+        var adopted = 0;
+        foreach (var inherited in Ranges.Inherited.ToList())
+        {
+            Guarded("an adopted instance", () =>
+            {
+                if (Manager.Adopt(inherited, tick, out var problem) is not { } instance)
+                {
+                    _error?.Invoke($"range file entry {inherited.InstanceId} can't be adopted ({problem}); its ids stay reserved and nobody relinks to it");
+                    return;
+                }
+                adopted++;
+                var accounts = ValueList<HeldAccount>.Of([.. inherited.Accounts.Where(a => instance.Holds(a.Character))]);
+                _adoptedAccounts[instance.Id] = accounts;
+                var entry = inherited with { InstanceId = instance.Id, Held = [.. instance.Held], Accounts = accounts, SecretHash = instance.SecretHash };
+                if (!Ranges.TryAdopt(inherited, entry, out var error)) _error?.Invoke($"{instance}: {error}");
+                if (inherited.Process is { Valid: true } process) _launcher.Watch(instance.Id, process);
+            });
+        }
+        return adopted;
+    }
+
     /// <summary>The messages for control links (roster answers, store answers, the town's shutdown), with their link.</summary>
     public IReadOnlyList<(int Link, IMessage Message)> TakeLinkSends()
     {
@@ -196,6 +244,7 @@ public sealed class TownDungeons
             if (outcome.Reply is { } reply) _linkSends.Add((link, reply));
             // The first range follows the roster, so the dungeon holds ids before it loads anyone.
             if (outcome.Reply is RosterMessage && l.Instance is { } linked) HandRange(link, linked, null);
+            if (outcome.Reply is LinkRelinked && l.Instance is { } relinked) OnRelinked(link, relinked);
             if (outcome.Message is { } message && l.Instance is { } instance) OnLinkMessage(link, instance, message);
             if (outcome.Close) _linkCloses.Add(link);
         });
@@ -232,7 +281,10 @@ public sealed class TownDungeons
     /// After <see cref="BeginShutdown"/>: every instance's process is confirmed gone (so its saves landed before the town exits), or
     /// <see cref="InstanceLimits.ExitTimeoutTicks"/> plus <see cref="DrainTicks"/> passed.
     /// </summary>
-    public bool ShutdownDone(long tick) => _stoppingAt is not null && (Manager.Live.All(i => i.ProcessGone) || StopTimedOut(tick));
+    public bool ShutdownDone(long tick) => _stoppingAt is not null && (Manager.Live.All(i => i.ProcessGone || Unrelinked(i)) || StopTimedOut(tick));
+
+    // An adopted dungeon that never relinked isn't this town's to stop: it keeps its file entry for the next town, or ends on its own.
+    private static bool Unrelinked(DungeonInstance instance) => instance is { Adopted: true, RelinkBy: not null };
 
     private bool StopTimedOut(long tick) => _stoppingAt is { } at && tick - at >= Manager.Limits.ExitTimeoutTicks + DrainTicks;
 
@@ -307,7 +359,7 @@ public sealed class TownDungeons
             if (!_stopGaveUp && StopTimedOut(tick))
             {
                 _stopGaveUp = true;
-                foreach (var instance in Manager.Live.Where(i => !i.ProcessGone))
+                foreach (var instance in Manager.Live.Where(i => !i.ProcessGone && !Unrelinked(i)))
                 {
                     Log($"{instance} didn't exit within the stop's wait; stopping its process");
                     _launcher.Stop(instance.Id);
@@ -413,13 +465,41 @@ public sealed class TownDungeons
     /// </summary>
     private bool RouteJoin(Guid characterId)
     {
-        if (Manager.HolderOf(characterId) is not { State: InstanceState.Running or InstanceState.Ended, ShutdownAnnounced: false } instance
-            || !_runs.TryGetValue(instance.Id, out var run) || run is not { HandedOff: true, Cancelled: false } || LinkOf(instance) is not { } link)
+        if (Manager.HolderOf(characterId) is not { State: InstanceState.Running or InstanceState.Ended, ShutdownAnnounced: false } instance) return false;
+        // An adopted instance (a dungeon from before this town's start) has no run here; one still waiting for its relink is asked once it relinked.
+        if (instance.Adopted)
+        {
+            if (LinkOf(instance) is { } adoptedLink) AskToken(adoptedLink, instance, characterId);
+            else if (instance.RelinkBy is not null)
+            {
+                if (!_routesAfterRelink.TryGetValue(instance.Id, out var waiting)) _routesAfterRelink[instance.Id] = waiting = [];
+                waiting.Add(characterId);
+                Log($"{instance} hasn't relinked yet; character {characterId}'s join waits for it");
+            }
+            else return false;
+            return true;
+        }
+        if (!_runs.TryGetValue(instance.Id, out var run) || run is not { HandedOff: true, Cancelled: false } || LinkOf(instance) is not { } link)
             return false;
+        AskToken(link, instance, characterId);
+        return true;
+    }
+
+    private void AskToken(int link, DungeonInstance instance, Guid characterId)
+    {
         _tokenAsks[characterId] = _tokenAsks.GetValueOrDefault(characterId) + 1;
         _linkSends.Add((link, new TokenRequest(characterId)));
         Log($"{instance} is asked for a fresh token for character {characterId} (a join routed back to it)");
-        return true;
+    }
+
+    // An adopted instance relinked: each character whose joins waited for it gets one token asked for now, however many joins waited.
+    private void OnRelinked(int link, DungeonInstance instance)
+    {
+        Log($"{instance} relinked; it holds {instance.Held.Count} character(s)");
+        RecordHeld(instance);
+        if (!_routesAfterRelink.Remove(instance.Id, out var waiting)) return;
+        foreach (var character in waiting)
+            if (instance.Holds(character)) AskToken(link, instance, character);
     }
 
     // Only the last request's answer is handed on: the older tokens stopped working when the newer ones were issued.
@@ -445,6 +525,12 @@ public sealed class TownDungeons
             if (run is not { HandedOff: true, Cancelled: false } || run.Instance.ProcessGone) continue;
             foreach (var (character, account) in run.Accounts)
                 if (account == accountId && character != except && run.Instance.Holds(character)) return character;
+        }
+        foreach (var (id, accounts) in _adoptedAccounts)
+        {
+            if (Manager.Find(id) is not { ProcessGone: false } instance) continue;
+            foreach (var (character, account) in accounts)
+                if (account == accountId && character != except && instance.Holds(character)) return character;
         }
         return null;
     }
@@ -478,7 +564,7 @@ public sealed class TownDungeons
             return;
         }
         var span = new IdSpan(first, size);
-        var entry = new LiveInstanceRanges(instance.Id, instance.PartyId, instance.Port, [.. Ranges.Find(instance.Id)?.Ranges ?? [], span], [.. instance.Held]);
+        var entry = Entry(instance, [.. Ranges.Find(instance.Id)?.Ranges ?? [], span]);
         if (!Ranges.TryPut(entry, out var error))
         {
             _error?.Invoke($"{instance}: no item id range handed out: {error}");
@@ -492,7 +578,21 @@ public sealed class TownDungeons
     private void RecordHeld(DungeonInstance instance)
     {
         if (Ranges.Find(instance.Id) is not { } entry) return;
-        if (!Ranges.TryPut(entry with { Held = [.. instance.Held] }, out var error)) _error?.Invoke($"{instance}: {error}");
+        if (!Ranges.TryPut(Entry(instance, entry.Ranges), out var error)) _error?.Invoke($"{instance}: {error}");
+    }
+
+    // What a restarted town needs to adopt the instance: what it holds and whose they are, its secret's hash and its process.
+    private LiveInstanceRanges Entry(DungeonInstance instance, IReadOnlyList<IdSpan> ranges)
+    {
+        IEnumerable<HeldAccount> accounts = _runs.TryGetValue(instance.Id, out var run)
+            ? run.Accounts.Select(a => new HeldAccount(a.Key, a.Value))
+            : _adoptedAccounts.GetValueOrDefault(instance.Id) ?? ValueList<HeldAccount>.Empty;
+        return new LiveInstanceRanges(instance.Id, instance.PartyId, instance.Port, ranges, [.. instance.Held])
+        {
+            SecretHash = instance.SecretHash,
+            Process = Ranges.Find(instance.Id)?.Process ?? _launcher.IdentityOf(instance.Id),
+            Accounts = ValueList<HeldAccount>.Of([.. accounts.Where(a => instance.Holds(a.Character)).OrderBy(a => a.Character)]),
+        };
     }
 
     /// <summary>
@@ -538,6 +638,12 @@ public sealed class TownDungeons
     // The answer goes ahead of a DropPlayer the command caused, so the player reads it before its goodbye.
     private void PartyCommandFromDungeon(int link, DungeonInstance instance, DungeonPartyCommand command)
     {
+        // This town never had the party of a run from before its start.
+        if (instance.Adopted)
+        {
+            _linkSends.Add((link, new DungeonSystemLine(command.CharacterId, PartyText.Refusal(PartyRefusal.NotInParty))));
+            return;
+        }
         if (!_runs.TryGetValue(instance.Id, out var run) || run is not { HandedOff: true }) return;
         if (run.Members.FirstOrDefault(m => m.Character == command.CharacterId) is not { Player: not 0 } member) return;
         var at = _linkSends.Count;
@@ -643,6 +749,12 @@ public sealed class TownDungeons
         if (instance.NeedsStop) _launcher.Stop(instance.Id);
         // Gone, it issues no more ids, and the store holds every one it saved: the town's next start covers them.
         if (instance.ProcessGone && !Ranges.TryRemove(instance.Id, out var error)) _error?.Invoke($"{instance}: {error}");
+        if (instance.ProcessGone && instance.Adopted)
+        {
+            _adoptedAccounts.Remove(instance.Id);
+            _routesAfterRelink.Remove(instance.Id);
+            Log($"{instance} (adopted) ended{(instance.State == InstanceState.Exited ? ", every character saved" : $" ({instance.Failure}); the store holds its characters' last saves")}");
+        }
         if (!_runs.TryGetValue(instance.Id, out var run)) return;
         // A clean exit before the handoff (the dungeon let everyone go) ends the start too, not only a failure.
         if ((instance.State == InstanceState.Failed || instance.ProcessGone) && !run.HandedOff && !run.Cancelled)

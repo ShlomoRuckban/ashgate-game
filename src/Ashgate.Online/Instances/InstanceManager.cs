@@ -92,6 +92,58 @@ public sealed class InstanceManager
         return new StartResult(instance, StartRefusal.None);
     }
 
+    /// <summary>
+    /// A restarted town takes over a live instance its range file recorded (the town that started it is gone; its process may still
+    /// run): it holds the entry's characters, its port is reserved when it is this town's and free, and it waits
+    /// <see cref="InstanceLimits.AdoptedRelinkWaitTicks"/> for the process to relink (<see cref="Relinked"/>) before it fails
+    /// (<see cref="InstanceFailure.NotRelinked"/>). It keeps its id when the entry carries a secret's hash (the process relinks with that
+    /// id); one without (it can't relink) gets a new id. Later instances get ids above every adopted one. A character another
+    /// instance holds already stays with that one. Null, with <paramref name="problem"/>, for an entry that can't be adopted.
+    /// </summary>
+    public DungeonInstance? Adopt(LiveInstanceRanges entry, long tick, out string? problem)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        problem = null;
+        if (entry.InstanceId < 1 || entry.Held.Count > InstanceLimits.MaxRoster || entry.Held.Contains(Guid.Empty) || entry.Held.Distinct().Count() != entry.Held.Count)
+        {
+            problem = $"entry {entry.InstanceId} names no instance, or its characters aren't a roster";
+            return null;
+        }
+        var keepsId = entry.SecretHash is not null && !_live.ContainsKey(entry.InstanceId);
+        var id = keepsId ? entry.InstanceId : Math.Max(_nextId, _live.Keys.DefaultIfEmpty(0).Max() + 1);
+        _nextId = Math.Max(_nextId, id + 1);
+        var taken = entry.Held.Where(_holders.ContainsKey).ToList();
+        var held = entry.Held.Where(c => !_holders.ContainsKey(c)).Select(c => new RosterMember(c, BackendClient.AccountRole.Player, false)).ToList();
+        var instance = new DungeonInstance(id, entry.PartyId, entry.Port, keepsId ? entry.SecretHash : null, held, tick, tick + Limits.AdoptedRelinkWaitTicks)
+        {
+            HoldsPort = _ports.TryTake(entry.Port),
+        };
+        if (held.Count == 0) instance.EmptySinceTick = tick;
+        _live[id] = instance;
+        foreach (var m in held) _holders[m.CharacterId] = instance;
+        _log?.Invoke($"[instances] {instance} adopted from the range file (entry {entry.InstanceId}) holding {held.Count} character(s)"
+            + (keepsId ? "; waiting for it to relink" : "; it can't relink (no secret recorded)")
+            + (taken.Count > 0 ? $"; {taken.Count} of its characters stay with the instance already holding them" : ""));
+        return instance;
+    }
+
+    /// <summary>
+    /// An adopted instance's process relinked with its secret (<see cref="InstanceLink"/>) and said which characters it still holds:
+    /// every other one it was adopted with is released as saved (it let them go meanwhile, and its saves came first). False unless it is
+    /// adopted, waiting for its relink and not failed.
+    /// </summary>
+    public bool Relinked(long instanceId, IReadOnlyCollection<Guid> stillHeld, long tick)
+    {
+        ArgumentNullException.ThrowIfNull(stillHeld);
+        if (Find(instanceId) is not { Adopted: true, RelinkBy: not null, State: not InstanceState.Failed } i) return false;
+        i.RelinkBy = null;
+        var gone = i.Held.Where(c => !stillHeld.Contains(c)).ToList();
+        _log?.Invoke($"[instances] {i} relinked; it still holds {i.Held.Count - gone.Count} character(s), {gone.Count} let go meanwhile");
+        foreach (var c in gone) PlayerSaved(instanceId, c, tick);
+        if (i.Held.Count == 0) i.EmptySinceTick ??= tick;
+        return true;
+    }
+
     /// <summary>The dungeon reported ready over its authenticated link. False when it isn't starting.</summary>
     public bool MarkReady(long instanceId) => Move(instanceId, InstanceState.Starting, InstanceState.Ready);
 
@@ -152,7 +204,7 @@ public sealed class InstanceManager
         else if (i.State != InstanceState.Failed) i.State = InstanceState.Exited;
         i.ProcessGone = true;
         _live.Remove(instanceId);
-        _ports.Return(i.Port);
+        if (i.HoldsPort) _ports.Return(i.Port);
         var unsaved = i.ReleaseAll();
         foreach (var c in unsaved) _holders.Remove(c);
         _log?.Invoke($"[instances] {i} process gone; {unsaved.Count} character(s) released unsaved");
@@ -174,6 +226,8 @@ public sealed class InstanceManager
             if (i.State == InstanceState.Failed) continue;
             if (i.State == InstanceState.Starting && tick - i.StartedTick >= Limits.StartTimeoutTicks)
                 (late ??= []).Add((i, InstanceFailure.StartTimeout));
+            else if (i.RelinkBy is { } by && tick >= by)
+                (late ??= []).Add((i, InstanceFailure.NotRelinked));
             else if (i.ShutdownAnnouncedTick is { } since && tick - since >= Limits.ExitTimeoutTicks)
                 (late ??= []).Add((i, InstanceFailure.ExitTimeout));
             else if (!i.ShutdownAnnounced && i.EmptySinceTick is { } empty && tick - empty >= Limits.ExitTimeoutTicks)

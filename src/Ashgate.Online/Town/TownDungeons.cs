@@ -47,7 +47,9 @@ public interface IDungeonLauncher
 /// until the run ends, even if invited back. A roster player's <c>/leave</c> or <c>/remove</c> typed in its dungeon comes over the
 /// link (<see cref="DungeonPartyCommand"/>), is run against the party and answered (<see cref="DungeonSystemLine"/>); a member
 /// who left the party or was removed while its dungeon holds it is dropped there as a Leave run (<see cref="DropPlayer"/>,
-/// <see cref="DropReason.PartyLeft"/>), a removed one told so first (<see cref="DungeonSystemLine"/>). Each instance gets its item
+/// <see cref="DropReason.PartyLeft"/>), a removed one told so first (<see cref="DungeonSystemLine"/>). A member whose dungeon
+/// connection ended is marked dropped in its party until the dungeon reports it back (<see cref="PlayerConnection"/>), and leaves
+/// its party once the dungeon reports its reconnect window ended (<see cref="PlayerLeft"/>, <see cref="LeaveReason.WindowEnded"/>). Each instance gets its item
 /// id range right after its roster and another whenever it asks (<see cref="IdRangeRequest"/>), each taken from the town's own
 /// counter and recorded in <see cref="Ranges"/> before it is sent; the instance's entry there follows the characters it holds and
 /// goes once its process is gone. A town join for a character a handed-off run's dungeon holds is routed back to that dungeon with
@@ -449,6 +451,19 @@ public sealed class TownDungeons
             case IdRangeRequest request:
                 HandRange(link, instance, request.Remaining);
                 break;
+            case PlayerConnection connection:
+                OnPlayerConnection(instance, connection);
+                break;
+            case PlayerLeft { Reason: LeaveReason.WindowEnded } left:
+                if (MemberOf(instance, left.CharacterId) is { } gone)
+                {
+                    Log($"{instance}: character {left.CharacterId}'s reconnect window ended; it leaves its party");
+                    _parties.WindowEnded(gone, _tick);
+                }
+                break;
+            case RunEnded ended:
+                Log($"{instance}'s run ended ({ended.Outcome})");
+                break;
             case Disconnect:
                 break;
             default:
@@ -516,6 +531,20 @@ public sealed class TownDungeons
         if (!_joins.TokenIssued(character, new DungeonHandoffMessage(Address, instance.Port, issued.Token!)))
             Log($"{instance} issued a token for character {character}; no join waits for it any more");
     }
+
+    // The dungeon dropped a member (its connection ended, held for its reconnect window) or a fresh join took it back: its party marks it.
+    private void OnPlayerConnection(DungeonInstance instance, PlayerConnection connection)
+    {
+        if (MemberOf(instance, connection.CharacterId) is not { } player) return;
+        Log($"{instance}: character {connection.CharacterId} {(connection.Connected ? "is back within its reconnect window" : "dropped; its dungeon holds it for its reconnect window")}");
+        if (connection.Connected) _parties.Registry.Reconnected(player);
+        else _parties.Registry.Disconnected(player, _tick);
+        _parties.Flush(_tick);
+    }
+
+    // The town player id a handed-off run's member plays under, or null.
+    private long? MemberOf(DungeonInstance instance, Guid characterId) =>
+        _runs.TryGetValue(instance.Id, out var run) && run.HandedOff && run.Members.FirstOrDefault(m => m.Character == characterId) is { Player: not 0 } m ? m.Player : null;
 
     // A handed-off run's member of the account still held by its dungeon (a start not handed off has loaded nobody there).
     private Guid? DungeonCharacterOf(Guid accountId, Guid except)

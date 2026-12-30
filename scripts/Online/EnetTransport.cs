@@ -33,6 +33,15 @@ public static class EnetTransport
     /// </summary>
     public static void KeepSendingAll(ENetPacketPeer? peer) => peer?.ThrottleConfigure(ThrottleIntervalMs, ThrottleAcceleration, 0);
 
+    // ENet's default (ENET_PEER_TIMEOUT_LIMIT); with the minimum equal to the maximum it no longer changes when the peer is dropped.
+    private const int TimeoutLimit = 32;
+
+    /// <summary>
+    /// For a server's new connection: ENet drops a peer once a reliable packet (its own keep-alive pings among them) goes
+    /// unacknowledged for <paramref name="ms"/>, instead of its defaults' 5 to 30 s depending on the round trip.
+    /// </summary>
+    public static void DropWhenSilent(ENetPacketPeer? peer, int ms) => peer?.SetTimeout(TimeoutLimit, ms, ms);
+
     /// <summary>Encodes <paramref name="message"/> and finds its kind (for the delivery and channel), or refuses it.</summary>
     public static bool TryEncode(IMessage message, out byte[] packet, out MessageType type, out RefusalReason? refusal)
     {

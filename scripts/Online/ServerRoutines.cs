@@ -276,6 +276,14 @@ public static class ServerRoutines
             },
             // "place <player id> <x> <y> <z>": puts the player there at once, standing, as the town decides (a connection that sends no
             // reports stays there); answers "placed".
+            // "party_of <player id>": "<party id> [<player>:<place>:<dropped 0|1> ...]", the town's party of that player (0 and nothing for none).
+            ["party_of"] = (server, args) =>
+            {
+                var registry = server.Parties?.Registry ?? throw new InvalidOperationException("the server has no parties yet");
+                if (args.Length != 1 || !long.TryParse(args[0], out var player)) throw new ArgumentException("expected one player id");
+                var party = registry.PartyIdOf(player);
+                return string.Join(' ', registry.Members(party).Select(m => $"{m.Player}:{m.Place}:{(m.Dropped ? 1 : 0)}").Prepend($"{party}"));
+            },
             // "<count> [<id>:<state>:<failure>:<port> ...]": the town's live dungeon instances.
             ["instances"] = (server, _) =>
             {

@@ -48,6 +48,12 @@ public sealed class DungeonPlayer
     public bool Leaving { get; internal set; }
     /// <summary>The dungeon tick of its last input (<see cref="DungeonPlayers.Input"/>), from its join on.</summary>
     public long LastInputTick { get; internal set; }
+    /// <summary>The tick its connection ended while it is held for its reconnect window; null while connected or leaving.</summary>
+    public long? DroppedTick { get; internal set; }
+    /// <summary>Reconnect window ticks its earlier drops used this run (the window is one total per player per run).</summary>
+    public long WindowUsed { get; internal set; }
+    /// <summary>Its connection ended and it is held for the rest of its reconnect window.</summary>
+    public bool Dropped => DroppedTick is not null;
     /// <summary>
     /// Made to leave by the dungeon (not a drop): the goodbye its connection hears once it is saved, <see cref="DisconnectReason.ReturnedToTown"/>
     /// for a send back or the run's end, <see cref="DisconnectReason.ServerShutdown"/> when the dungeon closes because the town stops or is gone,
@@ -68,13 +74,19 @@ public sealed class DungeonPlayer
 /// read (<see cref="DungeonJoined.Resumed"/>), its idle time starting again. A player leaves when the dungeon sends it back: its Leave run
 /// (<see cref="LeaveRun"/>), the party's leave or removal (<see cref="Drop"/>), no input for <see cref="IdleReturnTicks"/> after a
 /// clear, or a test routine (<see cref="SendBack"/>); when the town drops it (<see cref="Drop"/>: a same-account join elsewhere, a
-/// kick); when its connection ends (a drop counts as leaving until M8.5d2's reconnect window); when the run's end timeout ran out;
+/// kick); when its reconnect window ends; when the run's end timeout ran out;
 /// or when the town stops: it is frozen and its last save goes out; once that settled the dungeon reports <see cref="PlayerSaved"/>, takes the
 /// character off its roster (<see cref="JoinTokens.Remove"/>) and only then ends a sent-back player's connection. A roster
 /// character whose token ran out unused, or that left the party before it was loaded (<see cref="Drop"/>), is let go unloaded and
 /// reported saved (the store holds the town's save). A character
 /// whose writes stopped is never reported saved. Once no roster character is left (or only ones that can't be saved) the dungeon
-/// reports <see cref="ShuttingDown"/>, after every <see cref="PlayerSaved"/>, and is <see cref="Done"/>. Driven from the main
+/// reports <see cref="ShuttingDown"/>, after every <see cref="PlayerSaved"/>, and is <see cref="Done"/>. A player whose connection
+/// ends (a goodbye at once, a silent one once the transport's dead-connection timeout passed) is dropped, not sent back: it stays held
+/// with its state for its reconnect window (<see cref="ReconnectWindowTicks"/>, one total per player per run, so a second drop gets
+/// only what is left), and a fresh token's join takes it back as a relogin does; once the window is used up it leaves as a Leave run
+/// (<see cref="LeaveReason.WindowEnded"/>). The town hears each drop and return (<see cref="PlayerConnection"/>). While no roster
+/// player is connected and one is dropped the run is <see cref="Paused"/>; when the last of those windows ends the run fails
+/// (<see cref="RunOutcome.Failed"/>, told to the town). Driven from the main
 /// thread by <see cref="Update"/>; store calls may complete on any thread. Cost: one pass over the roster per tick (at most
 /// <see cref="InstanceLimits.MaxRoster"/>) plus the save queue's (estimate, unmeasured).
 /// </summary>
@@ -107,6 +119,7 @@ public sealed class DungeonPlayers
     private long? _runEndedTick;
     private long? _clearedTick;
     private bool _closing;
+    private bool _loggedPaused;
 
     public DungeonPlayers(ICharacterStore store, ItemSession session, CharacterRules rules, InstanceLimits? limits = null, SaveTuning? tuning = null,
         ISecretSource? secrets = null, Action<string>? log = null)
@@ -141,6 +154,25 @@ public sealed class DungeonPlayers
     public int IdleReturnTicks { get; init; } = DefaultIdleReturnTicks;
 
     public const int DefaultIdleReturnTicks = 2 * 60 * 60;
+
+    /// <summary>Ticks a dropped player is held for a reconnect, in all per run (plan assumption 5: 60 s, estimate).</summary>
+    public int ReconnectWindowTicks { get; init; } = DefaultReconnectWindowTicks;
+
+    public const int DefaultReconnectWindowTicks = 60 * 60;
+
+    /// <summary>No roster player is connected and one is dropped: the run waits for a reconnect (enemies and timers stop from M8.6c).</summary>
+    public bool Paused => Ready && !_closing && _players.Values.Any(p => p.Dropped) && !_players.Values.Any(p => p is { Leaving: false, PeerId: not null });
+
+    /// <summary>How the run ended, once it did (<see cref="RunEnded"/>, or its failure when the last reconnect window ended).</summary>
+    public RunOutcome? Outcome { get; private set; }
+
+    /// <summary>The ticks left of <paramref name="player"/>'s reconnect window at <paramref name="tick"/>.</summary>
+    public long WindowLeft(DungeonPlayer player, long tick)
+    {
+        ArgumentNullException.ThrowIfNull(player);
+        var used = player.WindowUsed + (player.DroppedTick is { } at ? Math.Max(0, tick - at) : 0);
+        return Math.Max(0, ReconnectWindowTicks - used);
+    }
 
     /// <summary>The players in the dungeon now, leaving ones included.</summary>
     public IReadOnlyCollection<DungeonPlayer> Players => _players.Values;
@@ -222,6 +254,13 @@ public sealed class DungeonPlayers
         _byPeer[peerId] = player;
         // The relogin counts as input, so the idle return after a clear can't send the player back right after it resumed.
         player.LastInputTick = tick;
+        if (player.DroppedTick is { } dropped)
+        {
+            player.WindowUsed += Math.Max(0, tick - dropped);
+            player.DroppedTick = null;
+            _linkSends.Add(new PlayerConnection(player.CharacterId, true));
+            Log($"player {player.PlayerId} is back within its reconnect window ({WindowLeft(player, tick)} ticks of it left)");
+        }
         Log($"peer {peerId} plays character {player.CharacterId} as player {player.PlayerId} again (resumed, nothing read)");
         _events.Add(new DungeonJoined(peerId, player, new JoinResultMessage(JoinRefusal.None, player.PlayerId, player.CharacterId, player.Record.Name),
             PlayerStateMessages.Items(player.Player), PlayerStateMessages.Skills(player.Player), Resumed: true));
@@ -322,13 +361,38 @@ public sealed class DungeonPlayers
         return true;
     }
 
-    /// <summary><paramref name="peerId"/>'s connection is gone: a join being read is dropped (its token is used), a player leaves.</summary>
+    /// <summary>
+    /// <paramref name="peerId"/>'s connection is gone (its goodbye, or the transport ended it): a join being read is dropped (its
+    /// token is used); its player is dropped and held for what is left of its reconnect window, or leaves at once when nothing is
+    /// left of it, or when it was leaving or the dungeon closes.
+    /// </summary>
     public void Leave(int peerId, long tick)
     {
         _tick = tick;
         _loading.Remove(peerId);
         if (!_byPeer.Remove(peerId, out var player)) return;
         player.PeerId = null;
+        if (player.Leaving || _closing)
+        {
+            Depart(player);
+            return;
+        }
+        player.DroppedTick = tick;
+        _linkSends.Add(new PlayerConnection(player.CharacterId, false));
+        var left = WindowLeft(player, tick);
+        if (left <= 0)
+        {
+            WindowEnded(player, "nothing was left of it");
+            return;
+        }
+        Log($"player {player.PlayerId} dropped; held for {left} more ticks of its reconnect window");
+    }
+
+    // The player leaves as a Leave run: its town hears why before the save's report.
+    private void WindowEnded(DungeonPlayer player, string why)
+    {
+        Log($"player {player.PlayerId}'s reconnect window ended ({why}); it leaves as a Leave run");
+        _linkSends.Add(new PlayerLeft(player.CharacterId, LeaveReason.WindowEnded));
         Depart(player);
     }
 
@@ -340,6 +404,7 @@ public sealed class DungeonPlayers
     {
         if (_runEndedTick is not null) return;
         _runEndedTick = tick;
+        Outcome = outcome;
         if (outcome == RunOutcome.Cleared) _clearedTick = tick;
     }
 
@@ -386,11 +451,34 @@ public sealed class DungeonPlayers
                 if (_tokens.ExpiresAt(id) is null || tick >= _tokens.ExpiresAt(id)) LetGoUnloaded(id, "its join token ran out unused");
             }
         }
+        EndWindows(tick);
         if (_clearedTick is { } cleared)
             foreach (var player in _players.Values.Where(p => p is { Leaving: false, PeerId: not null } && tick - Math.Max(p.LastInputTick, cleared) >= IdleReturnTicks).ToList())
                 SendBack(player, $"had no input for {IdleReturnTicks} ticks after the clear");
         if (_runEndedTick is { } ended && tick - ended >= EndTimeoutTicks) Close("the run's end timeout ran out", backToTown: true);
+        LogPause();
         CheckDone();
+    }
+
+    // Windows that ran out end; if they were the last while the run was paused, nobody can come back to it and it fails.
+    private void EndWindows(long tick)
+    {
+        var ending = _players.Values.Where(p => p.Dropped && WindowLeft(p, tick) <= 0).ToList();
+        if (ending.Count == 0) return;
+        var last = Paused && ending.Count == _players.Values.Count(p => p.Dropped);
+        foreach (var player in ending) WindowEnded(player, "it ran out");
+        if (!last || _runEndedTick is not null) return;
+        Log("the last reconnect window ended with no roster player connected; the run fails");
+        RunEnded(tick, RunOutcome.Failed);
+        _linkSends.Add(new Instances.RunEnded(RunOutcome.Failed));
+    }
+
+    private void LogPause()
+    {
+        var paused = Paused;
+        if (paused == _loggedPaused) return;
+        _loggedPaused = paused;
+        Log(paused ? "the run is paused: no roster player is connected" : "the run is no longer paused");
     }
 
     /// <summary>
@@ -505,6 +593,11 @@ public sealed class DungeonPlayers
     {
         if (player.Leaving) return;
         player.Leaving = true;
+        if (player.DroppedTick is { } dropped)
+        {
+            player.WindowUsed += Math.Max(0, _tick - dropped);
+            player.DroppedTick = null;
+        }
         player.Player.Freeze(FreezeReason.Leaving);
         Saves.Release(player.CharacterId);
         _events.Add(new DungeonPlayerLeft(player));

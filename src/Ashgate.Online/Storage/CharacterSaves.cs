@@ -72,6 +72,18 @@ public sealed class CharacterSaves
     /// <summary>Nothing of the character is waiting or in flight (false when it isn't held or stopped writing).</summary>
     public bool IsSettled(Guid id) => _queues.TryGetValue(id, out var q) && q.IsIdle && q.Stop is null;
 
+    /// <summary>
+    /// The character's later writes wait for good behind a trade whose other side stopped (<see cref="SaveAlertKind.TradeBlocked"/>):
+    /// an item it gave away now would exist twice after a restart, so nothing may leave it (M8.7b review). False when it isn't held.
+    /// </summary>
+    public bool IsTradeBlocked(Guid id) => _queues.TryGetValue(id, out var q) && q.TradeBlocked;
+
+    /// <summary>
+    /// An item may leave the character now (a throw): it is held, its writes haven't stopped and aren't trade-blocked.
+    /// Otherwise its stored record would still hold what it gave away, so the item would exist twice after the run or a restart.
+    /// </summary>
+    public bool CanGiveAway(Guid id) => _queues.TryGetValue(id, out var q) && q.Stop is null && !q.TradeBlocked;
+
     /// <summary>Why the character's writes stopped, or null while they run (or it isn't held).</summary>
     public string? StopReason(Guid id) => _queues.TryGetValue(id, out var q) ? q.Stop : null;
 

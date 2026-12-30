@@ -82,7 +82,8 @@ public sealed class OnlineBotWalkScenario : OnlineBotScenario
 /// Two bots ping one server at the same time, one with no conditions and one with 50 ms of one-way delay: the delayed
 /// bot's median ping is 100 ms ± 2 ticks, no delayed round trip is under 100 ms, and the 90th percentile is at most
 /// 100 ms + 2 ticks. Each ping also waits up to one server tick for the pong. The difference between the two medians is
-/// only printed: over 8 CI runs it spread from 90.4 to 114.5 ms, too wide to bound usefully.
+/// only printed: over 8 CI runs it spread from 90.4 to 114.5 ms, too wide to bound usefully. Each bot then says goodbye: the
+/// server reads the delayed bot's goodbye no earlier than 50 ms after the bot sent it (a leave under latency).
 /// </summary>
 public sealed class OnlineBotDelayScenario : OnlineBotScenario
 {
@@ -116,7 +117,29 @@ public sealed class OnlineBotDelayScenario : OnlineBotScenario
             .Check(2, "the delayed bot's median ping is 100 ms ± 2 ticks", _ => Math.Abs(PingRttBot.Median(Numbers(_delayed!.Report("rtt_ms"))) - 100) <= 2 * TickMs);
         WaitForPass(s, 2, () => _plain!);
         WaitForPass(s, 3, () => _delayed!);
-        s.End(4);
+        // The server stamps a goodbye right after it logs the leave, in the same call.
+        s.WaitUntil(4, "the server logged both bots' goodbyes", _ => _server!.Lines.Count(l => l.Contains("left (said goodbye)")) >= 2, NetSeconds)
+            .At(5, _ => _delayedClock = AskRoutine(_server!, $"goodbye_clock {_delayed!.Report("connected")}"), "ask when the server read the delayed bot's goodbye")
+            .WaitUntil(5, "the server answered", _ => RoutineReply(_server!, _delayedClock, "goodbye_clock") is not null, NetSeconds)
+            .At(6, _ => _plainClock = AskRoutine(_server!, $"goodbye_clock {_plain!.Report("connected")}"), "ask when the server read the plain bot's goodbye")
+            .WaitUntil(6, "the server answered", _ => RoutineReply(_server!, _plainClock, "goodbye_clock") is not null, NetSeconds)
+            .At(7, ctx => ctx.Measured($"goodbye read {HeardAfterMs(_delayed!, _delayedClock):0.0} ms after the delayed bot sent it, "
+                + $"{HeardAfterMs(_plain!, _plainClock):0.0} ms after the plain bot did"), "print when the server read each goodbye")
+            .Check(7, "the server read the delayed bot's goodbye no earlier than the 50 ms delay after the bot sent it (its last packet)", _ =>
+                HeardAfterMs(_delayed!, _delayedClock) >= 50)
+            .End(7);
+    }
+
+    private int _delayedClock;
+    private int _plainClock;
+
+    /// <summary>When the server read <paramref name="bot"/>'s goodbye, in milliseconds after the bot sent it (both on the PC's shared clock).</summary>
+    private double HeardAfterMs(BotProcess bot, int mark)
+    {
+        var reply = RoutineReply(_server!, mark, "goodbye_clock")!;
+        if (!reply.StartsWith("ok ", StringComparison.Ordinal) || !long.TryParse(reply[3..], NumberStyles.None, CultureInfo.InvariantCulture, out var heardUs))
+            throw new ScenarioFailure($"the server's goodbye_clock answer: {reply}");
+        return (heardUs - long.Parse(bot.Report("bye_us")!, CultureInfo.InvariantCulture)) / 1000.0;
     }
 
     /// <summary>The 18th of 20 sorted values: two late samples (scheduler stalls) pass, a share of late packets doesn't.</summary>
@@ -220,6 +243,41 @@ public sealed class OnlineBotServerQuitsScenario : OnlineBotScenario
         WaitForPass(s, 3, () => _bot!);
         s.WaitUntil(4, "the server process exited", _ => !OS.IsProcessRunning(_server!.Pid), NetSeconds)
             .End(5);
+    }
+}
+
+/// <summary>
+/// A server routine sends a bot a goodbye and force-closes its connection in the same tick: the bot still hears the goodbye
+/// (its connection ends as lost, with the goodbye's reason), since the server closes it after the goodbye instead, and the
+/// server is left holding nothing.
+/// </summary>
+public sealed class OnlineForcedCloseGoodbyeScenario : OnlineBotScenario
+{
+    private ServerProcess? _server;
+    private BotProcess? _bot;
+    private int _mark;
+
+    public override string Name => "online_forced_close_goodbye";
+
+    public override void Build(ScenarioScript s)
+    {
+        StartServer(s, 0, p => _server = p);
+        StartBot(s, 1, "hold", b => _bot = b, () => _server!.Port);
+        WaitForReport(s, 1, () => _bot!, "connected");
+        s.At(2, _ => _mark = AskRoutine(_server!, $"goodbye_force_close {_bot!.Report("connected")} {nameof(Ashgate.Online.Protocol.DisconnectReason.Kicked)}"),
+                "send the bot a goodbye and force-close it in the same tick")
+            .WaitUntil(2, "the server sent it", _ => RoutineReply(_server!, _mark, "goodbye_force_close") is { } reply
+                && (reply == "ok sent" ? true : throw new ScenarioFailure($"the routine answered {reply}")), NetSeconds);
+        WaitForReport(s, 3, () => _bot!, "goodbye");
+        s.Check(4, "the bot's connection ended as lost, with the goodbye's reason", ctx =>
+            {
+                ctx.Log($"bot ended {_bot!.Report("ended")}, goodbye {_bot.Report("goodbye")}");
+                return _bot.Report("ended") == nameof(Ashgate.Online.ConnectionStatus.Lost)
+                    && _bot.Report("goodbye") == nameof(Ashgate.Online.Protocol.DisconnectReason.Kicked);
+            });
+        WaitForPass(s, 4, () => _bot!);
+        s.WaitUntil(5, "the server holds nothing for the bot", RoutineBecomes(() => _server!, "leftovers", "ok 0 0 0"), NetSeconds)
+            .End(6);
     }
 }
 

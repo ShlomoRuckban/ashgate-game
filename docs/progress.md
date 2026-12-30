@@ -39,7 +39,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 
 ## 2026-12-30: CI's build-test timeout raised to 45 minutes
 
-- Dev CI on 3b37e4a (#366's merge, run 52768089252) was cancelled at 30m14s in "Run scenarios": the job's 30-minute `timeout-minutes` cut it off. PR #378's CI took 28 min 53 s the same day. `ci.yml`'s build-test now has 45 (the freeze search job already has 45). The repo is public, so Actions minutes on `ubuntu-latest` are free.
+- Dev CI on 3b37e4a (#366's merge, run 52768089252) was cancelled at 30m14s in "Run scenarios": the job's 30-minute `timeout-minutes` cut it off. Dev CI on a346925 (#364's merge, run 52744248660) took 28 min 53 s the same day, 25 min 42 s of it in the scenarios. `ci.yml`'s build-test now has 45 (the freeze search job already has 45). The repo is public, so Actions minutes on `ubuntu-latest` are free.
 - Follow-up for a later task: the scenarios grow with every M8 task, so splitting the scenario run across jobs may be needed before 45 runs out too.
 
 ## 2026-12-30: The parallel order for the rest of M8

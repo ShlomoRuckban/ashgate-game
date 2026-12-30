@@ -28,8 +28,9 @@ public enum TravelLink
 /// <param name="Join">The server's answer to the join, or null before it came.</param>
 /// <param name="StateIn">Both the player's item and skill state came.</param>
 /// <param name="Text">The connection's own text for how it ended (placeholder text), for <see cref="TravelLink.Ended"/>.</param>
+/// <param name="Handoff">The town's answer to the join when it routed the character to the dungeon holding it, or null.</param>
 public readonly record struct TravelView(TravelLink Link, JoinResultMessage? Join = null, bool StateIn = false, JoinEnd End = JoinEnd.Lost,
-    DisconnectReason Goodbye = DisconnectReason.Unknown, string Text = "");
+    DisconnectReason Goodbye = DisconnectReason.Unknown, string Text = "", DungeonHandoffMessage? Handoff = null);
 
 public enum TravelActionKind
 {
@@ -51,17 +52,24 @@ public enum TravelActionKind
     /// <summary>The dungeon gave the character back to the town: start a <see cref="TravelLeg.ToTown"/> travel. This one is over.</summary>
     BackToTown,
 
+    /// <summary>
+    /// The town answered the join with the dungeon still holding the character (<see cref="TravelAction.Handoff"/>): start a
+    /// <see cref="TravelLeg.ToDungeon"/> travel with it. This one is over.
+    /// </summary>
+    ToDungeon,
+
     /// <summary>The travel failed for good: leave for the login screen with <see cref="TravelAction.Text"/>. The travel is over.</summary>
     Fail,
 }
 
-public readonly record struct TravelAction(TravelActionKind Kind, string Text = "");
+public readonly record struct TravelAction(TravelActionKind Kind, string Text = "", DungeonHandoffMessage? Handoff = null);
 
 /// <summary>
 /// One hop of the online world between the town and a dungeon (M8.5b2b1), engine-free; the game's glue does what each
 /// <see cref="Step"/> answers. It connects, sends the join once welcomed, and enters once the join and the player's state are in.
 /// To the town it tries again by <see cref="JoinRetry"/>'s rules (a dungeon that just let the character go makes the town refuse
-/// <see cref="JoinRefusal.InDungeon"/> for a moment). To a dungeon it tries again only while the token is unused: before the join
+/// <see cref="JoinRefusal.InDungeon"/> for a moment); a town that answers with the dungeon still holding the character (the
+/// connection to it dropped but the run goes on) turns it into a travel to that dungeon. To a dungeon it tries again only while the token is unused: before the join
 /// went out (the dungeon unreachable, full or slow to welcome) or when the dungeon wasn't ready for joins
 /// (<see cref="JoinRefusal.ServerStarting"/> reads no token); a dungeon that gives the character back
 /// (<see cref="JoinRefusal.BackToTown"/> or a <see cref="DisconnectReason.ReturnedToTown"/> goodbye) turns it into a travel to the
@@ -119,6 +127,12 @@ public sealed class Travel
             _retryIn = 0;
             JoinSent = false;
             return new(TravelActionKind.Connect);
+        }
+        // The dungeon still holds the character (the connection dropped but the run goes on): back there with the fresh token.
+        if (Leg == TravelLeg.ToTown && view is { Link: TravelLink.Connected, Handoff: { } handoff })
+        {
+            Over = true;
+            return new(TravelActionKind.ToDungeon, "", handoff);
         }
         if (view.Join is { Joined: false } refused)
         {

@@ -56,7 +56,11 @@ public interface IDungeonLauncher
 /// before the second is read. A restarted town adopts the live instances its range file kept (<see cref="AdoptInherited"/>): their
 /// characters stay held and their joins are routed to them, also while they relink; they relink with <see cref="LinkRelink"/>, are
 /// never told their roster left the party (this town has no party of theirs; their party lines stay in the dungeon), and are stopped
-/// and waited for when no relink comes. Instances are keyed by id. Every handler catches and logs, so one fault can't leave a
+/// and waited for when no relink comes. Each linked dungeon past its start is pinged over its link, and one that sends nothing for
+/// <see cref="InstanceLimits.LinkSilenceTicks"/> fails as not answering. A failed instance's process is stopped, again every
+/// <see cref="StopRetryTicks"/> until it is confirmed gone, and only then are its characters the town's again: a join for one of them,
+/// or for one of a dungeon that announced its shutdown, waits for that (<see cref="TownJoins.DungeonLettingGo"/>), and a character a
+/// failed dungeon gave back unsaved after its handoff is told why on its next town join (<see cref="FailedNotice"/>). Instances are keyed by id. Every handler catches and logs, so one fault can't leave a
 /// character held. Driven from the town's main thread; the glue sends what <see cref="TakeLinkSends"/>, <see cref="TakeSends"/> and
 /// <see cref="TakeKicks"/> return. Cost: one pass over the live instances per tick (at most <see cref="InstanceLimits.MaxInstances"/>);
 /// a start's steps scan its roster (at most 8) (estimate, unmeasured).
@@ -68,6 +72,12 @@ public sealed class TownDungeons
 
     /// <summary>A solo start's instance party id: the start id above this, so it never meets a real party's id.</summary>
     public const long SoloPartyBase = 1L << 48;
+
+    /// <summary>5 s (estimate): how long a failed instance's process may stay unconfirmed gone after a stop before it is stopped again.</summary>
+    public const int StopRetryTicks = 5 * 60;
+
+    /// <summary>The line a player gets on its town join after its dungeon failed while holding it (placeholder text, PROVENANCE.md).</summary>
+    public const string FailedNotice = "The dungeon closed unexpectedly. You are back in town with your last saved progress.";
 
     private readonly TownJoins _joins;
     private readonly TownParties _parties;
@@ -94,6 +104,10 @@ public sealed class TownDungeons
     // Adopted instances (no run of this town's): their characters' accounts, and the characters whose joins wait for their relink.
     private readonly Dictionary<long, IReadOnlyList<HeldAccount>> _adoptedAccounts = [];
     private readonly Dictionary<long, HashSet<Guid>> _routesAfterRelink = [];
+    // Characters a failed dungeon gave back unsaved after their handoff, with the tick their notice stops waiting for their town join.
+    private readonly Dictionary<Guid, long> _failedNotices = [];
+    // Failed instances whose process the town stopped, with the tick of the last stop: one not confirmed gone is stopped again.
+    private readonly Dictionary<long, long> _stopsAt = [];
     private long _tick;
     private long? _stoppingAt;
     private bool _stopGaveUp;
@@ -136,6 +150,7 @@ public sealed class TownDungeons
         Manager.StateChanged += i => Guarded("an instance's state change", () => OnStateChanged(i));
         Manager.Released += r => Guarded("a character's release", () => OnReleased(r));
         _joins.HeldByDungeon = id => Manager.HolderOf(id) is not null;
+        _joins.DungeonLettingGo = id => Manager.HolderOf(id) is { State: InstanceState.Failed } or { ShutdownAnnounced: true };
         _joins.ReturningPlayerId = id => _returning.TryGetValue(id, out var r) ? r.Player : null;
         _joins.RouteToDungeon = id => Guarded("a join routed to its dungeon", () => RouteJoin(id), false);
         _joins.DungeonCharacterOf = (account, except) => Guarded("an account's dungeon character", () => DungeonCharacterOf(account, except), null);
@@ -314,6 +329,8 @@ public sealed class TownDungeons
                     else if (!live.HandedOff) live.Departed.Add(departed.Lease.PlayerId);
                     break;
                 case PlayerJoined joined:
+                    if (_failedNotices.Remove(joined.Lease.CharacterId))
+                        _sends.Add(new TownChatSend(joined.PeerId, new ChatLineMessage(Chat.ChatChannel.System, "", FailedNotice)));
                     // Back in town under its old id: TownParties.Joined puts it in town in its party. Under another id (the old one
                     // was refused) nothing would ever bring the old id back, so it leaves its party as if its window had passed.
                     if (_returning.Remove(joined.Lease.CharacterId, out var back) && back.Player != joined.Lease.PlayerId)
@@ -333,6 +350,10 @@ public sealed class TownDungeons
         Guarded("the instance update", () =>
         {
             Manager.Update(tick);
+            CheckLinks(tick);
+            RetryStops(tick);
+            if (_failedNotices.Count > 0)
+                foreach (var character in _failedNotices.Where(n => tick >= n.Value && !_joins.IsJoining(n.Key)).Select(n => n.Key).ToList()) _failedNotices.Remove(character);
             foreach (var (id, at) in _exitedAt.Where(e => tick - e.Value >= DrainTicks).ToList())
             {
                 _exitedAt.Remove(id);
@@ -369,6 +390,43 @@ public sealed class TownDungeons
         _refused.Flush(tick);
     }
 
+    // Each linked dungeon past its start is pinged; one that sent nothing for the silence limit no longer runs its loop (hung, or
+    // gone without its link noticing): it fails, and OnStateChanged stops its process.
+    private void CheckLinks(long tick)
+    {
+        List<DungeonInstance>? silent = null;
+        foreach (var (link, l) in _links)
+        {
+            if (l is not { State: LinkState.Linked, Instance: { State: not (InstanceState.Starting or InstanceState.Failed), ProcessGone: false } instance }) continue;
+            if (tick - l.LastHeardTick >= Manager.Limits.LinkSilenceTicks)
+            {
+                Log($"{instance} sent nothing on its link for {tick - l.LastHeardTick} ticks; it isn't answering");
+                (silent ??= []).Add(instance);
+            }
+            else if (tick - l.LastPingTick >= Manager.Limits.LinkPingTicks) _linkSends.Add((link, l.NextPing(tick)));
+        }
+        if (silent is null) return;
+        foreach (var instance in silent) Manager.Fail(instance.Id, InstanceFailure.NotAnswering);
+    }
+
+    // A stopped process not confirmed gone keeps its port and characters: it is stopped again, with a line, until it is.
+    private void RetryStops(long tick)
+    {
+        if (_stopsAt.Count == 0) return;
+        foreach (var (id, at) in _stopsAt.ToList())
+        {
+            if (Manager.Find(id) is not { NeedsStop: true } instance)
+            {
+                _stopsAt.Remove(id);
+                continue;
+            }
+            if (tick - at < StopRetryTicks) continue;
+            _stopsAt[id] = tick;
+            _error?.Invoke($"{instance}'s process isn't confirmed gone {StopRetryTicks} ticks after it was stopped; stopping it again (its characters stay held until it is gone)");
+            _launcher.Stop(id);
+        }
+    }
+
     private PartyReason? Launch(long partyId, long startId, IReadOnlyList<long> roster)
     {
         var members = new List<(long Player, Guid Character)>(roster.Count);
@@ -391,7 +449,7 @@ public sealed class TownDungeons
         if (started.Instance is not { } instance)
         {
             Log($"start {startId}: no instance ({started.Refusal})");
-            return PartyReason.DungeonUnavailable;
+            return started.Refusal is StartRefusal.AtMaximum or StartRefusal.NoFreePort ? PartyReason.DungeonsFull : PartyReason.DungeonUnavailable;
         }
         var run = new Run(startId, partyId, instance, [.. members]);
         foreach (var (character, account) in accounts) run.Accounts[character] = account;
@@ -746,7 +804,7 @@ public sealed class TownDungeons
 
     private void OnStateChanged(DungeonInstance instance)
     {
-        if (instance.NeedsStop) _launcher.Stop(instance.Id);
+        if (instance.NeedsStop && _stopsAt.TryAdd(instance.Id, _tick)) _launcher.Stop(instance.Id);
         // Gone, it issues no more ids, and the store holds every one it saved: the town's next start covers them.
         if (instance.ProcessGone && !Ranges.TryRemove(instance.Id, out var error)) _error?.Invoke($"{instance}: {error}");
         if (instance.ProcessGone && instance.Adopted)
@@ -781,6 +839,9 @@ public sealed class TownDungeons
         // or as disconnected once the window ends.
         if (run is { HandedOff: true } && player != 0 && _parties.Registry.PlaceOf(player) == MemberPlace.Dungeon)
             _returning[release.CharacterId] = (player, _tick + Manager.Limits.TokenExpiryTicks);
+        // Released unsaved after the handoff: the dungeon failed while the player was in it, so its next town join is told why.
+        if (!release.Saved && (run is { HandedOff: true } || _adoptedAccounts.ContainsKey(release.InstanceId)))
+            _failedNotices[release.CharacterId] = _tick + Manager.Limits.TokenExpiryTicks;
     }
 
     // Only the moved lease's own connection (the one handed the dungeon, when given) is closed; a newer one is left alone.

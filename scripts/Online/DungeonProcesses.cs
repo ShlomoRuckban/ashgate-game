@@ -15,7 +15,8 @@ namespace Ashgate.Online;
 /// window). Their output is read through pipes every tick and copied into the town's log with a <c>[dungeon N]</c> prefix; their
 /// engine errors are pushed as the town's own errors, so a scenario fails on them as on the town's. The secret is never logged. A
 /// restarted town also watches the processes of the instances it adopted (<see cref="Watch"/>: another town started them, so there
-/// are no pipes; each is matched by its id and start time) and stops them when asked. Keyed by instance id. Cost: one pipe read per
+/// are no pipes; each is matched by its id and start time) and stops them when asked. A stopped process is reported exited only once
+/// the OS no longer runs it (matched by its id and start time too), so a failed dungeon's characters wait for that. Keyed by instance id. Cost: one pipe read per
 /// process per tick, and one process lookup per watched process every 500 ms (estimates, unmeasured).
 /// </summary>
 public sealed class DungeonProcesses : IDungeonLauncher
@@ -34,6 +35,8 @@ public sealed class DungeonProcesses : IDungeonLauncher
         public ulong StartedMs { get; } = Time.GetTicksMsec();
         public bool ReadyLogged { get; set; }
         public ProcessIdentity? Identity { get; set; }
+        /// <summary>Killed by the town and not yet confirmed gone; Godot is never asked about it again.</summary>
+        public bool Stopping { get; set; }
     }
 
     /// <summary>How often a watched process (another town's, adopted) is checked (estimate: one OS lookup each).</summary>
@@ -162,13 +165,43 @@ public sealed class DungeonProcesses : IDungeonLauncher
             if (!_exited.Contains(instanceId)) _exited.Add(instanceId);
             return;
         }
+        if (child.Stopping)
+        {
+            // Asked again: Godot's handle is gone, so the OS kills it by its identity.
+            GD.Print($"[server] stopping dungeon process {child.Pid} (instance {instanceId}) again");
+            if (child.Identity is { } id && Runs(id)) KillByOs(child.Pid);
+            ConfirmStopped(child);
+            return;
+        }
         if (!OS.IsProcessRunning(child.Pid)) return;
         GD.Print($"[server] stopping dungeon process {child.Pid} (instance {instanceId})");
         OS.Kill(child.Pid);
         // On Linux Godot still lists a killed child as running and logs an error when asked again: it is never asked again.
+        child.Stopping = true;
+        ConfirmStopped(child);
+    }
+
+    // A killed process is gone only once the OS no longer runs it (Windows ends it after the kill returns); until then the town
+    // keeps its port and characters. A child whose identity couldn't be read at start is taken as gone at once, as before.
+    private void ConfirmStopped(Child child)
+    {
         Drain(child, child.Stdio, child.Out);
         Drain(child, child.Stderr, child.Err);
-        Forget(child, "was stopped");
+        if (child.Identity is { } id && Runs(id)) return;
+        Forget(child, "was stopped and is gone");
+    }
+
+    private static void KillByOs(int pid)
+    {
+        try
+        {
+            using var p = System.Diagnostics.Process.GetProcessById(pid);
+            p.Kill();
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
+        {
+            GD.Print($"[server] dungeon process {pid} couldn't be stopped again ({e.GetType().Name})");
+        }
     }
 
     /// <summary>Writes a line to an instance's process (a command such as a test routine). False when it has no process.</summary>
@@ -186,6 +219,11 @@ public sealed class DungeonProcesses : IDungeonLauncher
         PumpWatched();
         foreach (var child in new List<Child>(_children.Values))
         {
+            if (child.Stopping)
+            {
+                ConfirmStopped(child);
+                continue;
+            }
             var running = OS.IsProcessRunning(child.Pid);
             Drain(child, child.Stdio, child.Out);
             Drain(child, child.Stderr, child.Err);

@@ -167,4 +167,25 @@ public class TravelTests
         var justInTime = JoinOut(TravelLeg.ToTown, budgetMs: 1000);
         Assert.Equal(TravelActionKind.Enter, Kind(justInTime, Answered, 2));
     }
+
+    [Fact]
+    public void To_the_town_a_join_routed_to_the_dungeon_still_holding_the_character_turns_into_a_travel_there()
+    {
+        var handoff = new DungeonHandoffMessage("", 24651, new string('q', 43));
+        var t = JoinOut(TravelLeg.ToTown);
+
+        var there = t.Step(Frame, Welcomed with { Handoff = handoff });
+
+        Assert.Equal((TravelActionKind.ToDungeon, handoff), (there.Kind, there.Handoff));
+        Assert.True(t.Over);
+        Assert.Equal(TravelActionKind.Wait, Kind(t, Welcomed with { Handoff = handoff }));
+    }
+
+    [Fact]
+    public void To_a_dungeon_a_handoff_on_the_connection_changes_nothing()
+    {
+        var t = JoinOut(TravelLeg.ToDungeon);
+        Assert.Equal(TravelActionKind.Wait, Kind(t, Welcomed with { Handoff = new DungeonHandoffMessage("", 24651, new string('q', 43)) }));
+        Assert.False(t.Over);
+    }
 }

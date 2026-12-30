@@ -186,6 +186,8 @@ public static class ServerConfigReader
     public const string DungeonExitTimeoutTicks = "dungeon_exit_timeout_ticks";
     public const string DungeonRelinkTicks = "dungeon_relink_ticks";
     public const string DungeonRelinkRetryTicks = "dungeon_relink_retry_ticks";
+    public const string DungeonLinkPingTicks = "dungeon_link_ping_ticks";
+    public const string DungeonLinkSilenceTicks = "dungeon_link_silence_ticks";
     public const string DungeonEndTimeoutTicks = "dungeon_end_timeout_ticks";
     public const string DungeonIdleReturnTicks = "dungeon_idle_return_ticks";
     public const string DungeonAddress = "dungeon_address";
@@ -204,7 +206,8 @@ public static class ServerConfigReader
         PartyMaxMembers, PartyInviteExpiryTicks, PartyReadyCheckCooldownTicks, PartyStartCountdownTicks, PartyStartSettleTicks,
         PartyStartHandOffTicks, Dungeons, LinkPort, DungeonFirstPort, DungeonLastPort, MaxDungeons, DungeonStartTimeoutTicks,
         DungeonTokenExpiryTicks, DungeonRouteWaitTicks, DungeonExitTimeoutTicks, DungeonEndTimeoutTicks, DungeonIdleReturnTicks, DungeonAddress,
-        DungeonIdRangeSize, DungeonIdRefillPercent, IdRangeFile, DungeonRelinkTicks, DungeonRelinkRetryTicks,
+        DungeonIdRangeSize, DungeonIdRefillPercent, IdRangeFile, DungeonRelinkTicks, DungeonRelinkRetryTicks, DungeonLinkPingTicks,
+        DungeonLinkSilenceTicks,
     ];
 
     /// <summary>
@@ -423,11 +426,13 @@ public static class ServerConfigReader
             if (!ReadInt(root, DungeonIdRefillPercent, source, notes, out var idRefill, rawInstances.IdRefillPercent, out error)) return Fail(error);
             if (!ReadInt(root, DungeonRelinkTicks, source, notes, out var relink, rawInstances.RelinkTicks, out error)) return Fail(error);
             if (!ReadInt(root, DungeonRelinkRetryTicks, source, notes, out var relinkRetry, rawInstances.RelinkRetryTicks, out error)) return Fail(error);
+            if (!ReadInt(root, DungeonLinkPingTicks, source, notes, out var linkPing, rawInstances.LinkPingTicks, out error)) return Fail(error);
+            if (!ReadInt(root, DungeonLinkSilenceTicks, source, notes, out var linkSilence, rawInstances.LinkSilenceTicks, out error)) return Fail(error);
             rawInstances = new Instances.InstanceLimits
             {
                 FirstPort = firstPort, LastPort = lastPort, MaxInstances = maxDungeons, StartTimeoutTicks = startTimeout,
                 TokenExpiryTicks = tokenExpiry, RouteWaitTicks = routeWait, ExitTimeoutTicks = exitTimeout, IdRangeSize = idRange, IdRefillPercent = idRefill,
-                RelinkTicks = relink, RelinkRetryTicks = relinkRetry,
+                RelinkTicks = relink, RelinkRetryTicks = relinkRetry, LinkPingTicks = linkPing, LinkSilenceTicks = linkSilence,
             };
             var instances = rawInstances.Sanitized();
             Note(DungeonFirstPort, rawInstances.FirstPort, instances.FirstPort);
@@ -441,6 +446,8 @@ public static class ServerConfigReader
             Note(DungeonIdRefillPercent, rawInstances.IdRefillPercent, instances.IdRefillPercent);
             Note(DungeonRelinkTicks, rawInstances.RelinkTicks, instances.RelinkTicks);
             Note(DungeonRelinkRetryTicks, rawInstances.RelinkRetryTicks, instances.RelinkRetryTicks);
+            Note(DungeonLinkPingTicks, rawInstances.LinkPingTicks, instances.LinkPingTicks);
+            Note(DungeonLinkSilenceTicks, rawInstances.LinkSilenceTicks, instances.LinkSilenceTicks);
             // Checked whether or not dungeons are on, so turning them on later can't meet a clash the file always had.
             if (linkPort == port) return Fail($"{source}: {LinkPort} {linkPort} is the game port; give the control link its own port");
             if (port >= instances.FirstPort && port <= instances.LastPort)

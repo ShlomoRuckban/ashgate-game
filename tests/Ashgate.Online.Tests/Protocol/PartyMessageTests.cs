@@ -151,6 +151,7 @@ public class PartyMessageTests
     [Theory]
     [InlineData(PartyReason.SavesNotSettled)]
     [InlineData(PartyReason.DungeonUnavailable)]
+    [InlineData(PartyReason.DungeonsFull)]
     public void A_start_the_server_cancelled_for_its_own_reasons_names_no_player(PartyReason reason)
     {
         Assert.Null(EncodeRefusal(new PartyNoticeMessage(PartyEventKind.StartCancelled, reason, 0, "", 0, "", 3)));

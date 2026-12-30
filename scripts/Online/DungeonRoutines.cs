@@ -73,6 +73,12 @@ public static class DungeonRoutines
                 var ids = global::Ashgate.Items.LootSession.Current.Ids;
                 return $"{ids.Next} {ids.Remaining} {(players.RefillAsked ? 1 : 0)}";
             },
+            // "hang": from the next tick the process's main loop blocks for good (a stuck dungeon); only a kill ends it.
+            ["hang"] = (server, _) =>
+            {
+                server.HangForTest = true;
+                return "hanging from the next tick";
+            },
             // "<ready> <players> <leaving>": joins taken, players in, and those leaving.
             ["players"] = (server, _) =>
             {

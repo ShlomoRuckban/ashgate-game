@@ -1026,6 +1026,31 @@ Acceptance:
 - Online scenario: killing the dungeon process mid-run returns both players to town with the notice; a dungeon process that stops answering (a server test routine hangs it) is killed before its characters are reloaded; a forged token is refused by the dungeon.
 - The instance maximum refuses a party with its reason when every slot is used.
 
+**Split** (M8.5e2 task chat, 2026-12-30): two PRs, each with its own issue. M8.5e2a takes the first two bullets and the acceptance above; M8.5e2b takes the client hand-offs and #358's lows. A task that depends on M8.5e2 (and so on M8.5e) waits for both.
+
+#### M8.5e2a: Failed instances on the servers and the way back to town
+
+Depends on: M8.5e1  
+Gate: none  
+Issue: #358
+
+- The town pings each running dungeon over its control link (`dungeon_link_ping_ticks`, data, 60); one that sends nothing for `dungeon_link_silence_ticks` (data, 600, estimate) fails as not answering. A failed instance's process is killed and counts as gone only once the OS no longer runs it (stopped again, with an error line, every 5 s until then); only then are its characters the town's again. A town join for a character of a failed dungeon, or of one that announced its shutdown, waits for its release and reads it in town instead of being refused; a character a failed dungeon gave back unsaved after its handoff hears a placeholder notice on its next town join.
+- The game goes back to town on its own when its dungeon connection is lost without a goodbye (a dead or hung process, or a dropped network), and on to the dungeon again when the town routes the join there (the run still holds the character). M8.5d2's reconnect after a drop builds on this trip; it keeps the pose and state on return.
+- The instance maximum (or no free dungeon port) cancels the start with its own reason (`PartyReason.DungeonsFull`); a forged token is refused by the dungeon (already true; the online scenario proves it); a test routine hangs a dungeon process.
+
+Acceptance: the M8.5e2 acceptance above.
+
+#### M8.5e2b: The client's hops and the routing lows
+
+Depends on: M8.5e2a  
+Gate: none  
+Issue: #367
+
+- Client hand-offs from M8.5b2b1 (#342): a shorter connect timeout for a hop, a closing dungeon's join routed to town (a `ServerShutdown` goodbye before the join, a `ServerStopping` refusal, and a join for a character the dungeon let go in the routing window: refused `BackToTown` before the token check), and a join timeout that names the dungeon.
+- #358's lows from M8.5e1's reviews: a routed join runs `DungeonCharacterOf` too; a routed join that never hops can't keep a character held by re-asking for tokens; a character a dungeon can't save no longer locks its account out until the dungeon exits; the route wait against the save limit; `WorldTravel.FromLogin` returning quietly after "Entering the dungeon...".
+
+Acceptance: unit tests for each rule; an online scenario where a relogin routed with a fresh token whose dungeon sends the character back before the new client arrives lands the client in town.
+
 ## M8.6b: Players in the dungeon
 
 Depends on: M8.6a, M8.5b, M8.5d, M8.5e, SR's answer to question 1  

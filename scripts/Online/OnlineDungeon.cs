@@ -7,7 +7,9 @@ namespace Ashgate.Online;
 /// <summary>
 /// Added to the dungeon's scene when it is a networked dungeon's (<see cref="WorldEntry.EnterDungeon"/>). When the dungeon
 /// process ends the connection: a <see cref="DisconnectReason.ReturnedToTown"/> goodbye (sent back, saved) starts the hop back
-/// to the town (<see cref="WorldTravel"/>); any other end returns to the login screen with the reason, as the town does.
+/// to the town (<see cref="WorldTravel"/>), and so does a connection lost without any goodbye (the dungeon process stopped or
+/// hung, or the network dropped): the town then reads the character in town once a failed dungeon is gone, or routes it back to
+/// the dungeon still holding it. Any other goodbye returns to the login screen with the reason, as the town does.
 /// </summary>
 public partial class OnlineDungeon : Node
 {
@@ -21,6 +23,12 @@ public partial class OnlineDungeon : Node
         if (connection.Goodbye is { Reason: DisconnectReason.ReturnedToTown })
         {
             GD.Print("[world] the dungeon sent the player back to town");
+            WorldTravel.ToTown(tree);
+            return;
+        }
+        if (connection is { Goodbye: null, Status: ConnectionStatus.Lost })
+        {
+            GD.Print("[world] the connection to the dungeon was lost without a goodbye; returning to town");
             WorldTravel.ToTown(tree);
             return;
         }

@@ -92,6 +92,7 @@ public static class PartyText
         PartyReason.Disconnected => $"The dungeon start is cancelled: {name} disconnected.",
         PartyReason.SavesNotSettled => "The dungeon start is cancelled: the characters couldn't be saved in time. Try again.",
         PartyReason.DungeonUnavailable => "The dungeon start is cancelled: no dungeon could be started. Try again later.",
+        PartyReason.DungeonsFull => "The dungeon start is cancelled: every dungeon is in use. Try again in a few minutes.",
         _ => "The dungeon start is cancelled.",
     };
 

@@ -33,7 +33,7 @@ public partial class TownDungeonsTests
         Assert.Equal([new MuteChanged(w.Heroes[0], true)], LinkMessages(w));
 
         w.LinkSends.Clear();
-        Assert.True(moderation.Unmute(Moderator, "hero0", w.Town.Tick).Ok);
+        Assert.True(moderation.Unmute(Moderator, ModeratorAccount, "hero0", w.Town.Tick).Ok);
         w.Take();
         Assert.Equal([new MuteChanged(w.Heroes[0], false)], LinkMessages(w));
 

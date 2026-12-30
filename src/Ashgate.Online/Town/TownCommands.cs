@@ -74,7 +74,7 @@ public sealed class TownCommands
     /// <summary>How many change-check snapshots the lines took (two per line that ran a command).</summary>
     public long StampsTaken { get; private set; }
 
-    /// <summary>Lines refused without running (over a player's budget, or from a connection with no character here).</summary>
+    /// <summary>Lines refused without running (over a player's budget, from a connection with no character here, or by the role gate).</summary>
     public long Throttled { get; private set; }
 
     /// <summary>The command names a town registers, sorted (what a release build ships; the check on its command list reads them).</summary>
@@ -107,7 +107,8 @@ public sealed class TownCommands
     /// <summary>
     /// <paramref name="peerId"/>'s console line at server tick <paramref name="tick"/>, run against the character the connection
     /// plays online here with the role the town holds for it, whatever the client claims; a connection with no online character
-    /// is refused. A line within the player's budget is answered and logged; a refused line the throttled log only counts
+    /// is refused. A line within the player's budget is answered and logged, but a line the role gate refuses goes to the
+    /// throttled log (a forged client's flood can't fill the log); a line refused over the budget the throttled log only counts
     /// gets no answer.
     /// </summary>
     public TownCommandAnswer Handle(int peerId, ConsoleSendMessage message, long tick)
@@ -152,7 +153,9 @@ public sealed class TownCommands
         if (_before is { } before && !Stamp(player).Equals(before) && player.Revision == revision) player.Changed();
         _before = null;
         var outcome = _refusedByGate ? "refused" : result.Ok ? "done" : "failed";
-        Log($"command from {who}: {LogText.Clean(message.Line, 200)} -> {outcome}: {LogText.Clean(result.Message, 200)}");
+        var line = $"command from {who}: {LogText.Clean(message.Line, 200)} -> {outcome}: {LogText.Clean(result.Message, 200)}";
+        if (_refusedByGate) Throttle(line, tick);
+        else Log(line);
 
         var answer = new ConsoleResultMessage(message.Sequence, result.Ok, ConsoleWire.Fit(result.Message));
         if (player.Revision == revision) return new TownCommandAnswer(answer, null, null, lease.PlayerId);
@@ -211,22 +214,45 @@ public sealed class TownCommands
     private const string NoPlayer = "No character in town.";
     private const string NoModeration = "This server has no Moderator tools.";
 
-    /// <summary>The newest of <paramref name="lines"/> that fit one answer, oldest first: <see cref="ConsoleWire.Fit"/> would cut the newest.</summary>
-    private static string LogsText(IReadOnlyList<string> lines)
+    private const string ActionsHeader = "Earlier moderation actions:";
+
+    /// <summary>
+    /// The newest of <paramref name="lines"/> that fit one answer, oldest first (<see cref="ConsoleWire.Fit"/> would cut the newest),
+    /// after the <paramref name="actions"/> older than every shown line: up to half the answer is kept for those.
+    /// </summary>
+    private static string LogsText(IReadOnlyList<LogLine> lines, IReadOnlyList<LogLine> actions)
     {
         if (lines.Count == 0) return "The log is empty.";
-        var budget = ConsoleWire.MaxTextBytes - 100;
-        var shown = new List<string>();
-        for (var i = lines.Count - 1; i >= 0; i--)
+        var budget = ConsoleWire.MaxTextBytes - 200;
+        var shown = Newest(lines, budget, out var used);
+        var oldest = shown.Count > 0 ? shown[0].Number : long.MaxValue;
+        // Some actions are older than every line that fits: make room for them.
+        if (actions.Any(a => a.Number < oldest))
         {
-            var bytes = System.Text.Encoding.UTF8.GetByteCount(lines[i]) + 1;
-            if (bytes > budget) break;
-            budget -= bytes;
-            shown.Add(lines[i]);
+            shown = Newest(lines, budget - Math.Min(actions.Sum(Bytes), budget / 2), out used);
+            oldest = shown.Count > 0 ? shown[0].Number : long.MaxValue;
         }
-        shown.Reverse();
+        var earlier = Newest([.. actions.Where(a => a.Number < oldest)], budget - used, out _);
         var header = shown.Count == lines.Count ? $"The log's last {shown.Count} lines:" : $"The log's last {shown.Count} lines (the {lines.Count - shown.Count} before them don't fit):";
-        return string.Join('\n', shown.Prepend(header));
+        IEnumerable<string> text = earlier.Count == 0 ? [] : earlier.Select(a => a.Text).Prepend(ActionsHeader);
+        return string.Join('\n', text.Append(header).Concat(shown.Select(l => l.Text)));
+
+        static int Bytes(LogLine line) => System.Text.Encoding.UTF8.GetByteCount(line.Text) + 1;
+
+        static List<LogLine> Newest(IReadOnlyList<LogLine> from, int budget, out int used)
+        {
+            var picked = new List<LogLine>();
+            used = 0;
+            for (var i = from.Count - 1; i >= 0; i--)
+            {
+                var bytes = Bytes(from[i]);
+                if (used + bytes > budget) break;
+                used += bytes;
+                picked.Add(from[i]);
+            }
+            picked.Reverse();
+            return picked;
+        }
     }
 
     private static CommandRegistry CreateRegistry(Func<TownLease?> calling, Action<string>? stop, TownModeration? moderation, Func<long> tick)
@@ -399,17 +425,17 @@ public sealed class TownCommands
         {
             args.ExpectCount(1);
             if (moderation is null) return CommandResult.Error(NoModeration);
-            return moderation.Unmute(args.Caller, args[0], tick());
+            return moderation.Unmute(args.Caller, CallerAccount(), args[0], tick());
         }, CommandRole.Moderator));
 
         registry.Register(new ConsoleCommand("logs", "[count]",
-            $"Shows the server log's last lines (chat and commands), newest last; default {DefaultLogLines}, at most {ServerLogFile.KeptLines}.", args =>
+            $"Shows the server log's last lines (chat and commands), newest last, after the earlier moderation actions; default {DefaultLogLines}, at most {ServerLogFile.KeptLines}.", args =>
         {
             args.ExpectAtMost(1);
             if (moderation?.Log is not { } log) return CommandResult.Error(NoModeration);
             var count = args.Count == 1 ? WholeNumber(args, 0) : DefaultLogLines;
             if (count < 1 || count > ServerLogFile.KeptLines) throw new CommandArgException($"Count must be from 1 to {ServerLogFile.KeptLines}.");
-            return CommandResult.Success(LogsText(log.Last(count)));
+            return CommandResult.Success(LogsText(log.LastLines(count), log.Actions));
         }, CommandRole.Moderator));
 
         registry.Register(new ConsoleCommand("stop", "", "Stops the server cleanly: every character is saved first, as its quit command does.", args =>

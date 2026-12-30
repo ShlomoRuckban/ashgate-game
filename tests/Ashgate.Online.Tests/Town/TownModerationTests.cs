@@ -118,6 +118,8 @@ public class TownModerationTests
             Assert.False(answer.Ok, name);
             Assert.Contains($"'{name}' needs the Moderator role (yours is Player)", answer.Text);
             Assert.Contains(w.Log.Last(1), l => l.Contains($": {SampleLines[name]} -> refused", StringComparison.Ordinal));
+            // A refused line is logged once per window (the throttled log).
+            w.Town.Run(ConsoleLimits.WindowTicks);
         }
         Assert.Empty(w.Town.Events.OfType<PeerKicked>());
         Assert.Equal(LeaseState.Online, w.Lease(1)!.State);
@@ -254,6 +256,87 @@ public class TownModerationTests
     }
 
     [Fact]
+    public void A_Moderator_muted_by_an_Admin_cant_unmute_themselves()
+    {
+        // Mo is a Moderator, Pat an Admin.
+        using var w = new World(AccountRole.Moderator, AccountRole.Admin);
+        Assert.True(w.Run("mute Mo", 1).Ok);
+
+        var answer = w.Run("unmute Mo");
+        Assert.False(answer.Ok);
+        Assert.Equal("You can't unmute yourself.", answer.Text);
+        Assert.True(w.Moderation.IsMuted(w.PlayerOf(0), w.Town.Tick));
+        Assert.Equal(1, w.Moderation.Muted);
+    }
+
+    [Fact]
+    public void A_mute_set_by_a_higher_role_cant_be_shortened_or_ended_by_a_lower_one_but_an_equal_one_may()
+    {
+        // Mo is an Admin, Pat a Moderator, Sam a Player.
+        using var w = new World(AccountRole.Admin, AccountRole.Moderator);
+        Assert.True(w.Run("mute Sam").Ok);
+
+        var shorter = w.Run("mute Sam 1", 1);
+        Assert.False(shorter.Ok);
+        Assert.Equal("You can't change Sam's mute: an Admin set it.", shorter.Text);
+        Assert.False(w.Run("unmute Sam", 1).Ok);
+        Assert.True(w.Moderation.IsMuted(w.PlayerOf(2), w.Town.Tick + 2 * 60 * OnlineLimits.TicksPerSecond));
+        w.Moderation.Update(w.Town.Tick + 2 * 60 * OnlineLimits.TicksPerSecond);
+        Assert.Equal(1, w.Moderation.Muted);
+
+        // The Admin's own mute may be changed by the Admin; then the Moderator's equal-role mute by the Moderator.
+        Assert.True(w.Run("unmute Sam").Ok);
+        Assert.True(w.Run("mute Sam", 1).Ok);
+        Assert.True(w.Run("mute Sam 1", 1).Ok);
+        Assert.True(w.Run("unmute Sam", 1).Ok);
+        Assert.Equal(0, w.Moderation.Muted);
+    }
+
+    [Fact]
+    public void A_Players_flood_of_forged_kicks_is_throttled_in_the_log_and_logs_still_lists_the_moderation_actions()
+    {
+        using var w = new World();
+        Assert.True(w.Run("mute Pat").Ok);
+        Assert.True(w.Run("kick Pat").Ok);
+        // Sam (a Player) sends 300 forged kicks over 60 seconds, as the server's ticks run.
+        var every = 60 * OnlineLimits.TicksPerSecond / 300;
+        for (var i = 0; i < 300; i++)
+        {
+            Assert.False(w.Run("kick X", 2).Ok);
+            for (var t = 0; t < every; t++)
+            {
+                w.Town.Run();
+                w.Moderation.Update(w.Town.Tick);
+                w.Commands.Flush(w.Town.Tick);
+            }
+        }
+
+        var flood = w.Log.Last(ServerLogFile.KeptLines).Count(l => l.Contains(": kick X -> refused", StringComparison.Ordinal));
+        Assert.InRange(flood, 1, 60 + 1);
+        Assert.Contains(w.Log.Last(ServerLogFile.KeptLines), l => l.Contains("more refused without running and not logged", StringComparison.Ordinal));
+        var text = w.Run($"logs {ServerLogFile.KeptLines}").Text;
+        Assert.Contains("mute by Mo: Pat", text);
+        Assert.Contains("kick by Mo: Pat", text);
+        Assert.True(System.Text.Encoding.UTF8.GetByteCount(text) <= ConsoleWire.MaxTextBytes);
+    }
+
+    [Fact]
+    public void Logs_lists_the_moderation_actions_even_when_newer_lines_fill_the_answer()
+    {
+        using var w = new World();
+        Assert.True(w.Run("mute Pat 5").Ok);
+        for (var i = 0; i < ServerLogFile.KeptLines * 2; i++) w.Moderation.Write($"line {i:D3} {new string('x', 300)}", w.Town.Tick);
+        w.Moderation.Update(w.Town.Tick + 5 * 60 * OnlineLimits.TicksPerSecond);
+
+        var lines = w.Run("logs 1").Text.Split('\n');
+        Assert.Equal("Earlier moderation actions:", lines[0]);
+        Assert.Contains("mute by Mo: Pat", lines[1]);
+        Assert.StartsWith("The log's last 1 lines:", lines[2]);
+        Assert.Contains("ran out", lines[3]);
+        Assert.Equal(4, lines.Length);
+    }
+
+    [Fact]
     public void Unmuting_a_player_who_isnt_muted_says_so()
     {
         using var w = new World();
@@ -276,9 +359,14 @@ public class TownModerationTests
         Assert.Contains("kick by Mo: Sam", lines[3]);
         Assert.StartsWith("2026-12-30T12:00:00Z tick ", lines[1]);
 
+        // The moderation actions before the lines asked for are listed first.
         var one = w.Run("logs 1").Text.Split('\n');
-        Assert.Equal(2, one.Length);
-        Assert.Contains(": logs -> done", one[1]);
+        Assert.Equal(5, one.Length);
+        Assert.Equal("Earlier moderation actions:", one[0]);
+        Assert.Contains("mute by Mo: Pat", one[1]);
+        Assert.Contains("kick by Mo: Sam", one[2]);
+        Assert.Equal("The log's last 1 lines:", one[3]);
+        Assert.Contains(": logs -> done", one[4]);
         Assert.False(w.Run("logs 0").Ok);
         Assert.False(w.Run($"logs {ServerLogFile.KeptLines + 1}").Ok);
     }

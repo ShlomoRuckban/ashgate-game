@@ -129,6 +129,8 @@ public class TownCommandsTests
             Assert.Null(answer.Skills);
             Assert.Contains(w.Log, l => l.Contains(SampleLines[name], StringComparison.Ordinal) && l.Contains("-> refused", StringComparison.Ordinal)
                 && l.Contains(w.Account.AccountId.ToString(), StringComparison.Ordinal) && l.Contains(role.ToString(), StringComparison.Ordinal));
+            // A refused line is logged once per window (the throttled log).
+            w.Town.Run(ConsoleLimits.WindowTicks);
         }
         Assert.Equal(before, PlayerStateMessages.Items(w.Player));
         Assert.Equal(skills, PlayerStateMessages.Skills(w.Player));
@@ -147,6 +149,7 @@ public class TownCommandsTests
             var answer = w.Run(line);
             Assert.False(answer.Result!.Ok);
             Assert.Equal("Your account's role isn't one this server knows, so no command runs.", answer.Result!.Text);
+            w.Town.Run(ConsoleLimits.WindowTicks);
         }
         Assert.Null(TownCommands.RoleOf((AccountRole)42));
         Assert.Equal(SampleLines.Count, w.Log.Count(l => l.Contains("-> refused", StringComparison.Ordinal)));
@@ -349,15 +352,16 @@ public class TownCommandsTests
         using var w = new World(AccountRole.Player, limits: new ConsoleLimits());
         var budget = ConsoleLimits.DefaultMaxPerSecond;
         var tick = w.Town.Tick;
-        var answers = Enumerable.Range(0, 1000).Select(_ => w.Run("give gear.test_sword")).ToList();
+        // An unknown command reaches no gate, so each line within the budget is logged in full.
+        var answers = Enumerable.Range(0, 1000).Select(_ => w.Run("nothing here")).ToList();
 
-        Assert.All(answers.Take(budget), a => Assert.Contains("needs the Dev role", a.Result!.Text));
+        Assert.All(answers.Take(budget), a => Assert.Contains("Unknown command 'nothing'", a.Result!.Text));
         Assert.Contains("Too many lines", answers[budget].Result!.Text);
         Assert.All(answers.Skip(budget + 1), a => Assert.Null(a.Result));
         Assert.Equal(budget + 1, w.Log.Count);
-        Assert.Equal(budget, w.Log.Count(l => l.Contains("-> refused: 'give' needs the Dev role", StringComparison.Ordinal)));
+        Assert.Equal(budget, w.Log.Count(l => l.Contains("-> failed: Unknown command 'nothing'", StringComparison.Ordinal)));
         Assert.Contains($"-> refused: over {budget} lines a second", w.Log[budget]);
-        // The gate refused every line that reached it, so none took the change check's snapshot.
+        // No command ran, so none took the change check's snapshot.
         Assert.Equal(0, w.Commands.StampsTaken);
         Assert.Equal(1000 - budget, w.Commands.Throttled);
 
@@ -368,6 +372,23 @@ public class TownCommandsTests
         Assert.StartsWith($"{1000 - budget - 1} more console lines refused without running", w.Log[^1]);
         w.Commands.Flush(tick + 10 * ConsoleLimits.WindowTicks);
         Assert.Equal(budget + 2, w.Log.Count);
+    }
+
+    [Fact]
+    public void Lines_the_role_gate_refuses_are_answered_but_logged_once_a_window_with_a_count()
+    {
+        using var w = new World(AccountRole.Player);
+        var tick = w.Town.Tick;
+        var answers = Enumerable.Range(0, 100).Select(_ => w.Run("give gear.test_sword")).ToList();
+
+        Assert.All(answers, a => Assert.Contains("needs the Dev role", a.Result!.Text));
+        var line = Assert.Single(w.Log);
+        Assert.Contains("-> refused: 'give' needs the Dev role", line);
+        Assert.EndsWith("(0 more refused without running and not logged since the last line, 1 in all)", line);
+        Assert.Equal(0, w.Commands.StampsTaken);
+        Assert.Equal(100, w.Commands.Throttled);
+        w.Commands.Flush(tick + ConsoleLimits.WindowTicks);
+        Assert.StartsWith("99 more console lines refused without running", w.Log[^1]);
     }
 
     [Fact]

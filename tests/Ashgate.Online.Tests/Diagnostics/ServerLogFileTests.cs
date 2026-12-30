@@ -38,6 +38,21 @@ public sealed class ServerLogFileTests : IDisposable
     }
 
     [Fact]
+    public void Actions_are_kept_apart_numbered_and_only_the_last_ones_so_other_lines_cant_push_them_out()
+    {
+        using var log = new ServerLogFile(null, clock: () => Noon);
+        for (var i = 0; i < ServerLogFile.KeptActions + 1; i++) log.Write($"action {i}", i, action: true);
+        for (var i = 0; i < ServerLogFile.KeptLines; i++) log.Write($"chat {i}", 100 + i);
+
+        Assert.Equal(ServerLogFile.KeptActions, log.Actions.Count);
+        Assert.EndsWith(": action 1", log.Actions[0].Text);
+        Assert.Equal(2, log.Actions[0].Number);
+        Assert.EndsWith($": action {ServerLogFile.KeptActions}", log.Actions[^1].Text);
+        Assert.DoesNotContain(log.Last(ServerLogFile.KeptLines), l => l.Contains("action", StringComparison.Ordinal));
+        Assert.Equal(ServerLogFile.KeptActions + 1 + ServerLogFile.KeptLines, log.LastLines(1)[0].Number);
+    }
+
+    [Fact]
     public void A_line_cant_break_into_two_or_forge_another()
     {
         using var log = new ServerLogFile(FilePath, clock: () => Noon);

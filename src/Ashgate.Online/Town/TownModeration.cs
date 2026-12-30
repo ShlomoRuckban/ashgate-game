@@ -31,7 +31,8 @@ public sealed record ModerationLimits
 /// <summary>
 /// The town's Moderator tools (design.md, Roles: kick, mute, logs; bans are M8.8c): run from the console's <c>kick</c>, <c>mute</c>,
 /// <c>unmute</c> and <c>logs</c> (<see cref="TownCommands"/>), for a player online in town or held by one of the town's dungeons,
-/// found by character name (any case). A caller acts only on a role below its own, never on itself.
+/// found by character name (any case). A caller acts only on a role below its own, never on itself, and changes or ends no mute
+/// a higher role than its own set.
 /// <list type="bullet">
 /// <item>A kick ends the player's connection with <see cref="DisconnectReason.Kicked"/>: in town the connection is told and closed
 /// after its goodbye and the character saved as on any leave; in a dungeon the town asks it to save and let the character go
@@ -40,7 +41,8 @@ public sealed record ModerationLimits
 /// a number of minutes (at most <see cref="ModerationLimits.MaxMuteMinutes"/>), counted in server ticks. It is the one mute lookup
 /// of the town's chat and parties (<see cref="IMuteLookup"/>). Each dungeon holding a character of the account is told of every
 /// change, the end of a timed mute too (<see cref="Update"/>), since a dungeon keeps the flag it was told.</item>
-/// <item>Every action and its outcome goes to the server's log (<see cref="Log"/>), with the chat and the console lines.</item>
+/// <item>Every action and its outcome goes to the server's log (<see cref="Log"/>), with the chat and the console lines; the
+/// actions (kicks, mutes, unmutes, a mute running out) are also kept apart, so newer lines can't push them out of <c>logs</c>.</item>
 /// </list>
 /// Driven from the server's main thread. Cost: a name lookup passes over the leases and the runs (estimate: microseconds at 40
 /// players, unmeasured); a chat line's mute check passes over the leases only while someone is muted.
@@ -51,7 +53,7 @@ public sealed class TownModeration : IMuteLookup
     private readonly Action<string>? _print;
     private readonly Dictionary<Guid, MuteEntry> _mutes = [];
 
-    private sealed record MuteEntry(string Name, long? Until, string By);
+    private sealed record MuteEntry(string Name, AccountRole Role, long? Until, string By, CommandRole ByRole);
 
     /// <param name="log">The server's log of chat and commands; null keeps none.</param>
     /// <param name="print">The server's own output, for each action.</param>
@@ -83,6 +85,12 @@ public sealed class TownModeration : IMuteLookup
     /// <summary>A line for the log only (the chat's lines, which the output doesn't print).</summary>
     public void WriteQuietly(string line, long tick) => Log?.Write(line, tick);
 
+    private void WriteAction(string line, long tick)
+    {
+        Log?.Write(line, tick, action: true);
+        _print?.Invoke(line);
+    }
+
     public bool IsAccountMuted(Guid accountId, long tick) =>
         _mutes.TryGetValue(accountId, out var mute) && (mute.Until is not { } until || tick < until);
 
@@ -103,7 +111,7 @@ public sealed class TownModeration : IMuteLookup
         {
             _mutes.Remove(account);
             var told = Dungeons?.MuteChanged(account, false) ?? 0;
-            Write($"mute of {Clean(mute.Name)} (account {account}) ran out{Told(told)}", tick);
+            WriteAction($"mute of {Clean(mute.Name)} (account {account}) ran out{Told(told)}", tick);
         }
     }
 
@@ -117,12 +125,12 @@ public sealed class TownModeration : IMuteLookup
         if (target.Lease is { } lease)
         {
             if (!_joins.KickOnline(lease.CharacterId, DisconnectReason.Kicked)) return CommandResult.Error($"{target.Name} is leaving already.");
-            Write($"kick by {Clean(caller.Name)}: {Clean(target.Name)} (account {target.Account}) in town is disconnected{noted}", tick);
+            WriteAction($"kick by {Clean(caller.Name)}: {Clean(target.Name)} (account {target.Account}) in town is disconnected{noted}", tick);
             return CommandResult.Success($"Kicked {target.Name}: disconnected from the town.");
         }
         if (Dungeons?.Drop(target.Character, DropReason.Kicked) != true)
             return CommandResult.Error($"{target.Name}'s dungeon can't be reached now; try again in a moment.");
-        Write($"kick by {Clean(caller.Name)}: {Clean(target.Name)} (account {target.Account}) in a dungeon is saved and disconnected there{noted}", tick);
+        WriteAction($"kick by {Clean(caller.Name)}: {Clean(target.Name)} (account {target.Account}) in a dungeon is saved and disconnected there{noted}", tick);
         return CommandResult.Success($"Kicked {target.Name}: its dungeon saves it and disconnects it.");
     }
 
@@ -133,24 +141,28 @@ public sealed class TownModeration : IMuteLookup
         if (minutes is { } m && (m < 1 || m > Limits.MaxMuteMinutes))
             throw new CommandArgException($"Minutes must be from 1 to {Limits.MaxMuteMinutes}; leave them out to mute until the server restarts.");
         if (Find(name) is not { } target) return CommandResult.Error(NotFound(name));
-        if (Refusal(caller, callerAccount, target, "mute") is { } refused) return refused;
+        if ((Refusal(caller, callerAccount, target, "mute") ?? SetAbove(caller, target.Account)) is { } refused) return refused;
         long? until = minutes is { } length ? tick + (long)length * 60 * OnlineLimits.TicksPerSecond : null;
-        _mutes[target.Account] = new MuteEntry(target.Name, until, caller.Name);
+        _mutes[target.Account] = new MuteEntry(target.Name, target.Role, until, caller.Name, caller.Role!.Value);
         var told = Dungeons?.MuteChanged(target.Account, true) ?? 0;
         var how = minutes is { } shown ? $"for {shown} minute{(shown == 1 ? "" : "s")}" : "until the server restarts";
-        Write($"mute by {Clean(caller.Name)}: {Clean(target.Name)} (account {target.Account}) {how}{(until is { } end ? $" (to tick {end})" : "")}{Told(told)}", tick);
+        WriteAction($"mute by {Clean(caller.Name)}: {Clean(target.Name)} (account {target.Account}) {how}{(until is { } end ? $" (to tick {end})" : "")}{Told(told)}", tick);
         return CommandResult.Success($"Muted {target.Name} {how}.");
     }
 
     /// <summary>Ends the mute of the account named <paramref name="name"/>: a muted player's name, online or not.</summary>
-    public CommandResult Unmute(CommandCaller caller, string name, long tick)
+    public CommandResult Unmute(CommandCaller caller, Guid callerAccount, string name, long tick)
     {
         ArgumentNullException.ThrowIfNull(caller);
         var account = _mutes.FirstOrDefault(m => string.Equals(m.Value.Name, name, StringComparison.OrdinalIgnoreCase)).Key;
         if (account == Guid.Empty && Find(name) is { } target && _mutes.ContainsKey(target.Account)) account = target.Account;
-        if (account == Guid.Empty || !_mutes.Remove(account, out var mute)) return CommandResult.Error($"{name} isn't muted.");
+        if (account == Guid.Empty || !_mutes.TryGetValue(account, out var mute)) return CommandResult.Error($"{name} isn't muted.");
+        // The role the account had when it was muted: an offline player's name finds no other.
+        var muted = new Target(Guid.Empty, account, mute.Name, mute.Role, null);
+        if ((Refusal(caller, callerAccount, muted, "unmute") ?? SetAbove(caller, account)) is { } refused) return refused;
+        _mutes.Remove(account);
         var told = Dungeons?.MuteChanged(account, false) ?? 0;
-        Write($"unmute by {Clean(caller.Name)}: {Clean(mute.Name)} (account {account}){Told(told)}", tick);
+        WriteAction($"unmute by {Clean(caller.Name)}: {Clean(mute.Name)} (account {account}){Told(told)}", tick);
         return CommandResult.Success($"Unmuted {mute.Name}.");
     }
 
@@ -174,6 +186,12 @@ public sealed class TownModeration : IMuteLookup
             return CommandResult.Error($"You can't {what} {target.Name}: only a role below yours ({caller.Role?.ToString() ?? "unknown"}).");
         return null;
     }
+
+    // A mute set by a role above the caller's is that role's to change or end.
+    private CommandResult? SetAbove(CommandCaller caller, Guid account) =>
+        _mutes.TryGetValue(account, out var mute) && (caller.Role is not { } own || mute.ByRole > own)
+            ? CommandResult.Error($"You can't change {mute.Name}'s mute: {(mute.ByRole == CommandRole.Admin ? "an" : "a")} {mute.ByRole} set it.")
+            : null;
 
     private static string NotFound(string name) => $"No player named {name} is in town or in a dungeon.";
 

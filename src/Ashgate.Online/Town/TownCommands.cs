@@ -24,7 +24,8 @@ public sealed record TownCommandAnswer(ConsoleResultMessage? Result, ItemStateMe
 /// <see cref="CommandRegistry"/> whose gate checks the role the join check took (<see cref="TownLease.Account"/>; a role changed
 /// on the backend applies from the next join). Each command names the lowest role allowed: Dev for the character edits
 /// (<c>give</c>, <c>level</c>, <c>exp</c>, <c>branch</c>, <c>learn</c>, <c>forget</c>, <c>enhance</c>), Admin for server control
-/// (<c>stop</c>); <c>help</c> needs a Moderator, so a Player has no command and its console doesn't open. A role this build
+/// (<c>stop</c>), Moderator for the Moderator tools (<c>kick</c>, <c>mute</c>, <c>unmute</c>, <c>logs</c>; <see cref="TownModeration"/>)
+/// and <c>help</c>, so a Player has no command and its console doesn't open. A role this build
 /// doesn't know is refused. Each player may send <see cref="ConsoleLimits.MaxPerSecond"/> lines a second; every line within
 /// that is logged with the caller, the line and the outcome. Lines past it, and lines from a connection with no character
 /// here, are refused without running: at most one is logged and answered per window, the rest are counted and named by the
@@ -39,6 +40,7 @@ public sealed class TownCommands
     // Each player's line ticks in the last window; held with the player, so a left player's entry goes with it.
     private readonly ConditionalWeakTable<ServerPlayer, Queue<long>> _lineTicks = new();
     private TownLease? _calling;
+    private long _callingTick;
     private bool _refusedByGate;
     private (int, int, int, int, int, long, SkillStateMessage)? _before;
     private long? _throttledLineTick;
@@ -46,13 +48,15 @@ public sealed class TownCommands
 
     /// <param name="stop">Starts the server's clean stop with a reason (the Admin's <c>stop</c>); null: the command answers that it can't.</param>
     /// <param name="limits">The per-player line budget; null: the defaults.</param>
-    public TownCommands(TownJoins joins, TownRequests requests, Action<string>? log = null, Action<string>? stop = null, ConsoleLimits? limits = null)
+    /// <param name="moderation">The Moderator tools the Moderator commands run; null: they answer that this server has none.</param>
+    public TownCommands(TownJoins joins, TownRequests requests, Action<string>? log = null, Action<string>? stop = null, ConsoleLimits? limits = null,
+        TownModeration? moderation = null)
     {
         _joins = joins ?? throw new ArgumentNullException(nameof(joins));
         _requests = requests ?? throw new ArgumentNullException(nameof(requests));
         _log = log;
         Limits = (limits ?? new ConsoleLimits()).Sanitized();
-        Registry = CreateRegistry(() => _calling, stop);
+        Registry = CreateRegistry(() => _calling, stop, moderation, () => _callingTick);
         Registry.Gate = (caller, command, args) =>
         {
             var refusal = CommandRegistry.RoleGate(caller, command, args);
@@ -74,7 +78,10 @@ public sealed class TownCommands
     public long Throttled { get; private set; }
 
     /// <summary>The command names a town registers, sorted (what a release build ships; the check on its command list reads them).</summary>
-    public static IReadOnlyList<string> CommandNames() => CreateRegistry(() => null, null).Commands.Select(c => c.Name).ToList();
+    public static IReadOnlyList<string> CommandNames() => CreateRegistry(() => null, null, null, () => 0).Commands.Select(c => c.Name).ToList();
+
+    /// <summary>The log lines <c>logs</c> shows when no count is given.</summary>
+    public const int DefaultLogLines = 20;
 
     /// <summary>The console role of a backend role; null for a value this build doesn't know, which every command refuses.</summary>
     public static CommandRole? RoleOf(AccountRole role) => role switch
@@ -132,6 +139,7 @@ public sealed class TownCommands
         _refusedByGate = false;
         _before = null;
         _calling = lease;
+        _callingTick = tick;
         try
         {
             result = Registry.Execute(message.Line, caller);
@@ -201,8 +209,27 @@ public sealed class TownCommands
     }
 
     private const string NoPlayer = "No character in town.";
+    private const string NoModeration = "This server has no Moderator tools.";
 
-    private static CommandRegistry CreateRegistry(Func<TownLease?> calling, Action<string>? stop)
+    /// <summary>The newest of <paramref name="lines"/> that fit one answer, oldest first: <see cref="ConsoleWire.Fit"/> would cut the newest.</summary>
+    private static string LogsText(IReadOnlyList<string> lines)
+    {
+        if (lines.Count == 0) return "The log is empty.";
+        var budget = ConsoleWire.MaxTextBytes - 100;
+        var shown = new List<string>();
+        for (var i = lines.Count - 1; i >= 0; i--)
+        {
+            var bytes = System.Text.Encoding.UTF8.GetByteCount(lines[i]) + 1;
+            if (bytes > budget) break;
+            budget -= bytes;
+            shown.Add(lines[i]);
+        }
+        shown.Reverse();
+        var header = shown.Count == lines.Count ? $"The log's last {shown.Count} lines:" : $"The log's last {shown.Count} lines (the {lines.Count - shown.Count} before them don't fit):";
+        return string.Join('\n', shown.Prepend(header));
+    }
+
+    private static CommandRegistry CreateRegistry(Func<TownLease?> calling, Action<string>? stop, TownModeration? moderation, Func<long> tick)
     {
         var registry = new CommandRegistry();
         ServerPlayer? Player() => calling()?.Player;
@@ -348,6 +375,42 @@ public sealed class TownCommands
             var kept = item!.Level != asked ? $" (kept to 0 to +{max})" : "";
             return CommandResult.Success($"Set {Describe(item)} to +{item.Level}{kept}.");
         }));
+
+        Guid CallerAccount() => calling()?.Account.AccountId ?? Guid.Empty;
+
+        registry.Register(new ConsoleCommand("kick", "<name> [note]",
+            "Disconnects a player in town or in a dungeon (saved first); the note goes to the server's log. They may join again.", args =>
+        {
+            if (args.Count < 1) throw new CommandArgException("Name the player.");
+            if (moderation is null) return CommandResult.Error(NoModeration);
+            return moderation.Kick(args.Caller, CallerAccount(), args[0], string.Join(' ', args.Values.Skip(1)), tick());
+        }, CommandRole.Moderator));
+
+        registry.Register(new ConsoleCommand("mute", "<name> [minutes]",
+            "Stops a player's chat lines and party invites, in town and in its dungeon: for that many minutes, or until the server restarts.", args =>
+        {
+            args.ExpectCount(1, 2);
+            if (moderation is null) return CommandResult.Error(NoModeration);
+            int? minutes = args.Count == 2 ? WholeNumber(args, 1) : null;
+            return moderation.Mute(args.Caller, CallerAccount(), args[0], minutes, tick());
+        }, CommandRole.Moderator));
+
+        registry.Register(new ConsoleCommand("unmute", "<name>", "Ends a player's mute.", args =>
+        {
+            args.ExpectCount(1);
+            if (moderation is null) return CommandResult.Error(NoModeration);
+            return moderation.Unmute(args.Caller, args[0], tick());
+        }, CommandRole.Moderator));
+
+        registry.Register(new ConsoleCommand("logs", "[count]",
+            $"Shows the server log's last lines (chat and commands), newest last; default {DefaultLogLines}, at most {ServerLogFile.KeptLines}.", args =>
+        {
+            args.ExpectAtMost(1);
+            if (moderation?.Log is not { } log) return CommandResult.Error(NoModeration);
+            var count = args.Count == 1 ? WholeNumber(args, 0) : DefaultLogLines;
+            if (count < 1 || count > ServerLogFile.KeptLines) throw new CommandArgException($"Count must be from 1 to {ServerLogFile.KeptLines}.");
+            return CommandResult.Success(LogsText(log.Last(count)));
+        }, CommandRole.Moderator));
 
         registry.Register(new ConsoleCommand("stop", "", "Stops the server cleanly: every character is saved first, as its quit command does.", args =>
         {

@@ -24,7 +24,7 @@ server_cmds="$(line_of 'console server:')"
 
 if [[ "$window" != "DevConsole" ]]; then echo "FAIL: no online console window (got '$window')"; fail=1; fi
 if [[ "$local_cmds" != "none" ]]; then echo "FAIL: the local cheats are in the build: $local_cmds"; fail=1; fi
-for c in help give level exp branch learn forget enhance stop; do
+for c in help give level exp branch learn forget enhance stop kick mute unmute logs; do
   if ! [[ " $server_cmds " == *" $c "* ]]; then echo "FAIL: the server command '$c' is missing (got '$server_cmds')"; fail=1; fi
 done
 # Offline-only cheats never become server commands.

@@ -89,9 +89,9 @@ public class TownCommandsTests
 
     [Theory]
     [InlineData(AccountRole.Player, new string[0])]
-    [InlineData(AccountRole.Moderator, new[] { "help" })]
-    [InlineData(AccountRole.Dev, new[] { "branch", "enhance", "exp", "forget", "give", "help", "learn", "level" })]
-    [InlineData(AccountRole.Admin, new[] { "branch", "enhance", "exp", "forget", "give", "help", "learn", "level", "stop" })]
+    [InlineData(AccountRole.Moderator, new[] { "help", "kick", "logs", "mute", "unmute" })]
+    [InlineData(AccountRole.Dev, new[] { "branch", "enhance", "exp", "forget", "give", "help", "kick", "learn", "level", "logs", "mute", "unmute" })]
+    [InlineData(AccountRole.Admin, new[] { "branch", "enhance", "exp", "forget", "give", "help", "kick", "learn", "level", "logs", "mute", "stop", "unmute" })]
     public void The_setup_lists_the_commands_the_role_may_run(AccountRole role, string[] expected)
     {
         using var w = new World(role);
@@ -106,7 +106,9 @@ public class TownCommandsTests
         foreach (var name in DevCommands) Assert.Equal(CommandRole.Dev, roles[name]);
         Assert.Equal(CommandRole.Admin, roles["stop"]);
         Assert.Equal(CommandRole.Moderator, roles["help"]);
-        Assert.Equal(DevCommands.Append("help").Append("stop").Order(StringComparer.Ordinal), roles.Keys.Order(StringComparer.Ordinal));
+        foreach (var name in TownModerationTests.ModeratorCommands) Assert.Equal(CommandRole.Moderator, roles[name]);
+        Assert.Equal(DevCommands.Concat(TownModerationTests.ModeratorCommands).Append("help").Append("stop").Order(StringComparer.Ordinal),
+            roles.Keys.Order(StringComparer.Ordinal));
         Assert.Equal(roles.Keys.Order(StringComparer.Ordinal), TownCommands.CommandNames());
     }
 

@@ -108,6 +108,8 @@ public sealed class TownDungeons
         public (long Player, Guid Character)[] Members { get; } = members;
         /// <summary>Each member's account, as its lease had it at the launch: a dungeon-held character's account for same-account joins.</summary>
         public Dictionary<Guid, Guid> Accounts { get; } = [];
+        /// <summary>Each member's character name at the launch, for the Moderator commands.</summary>
+        public Dictionary<Guid, string> Names { get; } = [];
         public Dictionary<Guid, string> Tokens { get; } = [];
         /// <summary>Members whose lease moved, with the connection to hand the dungeon to (null: it closed meanwhile).</summary>
         public Dictionary<Guid, int?> Moved { get; } = [];
@@ -168,6 +170,51 @@ public sealed class TownDungeons
 
     /// <summary>The instance a character's start or run is with, if any.</summary>
     public DungeonInstance? InstanceOf(Guid characterId) => Manager.HolderOf(characterId);
+
+    /// <summary>Whether an account is muted at a tick (the Moderator's mute): a launch's roster carries it, and a dungeon that links is told of any change since.</summary>
+    public Func<Guid, long, bool>? AccountMuted { get; set; }
+
+    /// <summary>Each party line a dungeon reports (every line its players say), as one line for the town's chat log.</summary>
+    public Action<string>? ChatHeard { get; set; }
+
+    /// <summary>
+    /// The member of a handed-off run its dungeon still holds whose character is named <paramref name="name"/> (any case), for the
+    /// Moderator commands; null when none is. A character of an adopted instance (a dungeon from before this town's start) has no
+    /// name here, so it isn't found.
+    /// </summary>
+    public HeldMember? FindHeld(string name)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        foreach (var run in _runs.Values)
+        {
+            if (run is not { HandedOff: true, Cancelled: false } || run.Instance.ProcessGone) continue;
+            foreach (var (player, character) in run.Members)
+            {
+                if (!run.Instance.Holds(character) || !run.Names.TryGetValue(character, out var named)
+                    || !string.Equals(named, name, StringComparison.OrdinalIgnoreCase)) continue;
+                var role = run.Instance.Roster.FirstOrDefault(m => m.CharacterId == character)?.Role ?? BackendClient.AccountRole.Player;
+                return new HeldMember(character, run.Accounts.GetValueOrDefault(character), player, named, role);
+            }
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Tells each linked dungeon that holds a character of <paramref name="accountId"/> that its mute changed (<see cref="Instances.MuteChanged"/>);
+    /// returns how many were told. A dungeon still starting is told once it links, right after its roster.
+    /// </summary>
+    public int MuteChanged(Guid accountId, bool muted) => Guarded("a mute change", () =>
+    {
+        var told = 0;
+        foreach (var (instance, character) in HeldOfAccount(accountId))
+        {
+            if (LinkOf(instance) is not { } link) continue;
+            _linkSends.Add((link, new MuteChanged(character, muted)));
+            told++;
+            Log($"{instance} is told character {character} is {(muted ? "muted" : "unmuted")}");
+        }
+        return told;
+    }, 0);
 
     /// <summary>
     /// A restarted town's first step, before any join is taken: each live instance the range file kept from the town before is
@@ -245,7 +292,11 @@ public sealed class TownDungeons
             var outcome = l.Receive(packet, tick);
             if (outcome.Reply is { } reply) _linkSends.Add((link, reply));
             // The first range follows the roster, so the dungeon holds ids before it loads anyone.
-            if (outcome.Reply is RosterMessage && l.Instance is { } linked) HandRange(link, linked, null);
+            if (outcome.Reply is RosterMessage && l.Instance is { } linked)
+            {
+                HandRange(link, linked, null);
+                SendMutesChangedSince(link, linked);
+            }
             if (outcome.Reply is LinkRelinked && l.Instance is { } relinked) OnRelinked(link, relinked);
             if (outcome.Message is { } message && l.Instance is { } instance) OnLinkMessage(link, instance, message);
             if (outcome.Close) _linkCloses.Add(link);
@@ -375,6 +426,7 @@ public sealed class TownDungeons
     {
         var members = new List<(long Player, Guid Character)>(roster.Count);
         var accounts = new Dictionary<Guid, Guid>(roster.Count);
+        var names = new Dictionary<Guid, string>(roster.Count);
         var rosterMembers = new List<RosterMember>(roster.Count);
         foreach (var player in roster)
         {
@@ -385,8 +437,8 @@ public sealed class TownDungeons
             }
             members.Add((player, lease.CharacterId));
             accounts[lease.CharacterId] = lease.Account.AccountId;
-            // Mutes are M8.8b's; until then nobody is muted.
-            rosterMembers.Add(new RosterMember(lease.CharacterId, lease.Account.Role, false));
+            names[lease.CharacterId] = lease.Record.Name;
+            rosterMembers.Add(new RosterMember(lease.CharacterId, lease.Account.Role, AccountMuted?.Invoke(lease.Account.AccountId, _tick) == true));
         }
         var instanceParty = partyId > 0 ? partyId : SoloPartyBase + startId;
         var started = Manager.TryStart(instanceParty, rosterMembers, _tick);
@@ -397,6 +449,7 @@ public sealed class TownDungeons
         }
         var run = new Run(startId, partyId, instance, [.. members]);
         foreach (var (character, account) in accounts) run.Accounts[character] = account;
+        foreach (var (character, name) in names) run.Names[character] = name;
         _runs[instance.Id] = run;
         if (!_launcher.Start(instance, out var error))
         {
@@ -443,6 +496,7 @@ public sealed class TownDungeons
                 Log($"{instance} is shutting down ({down.Reason})");
                 break;
             case PartyChatLine line:
+                ChatHeard?.Invoke($"chat [Party] in {instance} from character {line.SenderCharacterId} ({LogText.Clean(line.SenderName, 32)}): {LogText.Clean(line.Text, 400)}");
                 FromDungeon(instance, line);
                 break;
             case DungeonPartyCommand command:
@@ -568,15 +622,47 @@ public sealed class TownDungeons
     /// Asks the dungeon holding <paramref name="characterId"/> to save and let it go (<see cref="DropPlayer"/>): a same-account join
     /// here, a Moderator kick from M8.8b. Nothing is sent to a dungeon without a link; its failure lets the character go instead.
     /// </summary>
-    public void Drop(Guid characterId, DropReason reason)
+    public bool Drop(Guid characterId, DropReason reason)
     {
         if (Manager.HolderOf(characterId) is not { } instance || LinkOf(instance) is not { } link)
         {
             Log($"character {characterId} can't be dropped ({reason}): no linked dungeon holds it");
-            return;
+            return false;
         }
         Log($"{instance} is asked to save and let go of character {characterId} ({reason})");
         _linkSends.Add((link, new DropPlayer(characterId, reason)));
+        return true;
+    }
+
+    // Each live instance's character of the account: a run's members and an adopted instance's held characters.
+    private List<(DungeonInstance Instance, Guid Character)> HeldOfAccount(Guid accountId)
+    {
+        var held = new List<(DungeonInstance, Guid)>();
+        foreach (var run in _runs.Values)
+        {
+            if (run.Cancelled || run.Instance.ProcessGone) continue;
+            foreach (var (character, account) in run.Accounts)
+                if (account == accountId && run.Instance.Holds(character)) held.Add((run.Instance, character));
+        }
+        foreach (var (id, accounts) in _adoptedAccounts)
+        {
+            if (Manager.Find(id) is not { ProcessGone: false } instance) continue;
+            foreach (var (character, account) in accounts)
+                if (account == accountId && instance.Holds(character)) held.Add((instance, character));
+        }
+        return held;
+    }
+
+    // The roster is built at the launch; a mute changed while the process started reaches the dungeon right after its roster.
+    private void SendMutesChangedSince(int link, DungeonInstance instance)
+    {
+        if (AccountMuted is null || !_runs.TryGetValue(instance.Id, out var run)) return;
+        foreach (var member in instance.Roster)
+        {
+            if (!run.Accounts.TryGetValue(member.CharacterId, out var account)) continue;
+            var muted = AccountMuted(account, _tick);
+            if (muted != member.Muted) _linkSends.Add((link, new MuteChanged(member.CharacterId, muted)));
+        }
     }
 
     /// <summary>

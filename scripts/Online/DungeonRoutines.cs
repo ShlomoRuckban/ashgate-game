@@ -79,6 +79,21 @@ public static class DungeonRoutines
                 server.HangForTest = true;
                 return "hanging from the next tick";
             },
+            // "<paused> <dropped> <outcome>": whether the run is paused (1) with no roster player connected, the players dropped and held
+            // for their reconnect window, and how the run ended (Cleared, Failed, or none).
+            ["run_state"] = (server, _) =>
+            {
+                var players = server.Players ?? throw new InvalidOperationException("the dungeon has no players yet");
+                return $"{(players.Paused ? 1 : 0)} {players.Players.Count(p => p.Dropped)} {players.Outcome?.ToString() ?? "none"}";
+            },
+            // "window <character id>": "<ticks left> <dropped>", what is left of the player's reconnect window and whether it is dropped (1).
+            ["window"] = (server, args) =>
+            {
+                var players = server.Players ?? throw new InvalidOperationException("the dungeon has no players yet");
+                if (args.Length != 1 || !Guid.TryParse(args[0], out var id)) throw new ArgumentException("expected one character id");
+                var player = players.Players.FirstOrDefault(p => p.CharacterId == id) ?? throw new InvalidOperationException($"character {id} isn't in the dungeon");
+                return $"{players.WindowLeft(player, server.Tick)} {(player.Dropped ? 1 : 0)}";
+            },
             // "<ready> <players> <leaving>": joins taken, players in, and those leaving.
             ["players"] = (server, _) =>
             {

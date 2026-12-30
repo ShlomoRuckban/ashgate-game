@@ -129,7 +129,7 @@ public class InstanceLinkTests
         var a = i.Roster[0].CharacterId;
         link.Receive(Packet(new PlayerSaved(a)), 2);
         foreach (var m in new IMessage[] { new TokenIssued(a, new string('d', Secrets.TextLength)), new PlayerLeft(a, LeaveReason.Returned), new PartyChatLine(a, "Rook", "hi"),
-            new DungeonPartyCommand(a, PartyCommand.Leave, "") })
+            new DungeonPartyCommand(a, PartyCommand.Leave, ""), new PlayerConnection(a, false) })
         {
             var outcome = link.Receive(Packet(m), 3);
             Assert.Equal(RefusalReason.UnexpectedMessage, outcome.Refusal);
@@ -198,6 +198,7 @@ public class InstanceLinkTests
             new LinkHello(i.Id, i.Secret),
             new TokenIssued(stranger, null),
             new PlayerLeft(stranger, LeaveReason.Returned),
+            new PlayerConnection(stranger, true),
             new PartyChatLine(stranger, "x", "y"),
             new DungeonPartyCommand(stranger, PartyCommand.Remove, "Rook"),
         ];
@@ -217,7 +218,7 @@ public class InstanceLinkTests
         link.Receive(Packet(ReadyFor(i)), 1);
         var a = i.Roster[0].CharacterId;
         IMessage[] passed = [new TokenIssued(a, new string('d', Secrets.TextLength)), new PlayerLeft(a, LeaveReason.LeftRun), new PartyChatLine(a, "Rook", "hi"),
-            new DungeonPartyCommand(a, PartyCommand.Leave, ""), new IdRangeRequest(3)];
+            new DungeonPartyCommand(a, PartyCommand.Leave, ""), new IdRangeRequest(3), new PlayerConnection(a, false), new PlayerConnection(a, true)];
         foreach (var m in passed) Assert.Equal(m, link.Receive(Packet(m), 1).Message);
         Assert.Equal(new Pong(4, 9, 12), link.Receive(Packet(new Ping(4, 9)), 12).Reply);
     }
@@ -238,7 +239,7 @@ public class InstanceLinkTests
         var (link, i) = Linked();
         var a = i.Roster[0].CharacterId;
         foreach (var m in new IMessage[] { new TokenIssued(a, new string('d', Secrets.TextLength)), new PlayerLeft(a, LeaveReason.LeftRun), new PartyChatLine(a, "Rook", "hi"),
-            new DungeonPartyCommand(a, PartyCommand.Leave, ""), new IdRangeRequest(0) })
+            new DungeonPartyCommand(a, PartyCommand.Leave, ""), new IdRangeRequest(0), new PlayerConnection(a, false) })
         {
             var outcome = link.Receive(Packet(m), 1);
             Assert.Equal(RefusalReason.UnexpectedMessage, outcome.Refusal);

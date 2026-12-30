@@ -97,7 +97,8 @@ public sealed class LootWorld
     }
 
     /// <summary>A press; by default its ticks are past every drop a test lays or throws.</summary>
-    public static PickupPress Press(long player, float x, long view = Late, long own = Late, float z = 0) => new(player, own, view, new Vector3(x, 0, z));
+    public static PickupPress Press(long player, float x, long view = Late, long own = Late, float z = 0, long? sent = null) =>
+        new(player, own, view, new Vector3(x, 0, z), sent ?? own);
 
     /// <summary>Settles one view tick's presses on this floor.</summary>
     public IReadOnlyList<PickupOutcome> Settle(long tick, params PickupPress[] presses) =>

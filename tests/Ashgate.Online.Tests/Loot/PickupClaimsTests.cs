@@ -121,6 +121,23 @@ public class PickupClaimsTests
     }
 
     [Fact]
+    public void A_press_pushed_out_by_an_earlier_own_tick_is_answered_at_once_as_a_duplicate_and_the_new_one_waits()
+    {
+        var claims = new PickupClaims();
+        var first = Press(A, 0, view: 5, own: 10, sent: 40);
+        var earlier = Press(A, 0, view: 5, own: 8, sent: 38);
+        Assert.Empty(PickupSettle.AnswerNow(first, claims.Add(first)));
+
+        var answer = Assert.Single(PickupSettle.AnswerNow(earlier, claims.Add(earlier)));
+
+        Assert.Equal(new PickUpResultMessage(40, PickupVerdict.Duplicate, 0, 0), answer.ToMessage());
+        var refused = Press(A, 0, view: 5, own: 9, sent: 39);
+        Assert.Equal(new PickUpResultMessage(39, PickupVerdict.Duplicate, 0, 0),
+            Assert.Single(PickupSettle.AnswerNow(refused, claims.Add(refused))).ToMessage());
+        Assert.Same(earlier, Assert.Single(Assert.Single(claims.Due(serverTick: 100, Hold)).Presses));
+    }
+
+    [Fact]
     public void Another_players_press_for_a_tick_that_settled_early_settles_at_the_next_due_on_its_own()
     {
         var claims = new PickupClaims();

@@ -154,7 +154,9 @@ public sealed class ThrownItems
 
     /// <summary>
     /// The taker's state now went into a write (its debounced save, a flush, its leave save): every item it took so far is
-    /// in that write, so each one's slot is released once the taker's writes settle.
+    /// in that write, so each one's slot is released once the taker's writes settle. Call it only after
+    /// <see cref="Ashgate.Online.Storage.CharacterSaves.Save"/> queued that write: called earlier, a queue that settles before
+    /// the write is queued would release the slot with the item in no write yet.
     /// </summary>
     public void TakerWriteAsked(long takerId)
     {

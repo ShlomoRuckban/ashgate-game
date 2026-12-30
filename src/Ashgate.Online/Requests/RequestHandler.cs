@@ -98,12 +98,16 @@ public sealed class RequestHandler
             ? Refused(player, request, RequestRefusal.ItemFrozen) with { Freeze = reason }
             : null;
 
-    /// <summary>A frozen bag stack of one of <paramref name="definitionIds"/> (a material a cost or an add would change), or null.</summary>
-    private static RequestResult? FrozenStackOf(ServerPlayer player, PlayerRequest request, IEnumerable<string> definitionIds)
+    /// <summary>
+    /// A frozen bag stack of one of <paramref name="definitionIds"/> (a material a cost or an add would change), or null. For an
+    /// add (<paramref name="adding"/>), a thrown item's reserved slot doesn't count: nothing merges into it.
+    /// </summary>
+    private static RequestResult? FrozenStackOf(ServerPlayer player, PlayerRequest request, IEnumerable<string> definitionIds, bool adding = false)
     {
         var ids = definitionIds.ToHashSet(StringComparer.Ordinal);
         foreach (var item in player.Items.Inventory.Slots)
-            if (item is not null && ids.Contains(item.DefinitionId) && Frozen(player, request, item.Id) is { } refused) return refused;
+            if (item is not null && ids.Contains(item.DefinitionId) && !(adding && player.IsReservedForThrow(item.Id))
+                && Frozen(player, request, item.Id) is { } refused) return refused;
         return null;
     }
 
@@ -191,7 +195,7 @@ public sealed class RequestHandler
     }
 
     private static RequestResult? FrozenChestStack(ServerPlayer player, PlayerRequest r, int index) =>
-        FrozenStackOf(player, r, player.Items.PendingChests.Chests[index].Contents.Select(c => c.DefinitionId));
+        FrozenStackOf(player, r, player.Items.PendingChests.Chests[index].Contents.Select(c => c.DefinitionId), adding: true);
 
     /// <summary>
     /// The oldest pending chest that fits and touches no frozen stack, as the inventory window chose. When none does: 0 (the

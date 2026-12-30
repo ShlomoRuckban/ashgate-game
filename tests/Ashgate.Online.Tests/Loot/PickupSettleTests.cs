@@ -27,6 +27,17 @@ public class PickupSettleTests
     }
 
     [Fact]
+    public void The_answer_echoes_the_own_tick_the_client_sent_not_the_clamped_one()
+    {
+        var w = new LootWorld();
+        var drop = w.Lay(RequestWorld.Helm, 0);
+
+        var outcome = Assert.Single(w.Settle(10, Press(A, 0, own: Late, sent: Late + 500)));
+
+        Assert.Equal(new PickUpResultMessage(Late + 500, PickupVerdict.Took, drop.Id, 1), outcome.ToMessage());
+    }
+
+    [Fact]
     public void A_press_before_the_drops_landed_tick_is_refused_and_the_drop_stays()
     {
         var w = new LootWorld();
@@ -111,19 +122,33 @@ public class PickupSettleTests
     }
 
     [Fact]
-    public void A_material_drop_never_merges_into_a_frozen_stack_of_the_presser_and_another_player_takes_it()
+    public void A_material_drop_goes_into_a_free_slot_past_the_pressers_reserved_thrown_stack_of_its_kind()
     {
         var w = new LootWorld();
-        var ore = w.Give(A, RequestWorld.Ore, 3);
+        var ore = w.Give(A, RequestWorld.Ore, 5);
         w.Throw(A, ore, x: 5);
         var loose = w.Lay(RequestWorld.Ore, 0, count: 2);
 
-        Assert.Equal(PickupVerdict.Nothing, Assert.Single(w.Settle(10, Press(A, 0))).Verdict);
-        Assert.Equal(3, w.Bag(A).CountOf(RequestWorld.Ore.Id));
-        Assert.Contains(loose, w.Floor.Drops);
+        var outcome = Assert.Single(w.Settle(10, Press(A, 0)));
 
-        Assert.Equal(PickupVerdict.Took, Assert.Single(w.Settle(11, Press(B, 0, view: 11))).Verdict);
-        Assert.Equal(2, w.Bag(B).CountOf(RequestWorld.Ore.Id));
+        Assert.Equal(new PickupOutcome(outcome.Press, PickupVerdict.Took, loose, 2), outcome);
+        var bag = w.Bag(A);
+        Assert.Contains(ore, bag.Slots);
+        Assert.Contains(loose.Item, bag.Slots);
+        Assert.DoesNotContain(loose, w.Floor.Drops);
+    }
+
+    [Fact]
+    public void A_material_drop_with_only_the_reserved_thrown_stack_of_its_kind_to_merge_into_is_inventory_full()
+    {
+        var w = new LootWorld(inventorySlots: 1);
+        var ore = w.Give(A, RequestWorld.Ore, 5);
+        w.Throw(A, ore, x: 5);
+        var loose = w.Lay(RequestWorld.Ore, 0, count: 2);
+
+        Assert.Equal(PickupVerdict.InventoryFull, Assert.Single(w.Settle(10, Press(A, 0))).Verdict);
+        Assert.Contains(ore, w.Bag(A).Slots);
+        Assert.Contains(loose, w.Floor.Drops);
     }
 
     [Fact]

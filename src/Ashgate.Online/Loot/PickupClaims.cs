@@ -5,8 +5,10 @@ namespace Ashgate.Online.Loot;
 /// <summary>
 /// One R press as the server took it (plan assumption 16): its own tick and the view tick it saw, both already clamped by the
 /// tick rules (M8.6b1), and <see cref="Pose"/>, the server's pose of the player at its own tick (the report history).
+/// <see cref="SentOwnTick"/> is the own tick as the client sent it, before the clamp: the answer echoes it, so the client can
+/// match the answer to its press.
 /// </summary>
-public sealed record PickupPress(long PlayerId, long OwnTick, long ViewTick, Vector3 Pose);
+public sealed record PickupPress(long PlayerId, long OwnTick, long ViewTick, Vector3 Pose, long SentOwnTick);
 
 /// <summary>What <see cref="PickupClaims.Add"/> did with a press.</summary>
 public enum PressTaken
@@ -116,7 +118,11 @@ public sealed class PickupClaims
         return due;
     }
 
-    /// <summary>Voids the player's presses not settled yet (it leaves or drops; plan assumption 17) and returns them; it stays a member.</summary>
+    /// <summary>
+    /// Voids the player's presses not settled yet and returns them; it stays a member, so its reports still hold ticks back.
+    /// It is the part of <see cref="Remove"/> for a player still in the room whose waiting presses must not settle. A player
+    /// that leaves the room or the run, or drops its connection, uses <see cref="Remove"/> (plan assumption 17).
+    /// </summary>
     public IReadOnlyList<PickupPress> Void(long playerId)
     {
         var voided = new List<PickupPress>();
@@ -130,7 +136,10 @@ public sealed class PickupClaims
         return voided;
     }
 
-    /// <summary>The player leaves the room, the run or its connection: its unsettled presses are voided and it no longer holds ticks back.</summary>
+    /// <summary>
+    /// The player leaves the room or the run, or drops its connection (a drop included): its unsettled presses are voided and
+    /// it no longer holds ticks back.
+    /// </summary>
     public IReadOnlyList<PickupPress> Remove(long playerId)
     {
         var voided = Void(playerId);

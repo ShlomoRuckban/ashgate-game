@@ -185,6 +185,41 @@ public sealed class HoldBot : OnlineBotRoutine
 }
 
 /// <summary>
+/// Connects and floods the server with <see cref="PerFrame"/> unreliable probes a frame (600 a second, paced) until its scenario
+/// signals <see cref="Stop"/>; then waits past the server's packet window, pings once and reports whether the pong came back
+/// (the flood didn't cost it the connection), and leaves.
+/// </summary>
+public sealed class FloodBot : OnlineBotRoutine
+{
+    public const string Stop = "stop";
+    public const int PerFrame = 10;
+    private long _sent;
+
+    public override string Name => "flood";
+
+    public override void Build(ScenarioScript s)
+    {
+        Connect(s, 0);
+        s.At(1, _ => Report("flooding", "yes"), "report the flood's start")
+            .WaitUntil(1, $"the scenario's signal {Stop}", _ =>
+            {
+                if (ScenarioRunner.HasSignal(Stop)) return true;
+                if (Client!.Status is not ConnectionStatus.Connected) throw new ScenarioFailure($"the connection ended mid-flood: {Client.Status}");
+                for (var i = 0; i < PerFrame; i++)
+                    if (Client.SendUnreliableProbe()) _sent++;
+                return false;
+            }, 90)
+            .At(2, _ => Report("sent", _sent.ToString(CultureInfo.InvariantCulture)), "report the probes sent")
+            // Past the server's packet window (60 ticks), so the ping is the new window's first packet.
+            .Check(80, "a ping can be sent after the flood", _ => Client!.SendPing())
+            .WaitUntil(80, "the pong came back", _ => Client!.RoundTripMs is not null, NetSeconds)
+            .At(81, _ => Report("status", Client!.Status.ToString()), "report the connection");
+        Quit(s, 81);
+        s.At(82, _ => Report("done", Name), "report done").End(82);
+    }
+}
+
+/// <summary>
 /// Connects, then closes its client's transport under it as a socket error does (no disconnect signal), and reports
 /// how the connection ended; it must end within 1 s.
 /// </summary>

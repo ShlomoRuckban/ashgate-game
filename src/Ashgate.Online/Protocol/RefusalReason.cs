@@ -38,4 +38,10 @@ public enum RefusalReason : byte
     BadLinkHello,
     /// <summary>A known kind arrived on another channel or with another delivery than its kind is always sent with.</summary>
     WrongChannel,
+    /// <summary>The peer sent more packets in the window than the packet rate limit; the packet was refused unread.</summary>
+    PacketRate,
+    /// <summary>The peer's address already holds the per-address connection limit.</summary>
+    AddressLimit,
+    /// <summary>A welcomed peer didn't send its join within the join deadline.</summary>
+    JoinTimeout,
 }

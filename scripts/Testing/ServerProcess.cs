@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
+using Ashgate.Online.Hosting;
 using Ashgate.Online.Testing;
 using Godot;
 
@@ -251,13 +252,20 @@ public sealed class ServerProcess : ChildProcess
 
     public int Port { get; }
 
+    /// <summary>The per-address connection limit a scenario's servers get unless its configuration names one.</summary>
+    public const int ScenarioPeersPerAddress = 64;
+
+    /// <summary>The per-peer packet limit (per 60 ticks) a scenario's servers get unless its configuration names one.</summary>
+    public const int ScenarioPacketsPerWindow = 100_000;
+
     public bool Ready => Lines.Contains($"Ashgate server OK {Port}");
 
     /// <summary>
     /// Starts a town server with <paramref name="configJson"/> as its configuration (<c>{port}</c> is replaced by
     /// the port). <paramref name="port"/> null picks a free one. A configuration that doesn't name <c>dungeons</c> gets
     /// <c>"dungeons": false</c>, so a scenario's town starts no dungeon process (nor listens on the default link port) unless
-    /// the scenario asks. The server stops when <paramref name="parentPid"/> exits (default: this run). Returns null with
+    /// the scenario asks. One that doesn't name <c>max_peers_per_address</c> or <c>max_packets_per_window</c> gets
+    /// <see cref="ScenarioPeersPerAddress"/> and <see cref="ScenarioPacketsPerWindow"/>. The server stops when <paramref name="parentPid"/> exits (default: this run). Returns null with
     /// <paramref name="error"/> when the process can't be started (a setup error).
     /// </summary>
     public static ServerProcess? StartTown(string configJson, out string? error, int? port = null, int? parentPid = null)
@@ -269,6 +277,12 @@ public sealed class ServerProcess : ChildProcess
         var json = configJson.Replace("{port}", chosen.ToString());
         var open = json.IndexOf('{');
         if (!json.Contains("\"dungeons\"", StringComparison.Ordinal) && open >= 0) json = json.Insert(open + 1, " \"dungeons\": false,");
+        // Every scenario connection comes from localhost, and a scenario's game client runs unpaced (about 3000 packets a second
+        // measured against a dungeon, a 60 Hz game sends about 65), so the production limits would cut them; a scenario that tests a limit sets it.
+        if (!json.Contains($"\"{ServerConfigReader.MaxPeersPerAddress}\"", StringComparison.Ordinal) && open >= 0)
+            json = json.Insert(open + 1, $" \"{ServerConfigReader.MaxPeersPerAddress}\": {ScenarioPeersPerAddress},");
+        if (!json.Contains($"\"{ServerConfigReader.MaxPacketsPerWindow}\"", StringComparison.Ordinal) && open >= 0)
+            json = json.Insert(open + 1, $" \"{ServerConfigReader.MaxPacketsPerWindow}\": {ScenarioPacketsPerWindow},");
         System.IO.File.WriteAllText(configFile, json);
 
         var launched = Launch("server", [],

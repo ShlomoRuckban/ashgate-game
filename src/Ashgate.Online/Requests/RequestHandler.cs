@@ -36,6 +36,7 @@ public sealed class RequestHandler
         var before = Stamp(player);
         var result = request switch
         {
+            DropRequest r when context.Thrown is { } thrown => Throw(player, r, context, thrown),
             DropRequest when context.InDungeon => Refused(player, request, RequestRefusal.DropInDungeon),
             EquipRequest r => Equip(player, r),
             UnequipRequest r => Unequip(player, r),
@@ -139,6 +140,20 @@ public sealed class RequestHandler
             || !float.IsFinite(spot.Feet.Z)) return Refused(player, r, RequestRefusal.NoGroundHere);
         var refusal = spot.Floor.DropFromInventory(player.PlayerId, player.Items.Inventory, slot, r.Count, spot.Feet, area, context.Tick, out var drop);
         return Result(player, r, RefusalMap.From(refusal)) with { Dropped = refusal == ItemRefusal.None ? drop : null };
+    }
+
+    /// <summary>A drop that keeps the item in a reserved, frozen bag slot with a copy on the floor (plan assumption 17).</summary>
+    private static RequestResult Throw(ServerPlayer player, DropRequest r, RequestContext context, Loot.ThrownItems thrown)
+    {
+        if (CheckItem(player, r, r.ItemId, out _, out var slot, out _, Place.Bag) is { } refused) return refused;
+        if (context.InTown) return Refused(player, r, RequestRefusal.DropInTown);
+        if (context.SavesBlocked) return Refused(player, r, RequestRefusal.SavesBlocked);
+        if (context.FloorClosing) return Refused(player, r, RequestRefusal.FloorClosing);
+        if (context.Drop is not { Area: { IsValid: true } area } spot || !float.IsFinite(spot.Feet.X) || !float.IsFinite(spot.Feet.Y)
+            || !float.IsFinite(spot.Feet.Z)) return Refused(player, r, RequestRefusal.NoGroundHere);
+        if (!ReferenceEquals(spot.Floor, thrown.Floor)) throw new ArgumentException("the drop spot's floor isn't the thrown items' floor", nameof(context));
+        var refusal = thrown.Throw(player, slot, r.Count, spot.Feet, area, context.Tick, out var drop);
+        return Result(player, r, refusal) with { Dropped = drop };
     }
 
     private static RequestResult Enhance(ServerPlayer player, EnhanceRequest r, RequestContext context)

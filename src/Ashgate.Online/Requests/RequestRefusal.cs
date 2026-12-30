@@ -44,6 +44,12 @@ public enum RequestRefusal : byte
     /// </summary>
     NoItemIds = 10,
 
+    /// <summary>
+    /// The character's saves wait for good behind a blocked trade (<see cref="Storage.SaveAlertKind.TradeBlocked"/>), so no item
+    /// may leave it: one given away now would exist twice after a restart.
+    /// </summary>
+    SavesBlocked = 11,
+
     // Item rules (ItemRefusal).
     UnknownItem = 20,
     InvalidItem = 21,

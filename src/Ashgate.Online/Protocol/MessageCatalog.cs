@@ -72,6 +72,11 @@ public enum MessageKind : byte
     ConsoleSetup = 90,
     ConsoleSend = 91,
     ConsoleResult = 92,
+    // Loot in a dungeon uses 160 to 169.
+    PickUp = 160,
+    PickUpResult = 161,
+    DropsLanded = 162,
+    DropsChanged = 163,
 }
 
 /// <summary>An engine-free message record that the codec can send.</summary>
@@ -201,6 +206,11 @@ public sealed class MessageCatalog
         new MessageType(MessageKind.ConsoleSetup, ConsoleSetupMessage.MaxBytes, MessageDirection.ServerToClient, ConsoleSetupMessage.Read),
         new MessageType(MessageKind.ConsoleSend, ConsoleSendMessage.MaxBytes, MessageDirection.ClientToServer, ConsoleSendMessage.Read),
         new MessageType(MessageKind.ConsoleResult, ConsoleResultMessage.MaxBytes, MessageDirection.ServerToClient, ConsoleResultMessage.Read),
+        // Channel 0, so a pick-up's answer and the drops' changes come after the item state they changed.
+        new MessageType(MessageKind.PickUp, PickUpMessage.MaxBytes, MessageDirection.ClientToServer, PickUpMessage.Read),
+        new MessageType(MessageKind.PickUpResult, PickUpResultMessage.MaxBytes, MessageDirection.ServerToClient, PickUpResultMessage.Read),
+        new MessageType(MessageKind.DropsLanded, DropsLandedMessage.MaxBytes, MessageDirection.ServerToClient, DropsLandedMessage.Read),
+        new MessageType(MessageKind.DropsChanged, DropsChangedMessage.MaxBytes, MessageDirection.ServerToClient, DropsChangedMessage.Read),
     ]);
 
     public IEnumerable<MessageType> Types => _byId.OfType<MessageType>();

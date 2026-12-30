@@ -26,6 +26,7 @@ public class MessageCodecTests
         .. TradeSamples.Ordinary,
         .. PresenceSamples.Ordinary,
         .. ConsoleSamples.Ordinary,
+        .. RoomSamples.Ordinary,
         .. LootSamples.Ordinary,
     ];
 
@@ -49,6 +50,7 @@ public class MessageCodecTests
         .. TradeSamples.Largest,
         .. PresenceSamples.Largest,
         .. ConsoleSamples.Largest,
+        .. RoomSamples.Largest,
         .. LootSamples.Largest,
     ];
 

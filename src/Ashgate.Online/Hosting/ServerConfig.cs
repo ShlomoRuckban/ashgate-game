@@ -140,6 +140,11 @@ public static class ServerConfigReader
     public const string HandshakeTimeoutTicks = "handshake_timeout_ticks";
     public const string LeavingTimeoutTicks = "leaving_timeout_ticks";
     public const string SpareConnections = "spare_connections";
+    public const string MaxPeersPerAddress = "max_peers_per_address";
+    public const string MaxPacketsPerWindow = "max_packets_per_window";
+    public const string PacketWindowTicks = "packet_window_ticks";
+    public const string JoinDeadlineTicks = "join_deadline_ticks";
+    public const string ConnectionLogLinesPerSecond = "connection_log_lines_per_second";
     public const string StopFlushTicks = "stop_flush_ticks";
     public const string CloseWaitMs = "close_wait_ms";
     public const string SaveFirstResendDelayTicks = "save_first_resend_delay_ticks";
@@ -188,7 +193,8 @@ public static class ServerConfigReader
     private static readonly string[] Known =
     [
         Port, BindAddress, BackendUrl, KeyFile, Store, MaxPeers, HandshakeTimeoutTicks, LeavingTimeoutTicks,
-        SpareConnections, StopFlushTicks, CloseWaitMs, SaveFirstResendDelayTicks, SaveMaxResendDelayTicks, SaveAlertAfterTries,
+        SpareConnections, MaxPeersPerAddress, MaxPacketsPerWindow, PacketWindowTicks, JoinDeadlineTicks, ConnectionLogLinesPerSecond,
+        StopFlushTicks, CloseWaitMs, SaveFirstResendDelayTicks, SaveMaxResendDelayTicks, SaveAlertAfterTries,
         SaveShutdownTimeoutTicks, IdStartRetryTicks, SaveChangeIntervalTicks, MaxPendingJoins, JoinsPerAddress, JoinWindowTicks,
         MaxRequestsPerSecond, ConsoleLinesPerSecond, ChatMaxChars, ChatLinesPerWindow, ChatWindowTicks, ChatNearbyRange, TradeRange, TradeKeepRange,
         TradeMaxOfferItems, TradeRequestTimeoutTicks, TradeDeclineCooldownTicks, TradePromptCooldownTicks, TradeActionsPerSecond,
@@ -266,12 +272,27 @@ public static class ServerConfigReader
             if (!ReadInt(root, HandshakeTimeoutTicks, source, notes, out var handshake, raw.HandshakeTimeoutTicks, out error)) return Fail(error);
             if (!ReadInt(root, LeavingTimeoutTicks, source, notes, out var leaving, raw.LeavingTimeoutTicks, out error)) return Fail(error);
             if (!ReadInt(root, SpareConnections, source, notes, out var spare, raw.SpareConnections, out error)) return Fail(error);
-            raw = new OnlineLimits { MaxPeers = maxPeers, HandshakeTimeoutTicks = handshake, LeavingTimeoutTicks = leaving, SpareConnections = spare };
+            if (!ReadInt(root, MaxPeersPerAddress, source, notes, out var perAddressPeers, raw.MaxPeersPerAddress, out error)) return Fail(error);
+            if (!ReadInt(root, MaxPacketsPerWindow, source, notes, out var packets, raw.MaxPacketsPerWindow, out error)) return Fail(error);
+            if (!ReadInt(root, PacketWindowTicks, source, notes, out var packetWindow, raw.PacketWindowTicks, out error)) return Fail(error);
+            if (!ReadInt(root, JoinDeadlineTicks, source, notes, out var joinDeadline, raw.JoinDeadlineTicks, out error)) return Fail(error);
+            if (!ReadInt(root, ConnectionLogLinesPerSecond, source, notes, out var logLines, raw.ConnectionLogLines, out error)) return Fail(error);
+            raw = new OnlineLimits
+            {
+                MaxPeers = maxPeers, HandshakeTimeoutTicks = handshake, LeavingTimeoutTicks = leaving, SpareConnections = spare,
+                MaxPeersPerAddress = perAddressPeers, MaxPacketsPerWindow = packets, PacketWindowTicks = packetWindow,
+                JoinDeadlineTicks = joinDeadline, ConnectionLogLines = logLines,
+            };
             var limits = raw.Sanitized();
             Note(SpareConnections, raw.SpareConnections, limits.SpareConnections);
             Note(MaxPeers, raw.MaxPeers, limits.MaxPeers);
             Note(HandshakeTimeoutTicks, raw.HandshakeTimeoutTicks, limits.HandshakeTimeoutTicks);
             Note(LeavingTimeoutTicks, raw.LeavingTimeoutTicks, limits.LeavingTimeoutTicks);
+            Note(MaxPeersPerAddress, raw.MaxPeersPerAddress, limits.MaxPeersPerAddress);
+            Note(MaxPacketsPerWindow, raw.MaxPacketsPerWindow, limits.MaxPacketsPerWindow);
+            Note(PacketWindowTicks, raw.PacketWindowTicks, limits.PacketWindowTicks);
+            Note(JoinDeadlineTicks, raw.JoinDeadlineTicks, limits.JoinDeadlineTicks);
+            Note(ConnectionLogLinesPerSecond, raw.ConnectionLogLines, limits.ConnectionLogLines);
 
             if (!ReadInt(root, StopFlushTicks, source, notes, out var flushRaw, ServerConfig.DefaultStopFlushTicks, out error)) return Fail(error);
             var flush = Clamp(flushRaw, ServerConfig.DefaultStopFlushTicks, 1, ServerConfig.MaxStopFlushTicks);

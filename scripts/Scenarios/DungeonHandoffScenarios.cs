@@ -185,6 +185,9 @@ public sealed class DungeonSoloHandoffScenario : DungeonHandoffScenario
 
     public override string Name => "dungeon_solo_handoff";
 
+    // A short join deadline on both servers: a join that didn't stop it would end her connection mid-scenario.
+    protected override string ExtraConfig => ", \"join_deadline_ticks\": 120";
+
     private static bool InDungeonScene(ScenarioContext ctx) =>
         ctx.Tree.CurrentScene is DungeonRun { Online: true } && WorldEntry.InDungeon && PlayerController.Local is { } p && p.IsNodeReady()
         && !WorldTravel.Active(ctx.Tree);

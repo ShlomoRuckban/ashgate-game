@@ -51,7 +51,8 @@ public class ServerConfigTests
         Assert.Null(result.Error);
         Assert.Equal(new ServerConfig(), result.Config);
         foreach (var name in new[] { "port", "bind_address", "backend_url", "key_file", "store", "max_peers", "handshake_timeout_ticks", "leaving_timeout_ticks",
-                     "spare_connections", "stop_flush_ticks", "close_wait_ms", "save_first_resend_delay_ticks", "save_max_resend_delay_ticks",
+                     "spare_connections", "max_peers_per_address", "max_packets_per_window", "packet_window_ticks", "join_deadline_ticks",
+                     "connection_log_lines_per_second", "stop_flush_ticks", "close_wait_ms", "save_first_resend_delay_ticks", "save_max_resend_delay_ticks",
                      "save_alert_after_tries", "save_shutdown_timeout_ticks", "id_start_retry_ticks", "save_change_interval_ticks",
                      "max_pending_joins", "joins_per_address", "join_window_ticks", "max_requests_per_second", "console_lines_per_second", "chat_max_chars", "chat_lines_per_window",
                      "chat_window_ticks", "chat_nearby_range", "trade_range", "trade_keep_range", "trade_max_offer_items", "trade_request_timeout_ticks",
@@ -84,7 +85,8 @@ public class ServerConfigTests
         var result = Parse($$"""
             { "port": 25000, "bind_address": "*", "backend_url": "http://127.0.0.1:5290", "key_file": "{{AbsoluteKey}}",
               "store": "backend", "max_peers": 8, "handshake_timeout_ticks": 120, "leaving_timeout_ticks": 60,
-              "spare_connections": 2, "stop_flush_ticks": 30, "close_wait_ms": 1000, "save_first_resend_delay_ticks": 30,
+              "spare_connections": 2, "max_peers_per_address": 3, "max_packets_per_window": 500, "packet_window_ticks": 30,
+              "join_deadline_ticks": 600, "connection_log_lines_per_second": 12, "stop_flush_ticks": 30, "close_wait_ms": 1000, "save_first_resend_delay_ticks": 30,
               "save_max_resend_delay_ticks": 600, "save_alert_after_tries": 3, "save_shutdown_timeout_ticks": 60, "id_start_retry_ticks": 120,
               "save_change_interval_ticks": 90, "max_pending_joins": 4, "joins_per_address": 6, "join_window_ticks": 300,
               "max_requests_per_second": 12, "console_lines_per_second": 3, "chat_max_chars": 150, "chat_lines_per_window": 4, "chat_window_ticks": 300,
@@ -103,7 +105,11 @@ public class ServerConfigTests
         Assert.Equal(new Uri("http://127.0.0.1:5290"), c.BackendUrl);
         Assert.Equal(AbsoluteKey, c.KeyFile);
         Assert.Equal(StoreKind.Backend, c.Store);
-        Assert.Equal(new OnlineLimits { MaxPeers = 8, HandshakeTimeoutTicks = 120, LeavingTimeoutTicks = 60, SpareConnections = 2 }, c.Limits);
+        Assert.Equal(new OnlineLimits
+        {
+            MaxPeers = 8, HandshakeTimeoutTicks = 120, LeavingTimeoutTicks = 60, SpareConnections = 2, MaxPeersPerAddress = 3,
+            MaxPacketsPerWindow = 500, PacketWindowTicks = 30, JoinDeadlineTicks = 600, ConnectionLogLines = 12,
+        }, c.Limits);
         Assert.Equal(30, c.StopFlushTicks);
         Assert.Equal(1000, c.CloseWaitMs);
         Assert.Equal(new SaveTuning
@@ -132,6 +138,24 @@ public class ServerConfigTests
         }, c.Instances);
         Assert.Equal("user://ranges.json", c.IdRangeFile);
         Assert.Empty(result.Notes);
+    }
+
+    [Fact]
+    public void Connection_limits_out_of_range_are_sanitized_with_a_note()
+    {
+        var result = Parse("""
+            { "max_peers_per_address": 0, "max_packets_per_window": 99999999, "packet_window_ticks": -5, "join_deadline_ticks": 999999999,
+              "connection_log_lines_per_second": 0 }
+            """);
+        Assert.Null(result.Error);
+        var limits = result.Config!.Limits;
+        Assert.Equal(OnlineLimits.DefaultMaxPeersPerAddress, limits.MaxPeersPerAddress);
+        Assert.Equal(OnlineLimits.MaxMaxPacketsPerWindow, limits.MaxPacketsPerWindow);
+        Assert.Equal(OnlineLimits.DefaultPacketWindowTicks, limits.PacketWindowTicks);
+        Assert.Equal(OnlineLimits.MaxJoinDeadlineTicks, limits.JoinDeadlineTicks);
+        Assert.Equal(OnlineLimits.DefaultConnectionLogLines, limits.ConnectionLogLines);
+        foreach (var name in new[] { "max_peers_per_address", "max_packets_per_window", "packet_window_ticks", "join_deadline_ticks", "connection_log_lines_per_second" })
+            Assert.Contains(result.Notes, n => n.Contains($"{name} ") && n.Contains("is out of range"));
     }
 
     [Fact]

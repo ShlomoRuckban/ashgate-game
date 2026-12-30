@@ -90,7 +90,7 @@ public sealed record MotionTuning
     /// </summary>
     public float CapFallRate { get; init; } = 45f;
 
-    /// <summary>Own ticks a fast move carried into the air keeps its cap after the first take-off: a full jump's 33 with room for a drop.</summary>
+    /// <summary>Own ticks a fast move carried into the air keeps its speed after the first take-off: a full jump's 33 with room for a drop.</summary>
     public int MaxAirCarryTicks { get; init; } = 60;
 
     /// <summary>The caps are multiplied by this before a report is judged.</summary>
@@ -101,7 +101,7 @@ public sealed record MotionTuning
 
     /// <summary>
     /// Own ticks, counting the landing's, during which a fast move carried into the air (a dodge or a charge off a ledge) still
-    /// holds its cap on the ground, and a jump in them carries it on: the ground brakes it in about 5 ticks.
+    /// holds its speed on the ground, and a jump in them carries it on: the ground brakes it in about 5 ticks.
     /// </summary>
     public int LandingCarryTicks { get; init; } = 10;
 
@@ -118,10 +118,10 @@ public sealed record MotionTuning
     public int AttackSlackTicks { get; init; } = 1;
 
     /// <summary>
-    /// The own ticks after its start an attack or skill the action data doesn't know may hold its raised cap (attack, charge
-    /// run, launch, hover).
+    /// Metres an airborne span may rise above the last ground report, before the slack and the rise of its skills' data:
+    /// <c>MovementTuning.JumpHeight</c>.
     /// </summary>
-    public int FallbackActionTicks { get; init; } = 60;
+    public float JumpRise { get; init; } = 1.3f;
 
     /// <summary>Server ticks a forced state waits for its acknowledgement before it is sent again: the view-lag cap plus 2.</summary>
     public int ForcedAckLimitTicks { get; init; } = 19;
@@ -203,7 +203,7 @@ public sealed record MotionTuning
             DodgeSlackTicks = Ticks(DodgeSlackTicks, 0, 60, d.DodgeSlackTicks, nameof(DodgeSlackTicks)),
             MinAttackSpacingTicks = Ticks(MinAttackSpacingTicks, 1, 600, d.MinAttackSpacingTicks, nameof(MinAttackSpacingTicks)),
             AttackSlackTicks = Ticks(AttackSlackTicks, 0, 60, d.AttackSlackTicks, nameof(AttackSlackTicks)),
-            FallbackActionTicks = Ticks(FallbackActionTicks, 1, 600, d.FallbackActionTicks, nameof(FallbackActionTicks)),
+            JumpRise = Positive(JumpRise, d.JumpRise, nameof(JumpRise)),
             ForcedAckLimitTicks = Ticks(ForcedAckLimitTicks, 1, 600, d.ForcedAckLimitTicks, nameof(ForcedAckLimitTicks)),
             ForcedResendCap = Ticks(ForcedResendCap, 0, 100, d.ForcedResendCap, nameof(ForcedResendCap)),
             MinOneWayDelayTicks = Ticks(MinOneWayDelayTicks, 0, 60, d.MinOneWayDelayTicks, nameof(MinOneWayDelayTicks)),

@@ -54,6 +54,21 @@ public enum MotionLimit
 
     /// <summary>An attack or skill start closer to the last one than the frame data allows.</summary>
     AttackTooSoon,
+
+    /// <summary>An airborne report higher above the last ground report than a jump and its skills' data allow.</summary>
+    Rise,
+}
+
+/// <summary>The skill states an action's data has: only these may raise their state's cap.</summary>
+[Flags]
+public enum ActionMotors : byte
+{
+    None = 0,
+
+    /// <summary>A movement skill's run: held at its cap while the reports stay in it (design.md: holding keeps charging).</summary>
+    ChargeRun = 1 << 0,
+    Launch = 1 << 1,
+    Hover = 1 << 2,
 }
 
 /// <summary>
@@ -76,10 +91,11 @@ public sealed record MotionResult(
 }
 
 /// <summary>
-/// An attack's or skill's frame data as the motion checks read it: the fewest own ticks from its start to the next start, and the
-/// own ticks after its start that it may hold its motor state's raised cap.
+/// An attack's or skill's frame data as the motion checks read it: the fewest own ticks from its start to the next start, the own
+/// ticks after its start that it may hold its motor state's raised cap, the most metres it moves its user sideways (lunge,
+/// modifiers, skill moves) and up (a launch's or hover's rise), and the skill states its data has.
 /// </summary>
-public readonly record struct ActionTiming(int SpacingTicks, int DurationTicks);
+public readonly record struct ActionTiming(int SpacingTicks, int DurationTicks, float Distance = 0, float Rise = 0, ActionMotors Motors = ActionMotors.None);
 
 /// <summary>A message for one player (the caller maps the player to its connection).</summary>
 public readonly record struct MotionSend(long PlayerId, IMessage Message);
@@ -95,12 +111,30 @@ public sealed record MotionStep(IReadOnlyList<MotionSend> Sends, IReadOnlyList<l
 /// start) and the attack spacing; a report that breaks one isn't taken, and the owner is moved back to the server's pose with a
 /// forced state and a log line. Every tick a report carries (its own, its frames', its starts') is judged and kept after the
 /// clamp, so it is never after the server's. Accepted reports go into the player's <see cref="ReportHistory"/>.
-/// A raised cap (attack, charge run, launch, hover) holds only within its action's duration after a taken start; a cap that goes
-/// down falls at <see cref="MotionTuning.CapFallRate"/>.
+/// A raised cap needs a taken start (an attack's, launch's or hover's one the lookup knows, within its action's duration) and
+/// holds only until the start's movement budget (the dodge's or the action's data's metres times <see cref="MotionTuning.SpeedSlack"/>)
+/// is used; a charge run's is held while its reports stay in it. The last report's speed covers at most a report's first tick, a speed
+/// that goes down (but an action's) falls at <see cref="MotionTuning.CapFallRate"/>, and an airborne span rises at most a jump
+/// and its skills' rise above the last ground report.
 /// Cost per report: a few distance checks and a scan of at most <see cref="PlayerReportMessage.MaxFrames"/> frames (estimate, unmeasured).
 /// </summary>
 public sealed class DungeonMotion
 {
+    /// <summary>The running dodge and attack or skill: their starts, the lookup's data and the metres of their budgets left.</summary>
+    private struct Actions
+    {
+        public long? DodgeStart;
+        public float DodgeBudget;
+        public long? Start;
+        public StartKind Kind;
+        public ActionTiming? Timing;
+        public float Budget;
+
+        /// <summary>A skill start whose data has a run; <see cref="RunSeen"/> once a charge-run report followed it.</summary>
+        public bool RunArmed;
+        public bool RunSeen;
+    }
+
     private sealed class Player(long id, PresencePose pose, MotionTuning tuning)
     {
         public long Id { get; } = id;
@@ -117,30 +151,34 @@ public sealed class DungeonMotion
         public double ClockBank { get; set; }
         public float SlackBank { get; set; }
 
-        /// <summary>The cap the last taken report's motor state had (after its start checks).</summary>
-        public float MotorCap { get; set; } = tuning.WalkSpeedCap;
+        /// <summary>The speed the last taken report moved at, at most what its state still allowed for one more tick.</summary>
+        public float Momentum { get; set; }
 
-        /// <summary>A cap that went down, falling from <see cref="FallCap"/> at own tick <see cref="FallFrom"/>.</summary>
+        /// <summary>A speed that goes down, falling from <see cref="FallCap"/> at own tick <see cref="FallFrom"/> (none after an action).</summary>
         public float FallCap { get; set; }
         public long FallFrom { get; set; }
 
         /// <summary>
-        /// The cap of a fast move carried into the air, held while airborne (at most <see cref="MotionTuning.MaxAirCarryTicks"/> after
-        /// <see cref="CarryFrom"/>) and until <see cref="CarryUntil"/>.
+        /// The speed of a fast move carried into the air, held while airborne away from the take-off height (at most
+        /// <see cref="MotionTuning.MaxAirCarryTicks"/> after <see cref="CarryFrom"/>) and, once it left that height, until <see cref="CarryUntil"/>.
         /// </summary>
         public float CarryCap { get; set; }
         public bool InAir { get; set; }
+        public float TakeOffY { get; set; }
+        public bool CarryLeft { get; set; }
         public long CarryFrom { get; set; }
         public long CarryUntil { get; set; } = long.MinValue;
         public long LastFrameTick { get; set; } = long.MinValue;
 
+        /// <summary>The last ground report's height, whether the last report was on the ground, and the metres the span may rise.</summary>
+        public float BaseY { get; set; }
+        public bool Grounded { get; set; } = true;
+        public float RiseBudget { get; set; }
+
         /// <summary>Own ticks of the dodge presses taken, the newest last (only the dodge buffer's span is kept).</summary>
         public List<long> DodgePresses { get; } = [];
         public long? GuardPressTick { get; set; }
-        public long? DodgeStart { get; set; }
-        public long? AttackStart { get; set; }
-        public StartKind AttackKind { get; set; }
-        public string AttackId { get; set; } = "";
+        public Actions Act;
 
         /// <summary>The newest start tick seen per kind, as sent (a start is judged once, taken or not).</summary>
         public Dictionary<StartKind, long> LastStartTick { get; } = [];
@@ -168,8 +206,8 @@ public sealed class DungeonMotion
     private readonly Action<string> _log;
 
     /// <param name="actions">
-    /// The frame data of an attack or skill id; null for an id it doesn't know (then <see cref="MotionTuning.MinAttackSpacingTicks"/>
-    /// and <see cref="MotionTuning.FallbackActionTicks"/>).
+    /// The frame data of an attack or skill id; null for an id it doesn't know (spaced by <see cref="MotionTuning.MinAttackSpacingTicks"/>,
+    /// raising no cap).
     /// </param>
     public DungeonMotion(MotionTuning tuning, DodgeTuning dodge, Func<string, ActionTiming?> actions, Action<string> log)
     {
@@ -311,10 +349,8 @@ public sealed class DungeonMotion
         var starts = new List<ReportedStart>();
         var refusedStarts = new List<ReportedStart>();
         var broken = MotionLimit.None;
-        var dodgeStart = p.DodgeStart;
-        var attackStart = p.AttackStart;
-        var attackKind = p.AttackKind;
-        var attackId = p.AttackId;
+        var act = p.Act;
+        var startRise = 0f;
         foreach (var sent in report.Starts)
         {
             if (p.LastStartTick.TryGetValue(sent.Kind, out var last) && sent.OwnTick <= last) continue;
@@ -323,16 +359,22 @@ public sealed class DungeonMotion
             if (start.Kind == StartKind.Dodge)
             {
                 if (!HasDodgePress(p, dodgePresses, start.OwnTick)) broken = MotionLimit.DodgeWithoutPress;
-                else if (dodgeStart is { } previous && start.OwnTick - previous < _dodge.TotalTicks - _tuning.DodgeSlackTicks) broken = MotionLimit.DodgeTooSoon;
-                dodgeStart = start.OwnTick;
+                else if (act.DodgeStart is { } previous && start.OwnTick - previous < _dodge.TotalTicks - _tuning.DodgeSlackTicks) broken = MotionLimit.DodgeTooSoon;
+                act.DodgeStart = start.OwnTick;
+                act.DodgeBudget = _dodge.Distance * _tuning.SpeedSlack;
             }
             else
             {
-                var spacing = _actions(attackId)?.SpacingTicks ?? _tuning.MinAttackSpacingTicks;
-                if (attackStart is { } previous && start.OwnTick - previous < spacing - _tuning.AttackSlackTicks) broken = MotionLimit.AttackTooSoon;
-                attackStart = start.OwnTick;
-                attackKind = start.Kind;
-                attackId = start.ActionId;
+                var spacing = act.Timing?.SpacingTicks ?? _tuning.MinAttackSpacingTicks;
+                if (act.Start is { } previous && start.OwnTick - previous < spacing - _tuning.AttackSlackTicks) broken = MotionLimit.AttackTooSoon;
+                var timing = _actions(start.ActionId);
+                act.Start = start.OwnTick;
+                act.Kind = start.Kind;
+                act.Timing = timing;
+                act.Budget = Metres(timing?.Distance) * _tuning.SpeedSlack;
+                act.RunArmed = start.Kind == StartKind.Skill && timing is { } t && (t.Motors & ActionMotors.ChargeRun) != 0;
+                act.RunSeen = false;
+                startRise += Metres(timing?.Rise) * _tuning.SpeedSlack;
             }
             if (broken != MotionLimit.None) break;
             starts.Add(start);
@@ -368,19 +410,31 @@ public sealed class DungeonMotion
             : Math.Min(p.SlackBank + Math.Max(serverTick - p.LastServerTick, 0) * _tuning.SlackDistance / 60f, _tuning.SlackDistance);
 
         var from = p.LastOwnTick ?? tick - ticks;
-        var motorCap = CapOf(report.Motor, tick, attackStart, attackKind, attackId);
+        var span = Math.Max(ticks, 1);
+        Carry(p, report.Motor, report.Pose.Y, tick);
+        var motorCap = StateCap(report.Motor, tick, act, span);
         var falling = (FallingAt(p, from) + FallingAt(p, tick)) / 2;
-        var cap = Math.Max(Math.Max(p.MotorCap, motorCap), Math.Max(CarriedAt(p, tick), falling));
+        var rest = Math.Max(motorCap, Math.Max(CarriedAt(p, tick, report.Pose.Y), falling));
+        // The last report's speed covers at most the first tick of this one.
+        var cap = (Math.Max(p.Momentum, rest) + (span - 1) * rest) / span;
         var move = MotionRules.CheckMove(p.Pose, report.Pose, ticks, cap, _tuning, slackBank);
+        var grounded = report.Motor switch
+        {
+            MotorKind.Walk or MotorKind.Sprint or MotorKind.Dodge or MotorKind.ChargeRun => true,
+            MotorKind.Air or MotorKind.Launch or MotorKind.Hover => false,
+            _ => p.Grounded,
+        };
+        var riseBudget = p.RiseBudget + startRise;
         if (broken == MotionLimit.None)
         {
             if (move.Teleport) broken = MotionLimit.Teleport;
             else if (move.Broken) broken = MotionLimit.Speed;
             else if (report.Motor == MotorKind.Dodge)
             {
-                if (dodgeStart is not { } s) broken = MotionLimit.DodgeWithoutStart;
+                if (act.DodgeStart is not { } s) broken = MotionLimit.DodgeWithoutStart;
                 else if (tick - s >= _dodge.TotalTicks + _tuning.DodgeSlackTicks) broken = MotionLimit.DodgeLength;
             }
+            if (broken == MotionLimit.None && !grounded && report.Pose.Y - p.BaseY > riseBudget + _tuning.SlackDistance) broken = MotionLimit.Rise;
         }
 
         p.LastSequence = report.Sequence;
@@ -397,16 +451,21 @@ public sealed class DungeonMotion
         p.DodgePresses.AddRange(dodgePresses);
         p.DodgePresses.RemoveAll(t => t < tick - _dodge.BufferTicks - _tuning.DodgeSlackTicks);
         if (guardPress is not null) p.GuardPressTick = guardPress;
-        p.DodgeStart = dodgeStart;
-        p.AttackStart = attackStart;
-        p.AttackKind = attackKind;
-        p.AttackId = attackId;
-        // A cap that goes down falls from where it was, as the motor eases its speed.
-        var momentum = Math.Max(p.MotorCap, FallingAt(p, tick));
-        if (motorCap < momentum) { p.FallCap = momentum; p.FallFrom = tick; }
-        else p.FallCap = 0;
-        Carry(p, report.Motor, tick);
-        p.MotorCap = motorCap;
+        var budgeted = report.Motor is MotorKind.Dodge or MotorKind.Attack or MotorKind.Launch or MotorKind.Hover;
+        if (report.Motor == MotorKind.Dodge) act.DodgeBudget = Math.Max(act.DodgeBudget - move.Distance, 0);
+        else if (budgeted) act.Budget = Math.Max(act.Budget - move.Distance, 0);
+        if (report.Motor == MotorKind.ChargeRun && act.RunArmed) act.RunSeen = true;
+        else if (act.RunSeen) act.RunArmed = act.RunSeen = false;
+        p.Act = act;
+        // An action's budget holds all of its movement, so only a speed outside one falls as the motor eases it.
+        var still = Math.Max(StateCap(report.Motor, tick, act, 1), CarriedAt(p, tick, report.Pose.Y));
+        if (!budgeted) still = Math.Max(still, FallingAt(p, tick));
+        p.Momentum = ticks > 0 ? Math.Min(move.Distance * MotionRules.TicksPerSecond / ticks, still) : 0;
+        p.FallCap = budgeted ? 0 : p.Momentum;
+        p.FallFrom = tick;
+        p.BaseY = grounded ? report.Pose.Y : p.BaseY;
+        p.RiseBudget = grounded ? JumpBudget + startRise : riseBudget;
+        p.Grounded = grounded;
         p.Pose = report.Pose;
         p.Motor = report.Motor;
         p.LastOwnTick = tick;
@@ -414,7 +473,7 @@ public sealed class DungeonMotion
         p.LastServerTick = serverTick;
         p.ClockBank = bank;
         p.SlackBank = slackBank - move.SlackUsed;
-        var dodging = report.Motor == MotorKind.Dodge ? dodgeStart : null;
+        var dodging = report.Motor == MotorKind.Dodge ? act.DodgeStart : null;
         p.History.Add(new HistoryEntry(tick, report.Pose, report.Motor, dodging, (report.Flags & MotionFlags.Guarding) != 0, p.GuardPressTick));
         return new MotionResult(MotionOutcome.Taken, MotionLimit.None, null, starts, refusedStarts, frames, refusedPresses, own, view);
     }
@@ -455,14 +514,20 @@ public sealed class DungeonMotion
     private void EndActions(Player p)
     {
         p.Motor = MotorKind.Walk;
-        p.MotorCap = _tuning.WalkSpeedCap;
+        p.Momentum = 0;
         p.FallCap = 0;
         p.InAir = false;
         p.CarryUntil = long.MinValue;
-        p.DodgeStart = null;
-        p.AttackStart = null;
-        p.AttackId = "";
+        p.BaseY = p.Pose.Y;
+        p.Grounded = true;
+        p.RiseBudget = JumpBudget;
+        p.Act = default;
     }
+
+    private float JumpBudget => _tuning.JumpRise * _tuning.SpeedSlack;
+
+    // Metres from the action data, which comes from outside: missing or bad is none.
+    private static float Metres(float? value) => value is { } v && float.IsFinite(v) && v > 0 ? v : 0;
 
     private static long Clamp(long tick, long serverTick, int capTicks) => TickClamp.Clamp(tick, serverTick, capTicks).Tick;
 
@@ -472,31 +537,41 @@ public sealed class DungeonMotion
         Math.Min(p.ClockBank + Math.Max(serverTick - p.LastServerTick, 0) * (double)_tuning.ClockRateLimit, _tuning.ClockBankTicks);
 
     /// <summary>
-    /// The cap of <paramref name="motor"/> at own tick <paramref name="tick"/>: a raised one (attack, charge run, launch, hover) only
-    /// within its action's duration after a taken start (a skill's for all but the attack), else the walk's. A knockback has the
-    /// walk's until M8.6e's hit events say when one is due.
+    /// The cap of <paramref name="motor"/> at own tick <paramref name="tick"/> over <paramref name="ticks"/> own ticks: a raised one
+    /// needs a taken start the lookup knows (a skill's whose data has the state for the skill states) and holds within its action's
+    /// duration, as far as its budget left allows on top of the walk's; a charge run's is held while its reports stay in it. Else
+    /// the walk's. A knockback has the walk's until M8.6e's hit events say when one is due.
     /// </summary>
-    private float CapOf(MotorKind motor, long tick, long? actionStart, StartKind actionKind, string actionId)
+    private float StateCap(MotorKind motor, long tick, in Actions a, int ticks)
     {
+        var walk = _tuning.WalkSpeedCap;
         switch (motor)
         {
+            case MotorKind.Dodge:
+                return Budgeted(_tuning.DodgeSpeedCap, a.DodgeBudget, ticks);
             case MotorKind.Attack or MotorKind.ChargeRun or MotorKind.Launch or MotorKind.Hover:
-                var duration = _actions(actionId)?.DurationTicks ?? _tuning.FallbackActionTicks;
-                var backed = actionStart is { } at && tick - at <= duration + _tuning.AttackSlackTicks
-                    && (motor == MotorKind.Attack || actionKind == StartKind.Skill);
-                return backed ? _tuning.CapOf(motor) : _tuning.WalkSpeedCap;
+                if (a.Timing is not { } timing || a.Start is not { } at) return walk;
+                var within = tick - at <= timing.DurationTicks + _tuning.AttackSlackTicks;
+                if (motor == MotorKind.Attack) return within ? Budgeted(_tuning.AttackSpeedCap, a.Budget, ticks) : walk;
+                if (a.Kind != StartKind.Skill) return walk;
+                if (motor == MotorKind.ChargeRun) return a.RunArmed && (a.RunSeen || within) ? _tuning.ChargeRunSpeedCap : walk;
+                var state = motor == MotorKind.Launch ? ActionMotors.Launch : ActionMotors.Hover;
+                return within && (timing.Motors & state) != 0 ? Budgeted(_tuning.CapOf(motor), a.Budget, ticks) : walk;
             case MotorKind.Knockback:
-                return _tuning.WalkSpeedCap;
+                return walk;
             default:
                 return _tuning.CapOf(motor);
         }
     }
 
+    private float Budgeted(float cap, float budget, int ticks) =>
+        Math.Min(cap, _tuning.WalkSpeedCap + budget * MotionRules.TicksPerSecond / (_tuning.SpeedSlack * Math.Max(ticks, 1)));
+
     private float FallingAt(Player p, long tick) => p.FallCap <= 0 ? 0
         : Math.Max(p.FallCap - _tuning.CapFallRate * Math.Max(tick - p.FallFrom, 0) / MotionRules.TicksPerSecond, 0);
 
-    private float CarriedAt(Player p, long tick) =>
-        p.InAir ? (tick - p.CarryFrom <= _tuning.MaxAirCarryTicks ? p.CarryCap : 0)
+    private float CarriedAt(Player p, long tick, float y) =>
+        p.InAir ? (tick - p.CarryFrom <= _tuning.MaxAirCarryTicks && y != p.TakeOffY ? p.CarryCap : 0)
         : tick < p.CarryUntil ? p.CarryCap : 0;
 
     private bool HasDodgePress(Player p, List<long> fresh, long startTick)
@@ -507,26 +582,30 @@ public sealed class DungeonMotion
         return false;
     }
 
-    // A fast move carried into the air keeps its cap while airborne (up to the longest air time from the first take-off) and for
-    // the landing's ticks after; a jump in them carries it on, still counted from that first take-off.
-    private void Carry(Player p, MotorKind next, long ownTick)
+    // A fast move carried into the air keeps the speed it moved at while airborne away from the take-off height (up to the longest
+    // air time from the first take-off) and, once it left that height, for the landing's ticks after; a jump in them carries it on,
+    // still counted from that first take-off. Run before the report is judged: a forced state resets it.
+    private void Carry(Player p, MotorKind next, float y, long ownTick)
     {
         var airborne = next is MotorKind.Air or MotorKind.Launch or MotorKind.Hover;
         if (airborne && !p.InAir)
         {
-            if (ownTick < p.CarryUntil) p.CarryCap = Math.Max(p.CarryCap, p.MotorCap);
+            if (ownTick < p.CarryUntil) p.CarryCap = Math.Max(p.CarryCap, p.Momentum);
             else
             {
-                p.CarryCap = p.MotorCap;
+                p.CarryCap = p.Momentum;
                 p.CarryFrom = ownTick;
             }
+            p.TakeOffY = p.Pose.Y;
+            p.CarryLeft = false;
             p.InAir = true;
         }
         else if (!airborne && p.InAir)
         {
             p.InAir = false;
-            p.CarryUntil = ownTick - p.CarryFrom <= _tuning.MaxAirCarryTicks ? ownTick + _tuning.LandingCarryTicks : long.MinValue;
+            p.CarryUntil = p.CarryLeft && ownTick - p.CarryFrom <= _tuning.MaxAirCarryTicks ? ownTick + _tuning.LandingCarryTicks : long.MinValue;
         }
+        if (p.InAir && y != p.TakeOffY) p.CarryLeft = true;
     }
 
     private void CountClamps(Player p, bool ownClamped, bool viewClamped, PlayerReportMessage report, long serverTick)

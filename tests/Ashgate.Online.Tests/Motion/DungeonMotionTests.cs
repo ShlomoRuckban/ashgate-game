@@ -25,6 +25,10 @@ public class DungeonMotionTests
 
     private static float Distance(float speed, int ticks) => speed * ticks / 60f;
 
+    /// <summary>A skill "s" with every skill state, a budget no step here uses up and no rise.</summary>
+    private static ActionTiming? Skill(string id) =>
+        id == "s" ? new ActionTiming(10, 60, 100, 0, ActionMotors.ChargeRun | ActionMotors.Launch | ActionMotors.Hover) : null;
+
     [Fact]
     public void Reports_within_the_limits_are_taken_and_become_the_server_pose()
     {
@@ -46,7 +50,7 @@ public class DungeonMotionTests
     [MemberData(nameof(CappedKinds))]
     public void Each_motor_state_is_held_to_its_own_speed_cap_over_its_own_ticks(MotorKind kind)
     {
-        var motion = Motion();
+        var motion = Motion(Skill);
         var bot = Walked(motion);
         // A raised cap needs a skill start behind it; a knockback has the walk's until M8.6e's hit events.
         var raised = kind is MotorKind.Attack or MotorKind.ChargeRun or MotorKind.Launch or MotorKind.Hover;
@@ -65,9 +69,8 @@ public class DungeonMotionTests
         var bot = Walked(motion);
         Assert.Equal(MotionOutcome.Taken, bot.Step(Distance(12, 10), MotorKind.Sprint, ticks: 10).Outcome);
         Assert.Equal(MotionOutcome.Taken, bot.Step(Distance(12, 10), MotorKind.Sprint, ticks: 10).Outcome);
-        // The report that stops sprinting is held to the faster of the two states; then the sprint's cap falls at the ground's
-        // rate, which a whole sprint step 10 ticks later is over.
-        Assert.Equal(MotionOutcome.Taken, bot.Step(Distance(12, 10), MotorKind.Walk, ticks: 10).Outcome);
+        // The report that stops sprinting may ease down from the sprint at the ground's rate, which a whole sprint step is over.
+        Assert.Equal(MotionOutcome.Taken, bot.Step(Distance(9, 10), MotorKind.Walk, ticks: 10).Outcome);
         Assert.Equal(MotionLimit.Speed, bot.Step(Distance(12, 10), MotorKind.Walk, ticks: 10).Broken);
     }
 
@@ -223,9 +226,9 @@ public class DungeonMotionTests
         var fast = Distance(18, 1);
         bot.Step(0, presses: [CommandKind.Dodge]);
         Assert.Equal(MotionOutcome.Taken, bot.Step(fast, MotorKind.Dodge, start: StartKind.Dodge).Outcome);
-        for (var i = 0; i < 10; i++) Assert.Equal(MotionOutcome.Taken, bot.Step(fast, MotorKind.Air).Outcome);
+        for (var i = 0; i < 10; i++) Assert.Equal(MotionOutcome.Taken, bot.Step(fast, MotorKind.Air, dy: -0.05f).Outcome);
         Assert.Equal(MotionOutcome.Taken, bot.Step(fast, MotorKind.Walk).Outcome);
-        for (var i = 0; i < 20; i++) Assert.Equal(MotionOutcome.Taken, bot.Step(fast, MotorKind.Air).Outcome);
+        for (var i = 0; i < 20; i++) Assert.Equal(MotionOutcome.Taken, bot.Step(fast, MotorKind.Air, dy: i < 12 ? 0.05f : -0.05f).Outcome);
         Assert.Equal(0, motion.BreaksOf(bot.Id));
 
         // Without the dodge, the same air speed is over the air cap.
@@ -242,11 +245,11 @@ public class DungeonMotionTests
         var fast = Distance(18, 1);
         bot.Step(0, presses: [CommandKind.Dodge]);
         bot.Step(fast, MotorKind.Dodge, start: StartKind.Dodge);
-        bot.Step(fast, MotorKind.Air);
+        bot.Step(fast, MotorKind.Air, dy: -0.05f);
         bot.Step(0, MotorKind.Walk);
         for (var i = 0; i < Tuning.LandingCarryTicks; i++) bot.Step(0, MotorKind.Walk);
-        bot.Step(0, MotorKind.Air);
-        Assert.Equal(MotionLimit.Speed, bot.Step(Distance(18 * 1.2f, 10), MotorKind.Air, ticks: 10).Broken);
+        bot.Step(0, MotorKind.Air, dy: 0.05f);
+        Assert.Equal(MotionLimit.Speed, bot.Step(Distance(18 * 1.2f, 10), MotorKind.Air, ticks: 10, dy: 0.1f).Broken);
     }
 
     [Fact]
@@ -337,21 +340,20 @@ public class DungeonMotionTests
         // 25 m/s reported as an attack or a skill's state with no start taken is over the walk's cap.
         Assert.Equal(MotionLimit.Speed, bot.Step(Distance(25, 10), kind, ticks: 10).Broken);
         // A skill state needs a skill start: an attack start doesn't raise it.
-        var attacked = Walked(Motion());
-        var result = attacked.Step(Distance(Tuning.WalkSpeedCap * 1.4f, 10), kind, ticks: 10, start: StartKind.Attack, actionId: "a");
+        var attacked = Walked(Motion(Skill));
+        var result = attacked.Step(Distance(Tuning.WalkSpeedCap * 1.4f, 10), kind, ticks: 10, start: StartKind.Attack, actionId: "s");
         Assert.Equal(kind == MotorKind.Attack ? MotionOutcome.Taken : MotionOutcome.Forced, result.Outcome);
     }
 
     [Fact]
     public void A_raised_cap_ends_with_its_action_s_duration_then_falls()
     {
-        var bot = Walked(Motion(id => id == "s" ? new ActionTiming(10, 20) : null));
+        var bot = Walked(Motion(id => id == "s" ? new ActionTiming(10, 20, 100) : null));
         var fast = Distance(Tuning.AttackSpeedCap * 1.2f, 10);
         bot.Step(0, MotorKind.Attack, start: StartKind.Skill, actionId: "s");
         Assert.Equal(MotionOutcome.Taken, bot.Step(fast, MotorKind.Attack, ticks: 10).Outcome);
         Assert.Equal(MotionOutcome.Taken, bot.Step(fast, MotorKind.Attack, ticks: 10).Outcome);
-        // Past the duration the state has the walk's cap: the report leaving it is held to the attack's, then the cap falls.
-        Assert.Equal(MotionOutcome.Taken, bot.Step(fast, MotorKind.Attack, ticks: 10).Outcome);
+        // Past the duration the state has the walk's cap, the attack's speed covering one tick of it; an action's speed doesn't fall.
         Assert.Equal(MotionLimit.Speed, bot.Step(fast, MotorKind.Attack, ticks: 10).Broken);
     }
 
@@ -363,16 +365,18 @@ public class DungeonMotionTests
         var fast = Distance(19, 1);
         bot.Step(0, presses: [CommandKind.Dodge]);
         bot.Step(fast, MotorKind.Dodge, start: StartKind.Dodge);
-        for (var i = 0; i <= Tuning.MaxAirCarryTicks; i++) Assert.Equal(MotionOutcome.Taken, bot.Step(fast, MotorKind.Air).Outcome);
-        Assert.Equal(MotionLimit.Speed, bot.Step(fast, MotorKind.Air).Broken);
+        // Falling off a ledge.
+        for (var i = 0; i <= Tuning.MaxAirCarryTicks; i++) Assert.Equal(MotionOutcome.Taken, bot.Step(fast, MotorKind.Air, dy: -0.05f).Outcome);
+        // Then the speed falls at the ground's rate, as any speed outside an action does.
+        Assert.Equal(MotionLimit.Speed, FirstForced(10, _ => bot.Step(fast, MotorKind.Air, dy: -0.05f))?.Broken);
     }
 
     [Fact]
     public void Rising_faster_than_a_jump_s_take_off_breaks_the_speed_limit()
     {
         var bot = Walked(Motion());
-        Assert.Equal(MotionOutcome.Taken, bot.Step(0, MotorKind.Air, ticks: 10, dy: Distance(Tuning.UpwardSpeedCap * 1.2f, 10)).Outcome);
-        Assert.Equal(MotionLimit.Speed, bot.Step(0, MotorKind.Air, ticks: 10, dy: Distance(Tuning.UpwardSpeedCap * 1.4f, 10)).Broken);
+        Assert.Equal(MotionOutcome.Taken, bot.Step(0, MotorKind.Air, ticks: 5, dy: Distance(Tuning.UpwardSpeedCap * 1.2f, 5)).Outcome);
+        Assert.Equal(MotionLimit.Speed, bot.Step(0, MotorKind.Air, ticks: 5, dy: Distance(Tuning.UpwardSpeedCap * 1.4f, 5)).Broken);
     }
 
     [Theory]
@@ -380,7 +384,7 @@ public class DungeonMotionTests
     [InlineData(MotorKind.ChargeRun, 16f)]
     public void Easing_down_to_the_walk_at_the_ground_s_rate_is_never_forced(MotorKind fastKind, float speed)
     {
-        var motion = Motion();
+        var motion = Motion(id => id == "charge" ? new ActionTiming(30, 20, 5, 0, ActionMotors.ChargeRun) : null);
         var bot = Walked(motion);
         bot.Step(0, fastKind, start: fastKind == MotorKind.ChargeRun ? StartKind.Skill : null, actionId: "charge");
         for (var i = 0; i < 18; i++) Assert.Equal(MotionOutcome.Taken, bot.Step(Distance(speed, 1), fastKind).Outcome);
@@ -435,5 +439,137 @@ public class DungeonMotionTests
         bot.Own += 1;
         bot.Send(bot.Build(0.1f) with { ViewTick = bot.Server });
         Assert.Equal(1, motion.ClampsOf(bot.Id));
+    }
+
+    private static ActionTiming? Charge(string id) => id == "charge" ? new ActionTiming(30, 20, 5, 0, ActionMotors.ChargeRun) : null;
+
+    /// <summary>Steps a bot until a report isn't taken (or <paramref name="steps"/> run out) and returns that report's result.</summary>
+    private static MotionResult? FirstForced(int steps, Func<int, MotionResult> step)
+    {
+        for (var i = 0; i < steps; i++)
+        {
+            var result = step(i);
+            if (result.Outcome != MotionOutcome.Taken) return result;
+        }
+        return null;
+    }
+
+    [Fact]
+    public void A_shield_charge_held_well_past_any_duration_is_not_forced()
+    {
+        var motion = Motion(Charge);
+        var bot = Walked(motion);
+        var run = Distance(Tuning.ChargeRunSpeedCap, 1);
+        Assert.Equal(MotionOutcome.Taken, bot.Step(run, MotorKind.ChargeRun, start: StartKind.Skill, actionId: "charge").Outcome);
+        for (var i = 0; i < 600; i++) Assert.Equal(MotionOutcome.Taken, bot.Step(run, MotorKind.ChargeRun).Outcome);
+        Assert.Equal(0, motion.BreaksOf(bot.Id));
+        // A break in the run ends it: back in the run without a new start, it has the walk's cap.
+        for (var i = 0; i < 30; i++) bot.Step(Distance(Tuning.WalkSpeedCap, 1));
+        Assert.Equal(MotionLimit.Speed, bot.Step(Distance(Tuning.ChargeRunSpeedCap, 10), MotorKind.ChargeRun, ticks: 10).Broken);
+    }
+
+    [Fact]
+    public void Dodge_chain_at_the_cap_is_forced()
+    {
+        var cycle = Dodge.TotalTicks - Tuning.DodgeSlackTicks;
+        MotionResult Chain(MotionBot bot, int i, Func<int, float> dx) => i % cycle == 0
+            ? bot.Step(dx(0), MotorKind.Dodge, presses: [CommandKind.Dodge], start: StartKind.Dodge)
+            : bot.Step(dx(i % cycle), MotorKind.Dodge);
+
+        // Dodges back to back at the dodge's data (4 m in its invulnerable ticks) are taken.
+        var honest = Walked(Motion());
+        float Data(int k) => k > Dodge.StartupTicks && k <= Dodge.StartupTicks + Dodge.InvulnerableTicks ? Dodge.DistancePerTick : 0;
+        Assert.Null(FirstForced(cycle * 10, i => Chain(honest, i, Data)));
+
+        // At the dodge cap with its slack on every tick, each dodge runs out of its budget.
+        var bot = Walked(Motion());
+        var result = FirstForced(cycle * 10, i => Chain(bot, i, _ => Distance(24.5f, 1)));
+        Assert.Equal(MotionLimit.Speed, result?.Broken);
+    }
+
+    [Fact]
+    public void Unknown_action_id_raises_no_cap()
+    {
+        var bot = Walked(Motion());
+        Assert.Equal(MotionLimit.Speed,
+            bot.Step(Distance(Tuning.WalkSpeedCap * 1.4f, 10), MotorKind.Attack, ticks: 10, start: StartKind.Attack, actionId: "nope").Broken);
+        var skill = Walked(Motion());
+        Assert.Equal(MotionLimit.Speed,
+            skill.Step(Distance(Tuning.WalkSpeedCap * 1.4f, 10), MotorKind.ChargeRun, ticks: 10, start: StartKind.Skill, actionId: "any").Broken);
+    }
+
+    [Theory]
+    [InlineData(MotorKind.ChargeRun)]
+    [InlineData(MotorKind.Launch)]
+    [InlineData(MotorKind.Hover)]
+    public void A_skill_state_its_data_does_not_have_raises_no_cap(MotorKind kind)
+    {
+        // A known skill with a lunge but none of the skill states; the hover's cap is the walk's, so it is judged at a run.
+        var bot = Walked(Motion(id => id == "slash" ? new ActionTiming(20, 30, 3) : null));
+        var speed = kind == MotorKind.Hover ? Tuning.WalkSpeedCap * 1.4f : Tuning.CapOf(kind);
+        var result = bot.Step(Distance(speed, 10), kind, ticks: 10, start: StartKind.Skill, actionId: "slash");
+        Assert.Equal(MotionLimit.Speed, result.Broken);
+    }
+
+    [Fact]
+    public void Attack_chain_cannot_outrun_its_lunges()
+    {
+        static ActionTiming? L1(string id) => id == "l1" ? new ActionTiming(20, 30, 3) : null;
+        MotionResult Chain(MotionBot bot, int i, float dx) => i % 20 == 0
+            ? bot.Step(dx, MotorKind.Attack, start: StartKind.Attack, actionId: "l1")
+            : bot.Step(i % 20 < 12 ? dx : 0, MotorKind.Attack);
+
+        // Each attack's 3 m lunge in its first 12 ticks is taken, chain after chain.
+        var honest = Walked(Motion(L1));
+        Assert.Null(FirstForced(200, i => Chain(honest, i, 3f / 12)));
+
+        // At the attack cap with its slack on every tick, the chain runs out of each lunge's budget.
+        var bot = Walked(Motion(L1));
+        Assert.Equal(MotionLimit.Speed, FirstForced(200, i => Chain(bot, i, Distance(24.5f, 1)))?.Broken);
+    }
+
+    [Fact]
+    public void A_slow_report_after_a_dodge_gets_one_tick_of_its_cap()
+    {
+        var bot = Walked(Motion());
+        Assert.Equal(MotionOutcome.Taken, bot.Step(0.4f, MotorKind.Dodge, presses: [CommandKind.Dodge], start: StartKind.Dodge).Outcome);
+        // 30 own ticks at the dodge's cap would allow 12.5 m; one tick of it and the walk's for the rest don't allow 9.9.
+        Assert.Equal(MotionLimit.Speed, bot.Step(9.9f, MotorKind.Walk, ticks: 30).Broken);
+    }
+
+    [Fact]
+    public void Flat_air_after_a_dodge_keeps_no_dodge_speed()
+    {
+        var fast = Distance(24.5f, 1);
+        var bot = Walked(Motion());
+        Assert.Equal(MotionOutcome.Taken, bot.Step(fast, MotorKind.Dodge, presses: [CommandKind.Dodge], start: StartKind.Dodge).Outcome);
+        Assert.Equal(MotionLimit.Speed, FirstForced(60, _ => bot.Step(fast, MotorKind.Air))?.Broken);
+
+        // Nor does the landing after an air span that never left the take-off height.
+        var landed = Walked(Motion());
+        landed.Step(fast, MotorKind.Dodge, presses: [CommandKind.Dodge], start: StartKind.Dodge);
+        landed.Step(fast, MotorKind.Air);
+        Assert.Equal(MotionLimit.Speed, FirstForced(10, _ => landed.Step(fast, MotorKind.Walk))?.Broken);
+
+        // A dodge carried off a ledge keeps the speed it moved at, not the dodge's cap.
+        var slow = Walked(Motion());
+        slow.Step(Distance(Tuning.WalkSpeedCap, 1), MotorKind.Dodge, presses: [CommandKind.Dodge], start: StartKind.Dodge);
+        Assert.Equal(MotionLimit.Speed, FirstForced(10, _ => slow.Step(Distance(18, 1), MotorKind.Air, dy: -0.05f))?.Broken);
+    }
+
+    [Fact]
+    public void Air_rise_past_a_jump_apex_is_forced()
+    {
+        var up = Distance(8, 1);
+        var bot = Walked(Motion());
+        var result = FirstForced(600, _ => bot.Step(0, MotorKind.Air, dy: up));
+        Assert.Equal(MotionLimit.Rise, result?.Broken);
+        Assert.InRange(bot.Y, Tuning.JumpRise * Tuning.SpeedSlack, Tuning.JumpRise * Tuning.SpeedSlack + 2 * up);
+
+        // A launch adds its data's rise to the jump's.
+        var launched = Walked(Motion(id => id == "launcher" ? new ActionTiming(30, 40, 0, 3, ActionMotors.Launch) : null));
+        Assert.Equal(MotionOutcome.Taken, launched.Step(0, MotorKind.Launch, dy: up, start: StartKind.Skill, actionId: "launcher").Outcome);
+        for (var i = 0; i < 30; i++) Assert.Equal(MotionOutcome.Taken, launched.Step(0, MotorKind.Launch, dy: up).Outcome);
+        Assert.Equal(MotionLimit.Rise, FirstForced(600, _ => launched.Step(0, MotorKind.Air, dy: up))?.Broken);
     }
 }

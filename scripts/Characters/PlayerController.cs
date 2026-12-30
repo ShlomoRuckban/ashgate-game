@@ -708,8 +708,8 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     }
 
     /// <summary>
-    /// Set before the player enters the tree: it starts dead where it stands (a networked dungeon holding it dead on a reconnect),
-    /// with the revive panel offered as after any death.
+    /// Set before the player enters the tree: it starts dead where it stands (a networked dungeon holding it dead or out on a reconnect),
+    /// with the revive panel offered as after any death; showing the dungeon's count and out state is the server's revives' work.
     /// </summary>
     public bool StartsDead { get; set; }
 

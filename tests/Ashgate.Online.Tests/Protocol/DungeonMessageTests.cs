@@ -30,7 +30,8 @@ public class DungeonMessageTests
         Assert.Equal(MessageCatalog.Protocol.Find((byte)MessageKind.ItemState)!.Channel, type.Channel);
 
         var pose = new PresencePose(1, 0, 19.5f, 1.2f, PoseState.Idle, PoseFlags.None);
-        foreach (var sent in new[] { new StartPoseMessage(pose, true, 2), new StartPoseMessage(pose, false, null), new StartPoseMessage(pose, true, 0) })
+        foreach (var sent in new[] { new StartPoseMessage(pose, StartLife.Dead, 2), new StartPoseMessage(pose, StartLife.Living, null), new StartPoseMessage(pose, StartLife.Dead, 0),
+            new StartPoseMessage(pose, StartLife.Out, 0), new StartPoseMessage(pose, StartLife.Out, null) })
         {
             Assert.True(MessageCodec.TryEncode(sent, out var bytes, out _));
             Assert.Equal(sent, MessageCodec.Decode(bytes).Message);
@@ -38,18 +39,29 @@ public class DungeonMessageTests
     }
 
     [Fact]
-    public void A_start_pose_life_byte_above_dead_is_refused_when_read()
+    public void A_start_pose_life_byte_above_out_is_refused_when_read()
     {
-        Assert.True(MessageCodec.TryEncode(new StartPoseMessage(new PresencePose(0, 0, 0, 0, PoseState.Idle, PoseFlags.None), true, 1), out var bytes, out _));
-        bytes[1 + PresencePose.Bytes] = 2;
+        Assert.True(MessageCodec.TryEncode(new StartPoseMessage(new PresencePose(0, 0, 0, 0, PoseState.Idle, PoseFlags.None), StartLife.Out, 0), out var bytes, out _));
+        Assert.Equal(2, bytes[1 + PresencePose.Bytes]);
+        bytes[1 + PresencePose.Bytes] = 3;
+        Assert.Equal(RefusalReason.OutOfRange, MessageCodec.Decode(bytes).Refusal);
+    }
+
+    [Fact]
+    public void A_start_pose_out_with_revives_left_is_refused_when_read()
+    {
+        Assert.True(MessageCodec.TryEncode(new StartPoseMessage(new PresencePose(0, 0, 0, 0, PoseState.Idle, PoseFlags.None), StartLife.Dead, 1), out var bytes, out _));
+        bytes[1 + PresencePose.Bytes] = (byte)StartLife.Out;
         Assert.Equal(RefusalReason.OutOfRange, MessageCodec.Decode(bytes).Refusal);
     }
 
     public static TheoryData<IMessage> OutOfRange() =>
     [
-        new StartPoseMessage(new PresencePose(0, 0, 0, 0, PoseState.Idle, PoseFlags.None), true, -1),
-        new StartPoseMessage(new PresencePose(0, 0, 0, 0, PoseState.Idle, PoseFlags.None), true, StartPoseMessage.MaxRevives + 1),
-        new StartPoseMessage(new PresencePose(PresencePose.MaxCoordinate * 2, 0, 0, 0, PoseState.Idle, PoseFlags.None), false, null),
+        new StartPoseMessage(new PresencePose(0, 0, 0, 0, PoseState.Idle, PoseFlags.None), StartLife.Dead, -1),
+        new StartPoseMessage(new PresencePose(0, 0, 0, 0, PoseState.Idle, PoseFlags.None), StartLife.Dead, StartPoseMessage.MaxRevives + 1),
+        new StartPoseMessage(new PresencePose(0, 0, 0, 0, PoseState.Idle, PoseFlags.None), StartLife.Out, 1),
+        new StartPoseMessage(new PresencePose(0, 0, 0, 0, PoseState.Idle, PoseFlags.None), (StartLife)3, null),
+        new StartPoseMessage(new PresencePose(PresencePose.MaxCoordinate * 2, 0, 0, 0, PoseState.Idle, PoseFlags.None), StartLife.Living, null),
         new DungeonHandoffMessage("", 0, Token),
         new DungeonHandoffMessage("", 65536, Token),
         new DungeonHandoffMessage(new string('h', DungeonHandoffMessage.MaxAddressBytes + 1), 1, Token),

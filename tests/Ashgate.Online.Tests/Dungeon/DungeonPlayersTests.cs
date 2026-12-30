@@ -383,21 +383,21 @@ public class DungeonPlayersTests
         var first = w.Join(5, hero, tokens[hero]);
         Assert.Equal(DungeonLife.Living, first.Player.Life);
 
-        Assert.True(w.Players.SetLife(hero, new DungeonLife(true, 2)));
+        Assert.True(w.Players.SetLife(hero, new DungeonLife(StartLife.Dead, 2)));
         w.Players.Leave(5, w.Tick);
         w.Step(10);
         Assert.True(w.Players.TokenRequested(hero, w.Tick));
         w.Take();
         var back = w.Join(6, hero, w.Link.OfType<TokenIssued>().Last().Token!);
         Assert.True(back.Resumed);
-        Assert.Equal(new DungeonLife(true, 2), back.Player.Life);
+        Assert.Equal(new DungeonLife(StartLife.Dead, 2), back.Player.Life);
 
         // A takeover from a connection still up keeps it as well.
         Assert.True(w.Players.TokenRequested(hero, w.Tick));
         w.Take();
         var takeover = w.Join(7, hero, w.Link.OfType<TokenIssued>().Last().Token!);
         Assert.True(takeover.Resumed);
-        Assert.Equal(new DungeonLife(true, 2), takeover.Player.Life);
+        Assert.Equal(new DungeonLife(StartLife.Dead, 2), takeover.Player.Life);
     }
 
     [Fact]
@@ -408,14 +408,15 @@ public class DungeonPlayersTests
         var hero = w.Heroes[0];
         var joined = w.Join(5, hero, tokens[hero]);
 
-        Assert.False(w.Players.SetLife(Guid.NewGuid(), new DungeonLife(true, 1)));
-        Assert.False(w.Players.SetLife(hero, new DungeonLife(true, -1)));
-        Assert.False(w.Players.SetLife(hero, new DungeonLife(true, StartPoseMessage.MaxRevives + 1)));
+        Assert.False(w.Players.SetLife(Guid.NewGuid(), new DungeonLife(StartLife.Dead, 1)));
+        Assert.False(w.Players.SetLife(hero, new DungeonLife(StartLife.Dead, -1)));
+        Assert.False(w.Players.SetLife(hero, new DungeonLife(StartLife.Dead, StartPoseMessage.MaxRevives + 1)));
+        Assert.False(w.Players.SetLife(hero, new DungeonLife(StartLife.Out, 1)));
         Assert.Equal(DungeonLife.Living, joined.Player.Life);
-        Assert.True(w.Players.SetLife(hero, new DungeonLife(false, StartPoseMessage.MaxRevives)));
+        Assert.True(w.Players.SetLife(hero, new DungeonLife(StartLife.Living, StartPoseMessage.MaxRevives)));
         Assert.True(w.Players.SendBack(joined.Player.PlayerId));
-        Assert.False(w.Players.SetLife(hero, new DungeonLife(true, 0)));
-        Assert.Equal(new DungeonLife(false, StartPoseMessage.MaxRevives), joined.Player.Life);
+        Assert.False(w.Players.SetLife(hero, new DungeonLife(StartLife.Dead, 0)));
+        Assert.Equal(new DungeonLife(StartLife.Living, StartPoseMessage.MaxRevives), joined.Player.Life);
     }
 
     [Fact]

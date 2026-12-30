@@ -357,7 +357,7 @@ public sealed class DungeonPlayers
     {
         if (!life.IsInRange || !_players.TryGetValue(characterId, out var player) || player.Leaving) return false;
         player.Life = life;
-        Log($"player {player.PlayerId} is held {(life.Dead ? "dead" : "living")}{(life.RevivesLeft is { } left ? $" with {left} revives left" : "")}");
+        Log($"player {player.PlayerId} is held {life.State.ToString().ToLowerInvariant()}{(life.RevivesLeft is { } left ? $" with {left} revives left" : "")}");
         return true;
     }
 

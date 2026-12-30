@@ -125,9 +125,9 @@ public static class WorldEntry
         {
             // Set before it enters the tree, so the body, its motor's facing and the camera start there.
             player.Transform = new Transform3D(Basis.FromEuler(new Vector3(0, pose.Yaw, 0)), new Vector3(pose.X, pose.Y, pose.Z));
-            player.StartsDead = start.Dead;
+            player.StartsDead = start.Down;
             Log(FormattableString.Invariant($"the dungeon puts the player at ({pose.X:0.###}, {pose.Y:0.###}, {pose.Z:0.###}), ")
-                + $"{(start.Dead ? "dead" : "living")}{(start.RevivesLeft is { } left ? $", {left} revives left" : "")}");
+                + $"{start.Life.ToString().ToLowerInvariant()}{(start.RevivesLeft is { } left ? $", {left} revives left" : "")}");
         }
         if (scene is DungeonRun run)
         {

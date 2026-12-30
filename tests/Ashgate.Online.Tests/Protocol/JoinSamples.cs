@@ -25,9 +25,10 @@ internal static class JoinSamples
         new DungeonHandoffMessage("dungeons.example.org", 1, Token),
         new JoinDungeonMessage(Character, Token),
         new LeaveRunMessage(),
-        new StartPoseMessage(new PresencePose(0, 0, 22, 0, PoseState.Idle, PoseFlags.None), false, null),
-        new StartPoseMessage(new PresencePose(1, 0, 19.5f, 1.2f, PoseState.Idle, PoseFlags.Holstered), true, 2),
-        new StartPoseMessage(new PresencePose(-3, 1, 4, -0.5f, PoseState.Airborne, PoseFlags.None), false, 0),
+        new StartPoseMessage(new PresencePose(0, 0, 22, 0, PoseState.Idle, PoseFlags.None), StartLife.Living, null),
+        new StartPoseMessage(new PresencePose(1, 0, 19.5f, 1.2f, PoseState.Idle, PoseFlags.Holstered), StartLife.Dead, 2),
+        new StartPoseMessage(new PresencePose(2, 0, 18, 0, PoseState.Idle, PoseFlags.None), StartLife.Out, 0),
+        new StartPoseMessage(new PresencePose(-3, 1, 4, -0.5f, PoseState.Airborne, PoseFlags.None), StartLife.Living, 0),
     ];
 
     public static IMessage[] Largest =>
@@ -38,6 +39,6 @@ internal static class JoinSamples
         new JoinDungeonMessage(Character, Token),
         new LeaveRunMessage(),
         new StartPoseMessage(new PresencePose(-PresencePose.MaxCoordinate, PresencePose.MaxCoordinate, PresencePose.MaxCoordinate, PresencePose.MaxYaw,
-            PoseState.Idle, PoseFlags.Holstered), true, StartPoseMessage.MaxRevives),
+            PoseState.Idle, PoseFlags.Holstered), StartLife.Dead, StartPoseMessage.MaxRevives),
     ];
 }

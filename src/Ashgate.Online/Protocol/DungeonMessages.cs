@@ -88,12 +88,29 @@ public sealed record LeaveRunMessage : IMessage
 }
 
 /// <summary>
+/// A player's life on a start pose, counted the way the solo run counts it (<c>RunTracker</c>): a death with a revive left uses
+/// that revive up, which is then on offer, and a death with none left puts the player out.
+/// </summary>
+public enum StartLife : byte
+{
+    /// <summary>Alive. Its revives left are all still to use.</summary>
+    Living = 0,
+
+    /// <summary>Died with a revive left: that revive is on offer, and its revives left count the ones after it (0: the last is on offer).</summary>
+    Dead = 1,
+
+    /// <summary>Died with no revive left: no revive is on offer and it stays down for the rest of the run. Its revives left are 0 or not counted.</summary>
+    Out = 2,
+}
+
+/// <summary>
 /// Where a dungeon puts a player that joined (plan assumption 5), sent right after the join result and before its item and skill
 /// state, so the client has it before it enters the scene. A first join starts at the dungeon's entry; a reconnect or a relogin
-/// takeover at the pose the dungeon held (the entry when that pose has no floor below it), <see cref="Dead"/> when the dungeon
-/// holds the player dead, with <see cref="RevivesLeft"/> (null: the dungeon doesn't count them).
+/// takeover at the pose the dungeon held (for a living player, the entry when that pose has no floor below it; a dead or out
+/// player stays at its body's pose), with the <see cref="Life"/> the dungeon holds and its <see cref="RevivesLeft"/> as
+/// <see cref="StartLife"/> counts them (null: the dungeon doesn't count them). Out with revives left above 0 is refused.
 /// </summary>
-public sealed record StartPoseMessage(PresencePose Pose, bool Dead, int? RevivesLeft) : IMessage
+public sealed record StartPoseMessage(PresencePose Pose, StartLife Life, int? RevivesLeft) : IMessage
 {
     /// <summary>The most revives a start pose carries; the byte above it means "not counted".</summary>
     public const int MaxRevives = 254;
@@ -104,18 +121,26 @@ public sealed record StartPoseMessage(PresencePose Pose, bool Dead, int? Revives
 
     public MessageKind Kind => MessageKind.StartPose;
 
+    /// <summary>Lying down at its pose: dead with a revive on offer, or out.</summary>
+    public bool Down => Life != StartLife.Living;
+
+    /// <summary>The life is a known value and the count fits it (<see cref="StartLife"/>).</summary>
+    public static bool Fits(StartLife life, int? revivesLeft) =>
+        Enum.IsDefined(life) && revivesLeft is null or (>= 0 and <= MaxRevives) && !(life == StartLife.Out && revivesLeft > 0);
+
     public void Write(PacketWriter w)
     {
-        if (RevivesLeft is < 0 or > MaxRevives) w.Fail(RefusalReason.OutOfRange);
+        if (!Fits(Life, RevivesLeft)) w.Fail(RefusalReason.OutOfRange);
         Pose.Write(w);
-        w.U8(Dead ? (byte)1 : (byte)0);
+        w.U8((byte)Life);
         w.U8(RevivesLeft is { } left ? (byte)Math.Clamp(left, 0, MaxRevives) : NotCounted);
     }
 
     public static IMessage? Read(PacketReader r)
     {
-        if (!PresencePose.Read(r, out var pose) || !r.U8(out var dead) || !r.U8(out var revives)) return null;
-        if (dead > 1) { r.Fail(RefusalReason.OutOfRange); return null; }
-        return new StartPoseMessage(pose, dead == 1, revives == NotCounted ? null : revives);
+        if (!PresencePose.Read(r, out var pose) || !r.U8(out var life) || !r.U8(out var revives)) return null;
+        int? left = revives == NotCounted ? null : revives;
+        if (!Fits((StartLife)life, left)) { r.Fail(RefusalReason.OutOfRange); return null; }
+        return new StartPoseMessage(pose, (StartLife)life, left);
     }
 }

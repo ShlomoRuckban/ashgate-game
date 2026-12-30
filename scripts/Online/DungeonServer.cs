@@ -626,14 +626,14 @@ public partial class DungeonServer : Node
 
     /// <summary>
     /// Where a joined player starts (<see cref="DungeonReturn"/>): a reconnect or a relogin takeover at the pose the dungeon held, unless
-    /// that pose has no floor below it; a first join at the entry.
+    /// it is living and that pose has no floor below it; a first join at the entry.
     /// </summary>
     private DungeonStart Start(DungeonJoined joined)
     {
         var id = joined.Player.PlayerId;
-        var start = DungeonReturn.Choose(joined.Resumed, _presence!.PoseOf(id), _entry, HasFloor);
+        var start = DungeonReturn.Choose(joined.Resumed, _presence!.PoseOf(id), _entry, joined.Player.Life, HasFloor);
         var life = joined.Player.Life;
-        var lifeText = $"{(life.Dead ? "dead" : "living")}{(life.RevivesLeft is { } left ? $", {left} revives left" : "")}";
+        var lifeText = $"{life.State.ToString().ToLowerInvariant()}{(life.RevivesLeft is { } left ? $", {left} revives left" : "")}";
         var p = start.Pose;
         var at = FormattableString.Invariant($"({p.X:0.###}, {p.Y:0.###}, {p.Z:0.###})");
         switch (start.Reason)

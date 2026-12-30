@@ -103,20 +103,20 @@ public static class DungeonRoutines
                 if (!pose.IsInRange) throw new ArgumentException("the pose is out of range");
                 return server.PlaceForTest(player.PlayerId, pose) ? "placed" : throw new InvalidOperationException($"player {player.PlayerId} has no pose");
             },
-            // "life <character id> living|dead [<revives left>]": sets the life the dungeon holds for the player (until the server decides
-            // deaths); no count means not counted. "<living|dead> <revives left or ->".
+            // "life <character id> living|dead|out [<revives left>]": sets the life the dungeon holds for the player (until the server decides
+            // deaths), counted as StartLife counts it; no count means not counted. "<living|dead|out> <revives left or ->".
             ["life"] = (server, args) =>
             {
                 var players = server.Players ?? throw new InvalidOperationException("the dungeon has no players yet");
-                if (args.Length is < 2 or > 3 || !Guid.TryParse(args[0], out var id) || args[1] is not ("living" or "dead"))
-                    throw new ArgumentException("expected <character id> living|dead [<revives left>]");
+                if (args.Length is < 2 or > 3 || !Guid.TryParse(args[0], out var id) || args[1] is not ("living" or "dead" or "out"))
+                    throw new ArgumentException("expected <character id> living|dead|out [<revives left>]");
                 int? revives = null;
                 if (args.Length == 3)
                 {
                     if (!int.TryParse(args[2], NumberStyles.None, CultureInfo.InvariantCulture, out var count)) throw new ArgumentException("the revives left must be a whole number");
                     revives = count;
                 }
-                var life = new Dungeon.DungeonLife(args[1] == "dead", revives);
+                var life = new Dungeon.DungeonLife(args[1] switch { "dead" => StartLife.Dead, "out" => StartLife.Out, _ => StartLife.Living }, revives);
                 if (!players.SetLife(id, life)) throw new InvalidOperationException($"refused: character {id} isn't in the dungeon, is leaving, or the count is out of range");
                 return $"{args[1]} {(revives is { } left ? left.ToString(CultureInfo.InvariantCulture) : "-")}";
             },

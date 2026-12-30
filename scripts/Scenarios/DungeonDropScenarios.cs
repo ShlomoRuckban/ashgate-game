@@ -151,11 +151,12 @@ public sealed class DungeonDropReconnectScenario : DungeonDropScenario
 }
 
 /// <summary>
-/// Bo comes back from three drops with the state the dungeon held (plan assumption 5). He reports a step away from the entry; his
+/// Bo comes back from four drops with the state the dungeon held (plan assumption 5). He reports a step away from the entry; his
 /// packets stop, the dungeon drops him after the dead-connection timeout, and his routed return starts at that pose (its start pose
 /// message), living. A routine then moves his held pose off the floor; after a goodbye his return starts at the dungeon's entry. A
 /// routine then holds him dead with 2 revives left at a pose on the floor; after a goodbye he comes back dead there with 2 revives
-/// left. Each time the dungeon holds him at the pose it sent. Bo is sent back and Ana leaves with Leave run; the dungeon exits.
+/// left. A routine then holds him out off the floor; after a goodbye his body stays there, out, with no floor check. Each living
+/// return, the dungeon holds him at the pose it sent. Bo is sent back and Ana leaves with Leave run; the dungeon exits.
 /// </summary>
 public sealed class DungeonReconnectStateScenario : DungeonDropScenario
 {
@@ -189,7 +190,7 @@ public sealed class DungeonReconnectStateScenario : DungeonDropScenario
             .WaitUntil(18, "the dungeon dropped Bo once his connection was ended for its silence", _ => DropCount() == 1, NetSeconds);
         ReconnectBo(s, 19);
         s.WaitUntil(23, "Bo's new connection has its start pose", _ => _bo.Connection!.StartPose is not null, NetSeconds)
-            .Check(23, "Bo is back at the pose he dropped at, living", _ => _bo.Connection!.StartPose is { Dead: false, RevivesLeft: null } start && At(start.Pose).DistanceTo(_held) < 0.01f)
+            .Check(23, "Bo is back at the pose he dropped at, living", _ => _bo.Connection!.StartPose is { Life: StartLife.Living, RevivesLeft: null } start && At(start.Pose).DistanceTo(_held) < 0.01f)
             .WaitUntil(23, "the dungeon logged it", _ => DungeonLogged($"player {_boDungeonId} comes back at its held pose"), NetSeconds);
         WaitDungeon(s, 23, () => $"presence {_bo.Character}", r => Pose(r) is { } at && at.DistanceTo(_held) < 0.01f, "the dungeon holds him there");
 
@@ -198,7 +199,7 @@ public sealed class DungeonReconnectStateScenario : DungeonDropScenario
             .WaitUntil(25, "the dungeon dropped Bo again", _ => DropCount() == 2, NetSeconds);
         ReconnectBo(s, 26);
         s.WaitUntil(30, "Bo's new connection has its start pose", _ => _bo.Connection!.StartPose is not null, NetSeconds)
-            .Check(30, "Bo is back at the dungeon's entry, living", _ => _bo.Connection!.StartPose is { Dead: false } start && At(start.Pose).DistanceTo(Entry) < 0.01f)
+            .Check(30, "Bo is back at the dungeon's entry, living", _ => _bo.Connection!.StartPose is { Life: StartLife.Living } start && At(start.Pose).DistanceTo(Entry) < 0.01f)
             .WaitUntil(30, "the dungeon logged that his pose had no floor below it", _ => DungeonLogged($"player {_boDungeonId}'s held pose (40, 0, 0) has no floor within"), NetSeconds);
         WaitDungeon(s, 30, () => $"presence {_bo.Character}", r => Pose(r) is { } at && at.DistanceTo(Entry) < 0.01f, "the dungeon holds him at the entry");
 
@@ -208,15 +209,25 @@ public sealed class DungeonReconnectStateScenario : DungeonDropScenario
             .WaitUntil(32, "the dungeon dropped Bo a third time", _ => DropCount() == 3, NetSeconds);
         ReconnectBo(s, 33);
         s.WaitUntil(37, "Bo's new connection has its start pose", _ => _bo.Connection!.StartPose is not null, NetSeconds)
-            .Check(37, "Bo is back dead at his body's pose with 2 revives left", _ => _bo.Connection!.StartPose is { Dead: true, RevivesLeft: 2 } start
+            .Check(37, "Bo is back dead at his body's pose with 2 revives left", _ => _bo.Connection!.StartPose is { Life: StartLife.Dead, RevivesLeft: 2 } start
                 && At(start.Pose).DistanceTo(OnFloor) < 0.01f && Math.Abs(start.Pose.Yaw - OnFloorYaw) < 0.001f);
 
-        WaitRoutine(s, 38, () => $"dungeon_routine {InstanceId} send_back {_bo.Character}", r => r == "ok sent", "ask the dungeon to send Bo back");
-        s.WaitUntil(38, "the dungeon sent Bo back: returned to town", _ => _bo.Connection!.Goodbye is { Reason: DisconnectReason.ReturnedToTown }, NetSeconds);
-        AnaLeavesRun(s, 39);
-        WaitInstanceEnded(s, 42);
-        s.At(43, _ => _bo.Connection?.QueueFree(), "close Bo")
-            .End(44);
+        WaitDungeon(s, 38, () => $"place {_bo.Character} {F(OffFloor.X)} {F(OffFloor.Y)} {F(OffFloor.Z)} 0", r => r == "ok placed", "a routine moves Bo's held body off the floor");
+        WaitDungeon(s, 38, () => $"life {_bo.Character} out 0", r => r == "ok out 0", "a routine holds Bo out, no revive left");
+        s.At(39, _ => _bo.Connection!.Quit(), "Bo's game says goodbye")
+            .WaitUntil(39, "the dungeon dropped Bo a fourth time", _ => DropCount() == 4, NetSeconds);
+        ReconnectBo(s, 40);
+        s.WaitUntil(44, "Bo's new connection has its start pose", _ => _bo.Connection!.StartPose is not null, NetSeconds)
+            .Check(44, "Bo is back out at his body's pose off the floor, not moved to the entry", _ => _bo.Connection!.StartPose is { Life: StartLife.Out, RevivesLeft: 0 } start
+                && At(start.Pose).DistanceTo(OffFloor) < 0.01f)
+            .WaitUntil(44, "the dungeon logged it", _ => DungeonLogged($"player {_boDungeonId} comes back at its held pose (40, 0, 0), out, 0 revives left"), NetSeconds);
+
+        WaitRoutine(s, 45, () => $"dungeon_routine {InstanceId} send_back {_bo.Character}", r => r == "ok sent", "ask the dungeon to send Bo back");
+        s.WaitUntil(45, "the dungeon sent Bo back: returned to town", _ => _bo.Connection!.Goodbye is { Reason: DisconnectReason.ReturnedToTown }, NetSeconds);
+        AnaLeavesRun(s, 46);
+        WaitInstanceEnded(s, 49);
+        s.At(50, _ => _bo.Connection?.QueueFree(), "close Bo")
+            .End(51);
     }
 
     private int DropCount() => Server!.Lines.Count(l => l.Contains($"[dungeon {InstanceId}]", StringComparison.Ordinal)

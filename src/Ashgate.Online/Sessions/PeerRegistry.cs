@@ -41,13 +41,35 @@ public readonly record struct PeerExpiry(int PeerId, Disconnect? Goodbye, bool F
 /// </summary>
 public sealed class PeerRegistry
 {
-    private sealed class Peer(long connectedTick)
+    private sealed class Peer(long connectedTick, string? address)
     {
         public long ConnectedTick { get; } = connectedTick;
+        public string? Address { get; } = address;
         public PeerState State { get; private set; } = PeerState.Connecting;
         public long LeavingSinceTick { get; private set; }
+        public long WelcomedTick { get; private set; }
+        public bool JoinStarted { get; set; }
+        private long _windowStart;
+        private int _windowPackets;
 
-        public void Join() => State = PeerState.Joined;
+        public void Join(long tick)
+        {
+            State = PeerState.Joined;
+            WelcomedTick = tick;
+        }
+
+        /// <summary>Counts one packet in the current fixed window; false once the window holds <paramref name="max"/> already.</summary>
+        public bool TakePacket(long tick, int windowTicks, int max)
+        {
+            if (_windowPackets == 0 || tick - _windowStart >= windowTicks)
+            {
+                _windowStart = tick;
+                _windowPackets = 0;
+            }
+            if (_windowPackets >= max) return false;
+            _windowPackets++;
+            return true;
+        }
 
         public void Leave(long tick)
         {
@@ -83,9 +105,10 @@ public sealed class PeerRegistry
     /// <summary>
     /// A transport connection opened. Over the peer limit the peer is told and closed. An id of 1 or less (1 is the
     /// server's own) or one already held is refused and closed; a held id's old session is dropped with it (its state
-    /// in <see cref="PeerOutcome.Dropped"/>).
+    /// in <see cref="PeerOutcome.Dropped"/>). A peer whose <paramref name="address"/> already holds
+    /// <see cref="OnlineLimits.MaxPeersPerAddress"/> peers is told the server is full and closed; a null address (unknown) isn't counted.
     /// </summary>
-    public PeerOutcome Connect(int peerId, long tick)
+    public PeerOutcome Connect(int peerId, long tick, string? address = null)
     {
         if (peerId <= 1 || _peers.ContainsKey(peerId))
         {
@@ -98,8 +121,33 @@ public sealed class PeerRegistry
             _log.Report(RefusalReason.PeerLimit, peerId, tick);
             return new PeerOutcome(null, new Disconnect(DisconnectReason.ServerFull, ""), true, RefusalReason.PeerLimit);
         }
-        _peers[peerId] = new Peer(tick);
+        if (address is not null && PeersAt(address) >= _limits.MaxPeersPerAddress)
+        {
+            _log.Report(RefusalReason.AddressLimit, peerId, tick);
+            return new PeerOutcome(null, new Disconnect(DisconnectReason.ServerFull, ""), true, RefusalReason.AddressLimit);
+        }
+        _peers[peerId] = new Peer(tick, address);
         return PeerOutcome.None;
+    }
+
+    /// <summary>Peers held from <paramref name="address"/>, in any state.</summary>
+    public int PeersAt(string address)
+    {
+        var count = 0;
+        foreach (var peer in _peers.Values)
+            if (string.Equals(peer.Address, address, StringComparison.Ordinal)) count++;
+        return count;
+    }
+
+    /// <summary>
+    /// The game took a join from this welcomed peer (to the town or a dungeon), so the join deadline no longer applies to it.
+    /// False for a peer not held or not welcomed.
+    /// </summary>
+    public bool StartJoin(int peerId)
+    {
+        if (!_peers.TryGetValue(peerId, out var peer) || peer.State != PeerState.Joined) return false;
+        peer.JoinStarted = true;
+        return true;
     }
 
     /// <summary>The transport dropped the connection. Returns the peer's state before, or null if it wasn't held (already forgotten).</summary>
@@ -144,6 +192,8 @@ public sealed class PeerRegistry
     {
         if (!_peers.TryGetValue(peerId, out var peer)) return Refuse(RefusalReason.UnexpectedMessage, peerId, tick);
         if (peer.State == PeerState.Leaving) return PeerOutcome.None;
+        // Before anything is read, so a flood costs one count per packet.
+        if (!peer.TakePacket(tick, _limits.PacketWindowTicks, _limits.MaxPacketsPerWindow)) return Refuse(RefusalReason.PacketRate, peerId, tick);
         // Checked on the kind byte before decoding, so even a malformed server-only kind counts as unexpected.
         var type = packet.Length > 0 ? _catalog.Find(packet.Span[0]) : null;
         if (type is { ClientMaySend: false }) return Refuse(RefusalReason.UnexpectedMessage, peerId, tick);
@@ -172,7 +222,7 @@ public sealed class PeerRegistry
                 _log.Report(reason, peerId, tick);
                 return new PeerOutcome(null, refused, true, reason);
             }
-            peer.Join();
+            peer.Join(tick);
             return new PeerOutcome(null, new Welcome(peerId, Math.Max(tick, 0)), false, null);
         }
         return message switch
@@ -184,7 +234,8 @@ public sealed class PeerRegistry
     }
 
     /// <summary>
-    /// Connecting peers past the handshake timeout start leaving with a goodbye; leaving peers past the leaving
+    /// Connecting peers past the handshake timeout, and welcomed peers that sent no join (<see cref="StartJoin"/>) within the
+    /// join deadline, start leaving with a goodbye; leaving peers past the leaving
     /// timeout are forgotten (their slot is free again) and must be force-closed.
     /// </summary>
     public IReadOnlyList<PeerExpiry> Expire(long tick)
@@ -196,6 +247,13 @@ public sealed class PeerRegistry
             {
                 peer.Leave(tick);
                 _log.Report(RefusalReason.HandshakeTimeout, id, tick);
+                (expired ??= []).Add(new PeerExpiry(id, new Disconnect(DisconnectReason.HandshakeTimeout, ""), false));
+            }
+            else if (peer.State == PeerState.Joined && !peer.JoinStarted && tick - peer.WelcomedTick >= _limits.JoinDeadlineTicks)
+            {
+                // The handshake's own goodbye: to the player it reads the same ("didn't hear from the game in time").
+                peer.Leave(tick);
+                _log.Report(RefusalReason.JoinTimeout, id, tick);
                 (expired ??= []).Add(new PeerExpiry(id, new Disconnect(DisconnectReason.HandshakeTimeout, ""), false));
             }
             else if (peer.State == PeerState.Leaving && tick - peer.LeavingSinceTick >= _limits.LeavingTimeoutTicks)

@@ -33,6 +33,7 @@ public static class ControlLink
         new MessageType(MessageKind.DungeonPartyCommand, DungeonPartyCommand.MaxBytes, MessageDirection.ClientToServer, DungeonPartyCommand.Read),
         new MessageType(MessageKind.DungeonSystemLine, DungeonSystemLine.MaxBytes, MessageDirection.ServerToClient, DungeonSystemLine.Read),
         new MessageType(MessageKind.IdRangeRequest, IdRangeRequest.MaxBytes, MessageDirection.ClientToServer, IdRangeRequest.Read),
+        new MessageType(MessageKind.PlayerConnection, PlayerConnection.MaxBytes, MessageDirection.ClientToServer, PlayerConnection.Read),
         new MessageType(MessageKind.LinkRelink, LinkRelink.MaxBytes, MessageDirection.ClientToServer, LinkRelink.Read),
         new MessageType(MessageKind.LinkRelinked, LinkRelinked.MaxBytes, MessageDirection.ServerToClient, LinkRelinked.Read),
     ]);
@@ -348,6 +349,26 @@ public sealed record PlayerLeft(Guid CharacterId, LeaveReason Reason) : IMessage
 
     public static IMessage? Read(PacketReader r) =>
         LinkWire.Guid(r, out var c) && r.Enum8<LeaveReason>(out var reason) ? new PlayerLeft(c, reason) : null;
+}
+
+/// <summary>
+/// A player's connection to the dungeon ended (<see cref="Connected"/> false: it is dropped and held for its reconnect window) or a
+/// fresh join took it back within the window (true). Its party marks it; a window that ends comes as <see cref="PlayerLeft"/>.
+/// </summary>
+public sealed record PlayerConnection(Guid CharacterId, bool Connected) : IMessage
+{
+    public const int MaxBytes = 1 + LinkWire.GuidBytes + 1;
+
+    public MessageKind Kind => MessageKind.PlayerConnection;
+
+    public void Write(PacketWriter w)
+    {
+        LinkWire.Guid(w, CharacterId);
+        LinkWire.Bool(w, Connected);
+    }
+
+    public static IMessage? Read(PacketReader r) =>
+        LinkWire.Guid(r, out var c) && LinkWire.Bool(r, out var connected) ? new PlayerConnection(c, connected) : null;
 }
 
 /// <summary>Frozen: these values never change meaning.</summary>

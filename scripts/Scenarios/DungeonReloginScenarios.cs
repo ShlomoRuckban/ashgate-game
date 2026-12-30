@@ -13,8 +13,8 @@ using Godot;
 namespace Ashgate.Scenarios;
 
 /// <summary>
-/// The game killed in a dungeon and a new one logging in within the window (until M8.5d2's reconnect window, the time the dungeon
-/// still holds the dropped connection): a connection joins the dungeon with Ana's token and then goes silent, sending and
+/// The game killed in a dungeon and a new one logging in within the window (the dungeon holds a dropped player for its reconnect
+/// window; here the dead connection may not even be dropped yet): a connection joins the dungeon with Ana's token and then goes silent, sending and
 /// acknowledging nothing, as a killed process's does (closing the transport would send ENet's disconnect). Ana's game, still in town with the handoff it didn't follow, goes back to the login
 /// screen and enters the world again as Ana. The town routes that join back to the dungeon with a fresh token instead of
 /// answering it, the game follows it from the login screen, and the dungeon takes Ana over from the dead connection with her

@@ -143,7 +143,7 @@ public static class WorldEntry
         tree.Root.AddChild(scene);
         tree.CurrentScene = scene;
         old?.QueueFree();
-        Legs.Entered((long)Engine.GetPhysicsFrames());
+        Legs.Entered(Ashgate.World.WorldClock.Tick);
         GD.Print($"{Tag} entered the {(dungeon ? "dungeon" : "town")} as {joined.CharacterName} (player {playerId}, level {skills.Level}, {items.Bag.Count} bag items)");
         return true;
     }

@@ -194,7 +194,7 @@ public partial class WorldTravel : CanvasLayer
     private static bool TakeLeg(SceneTree tree)
     {
         var settleMs = WorldEntry.Connection(tree)?.TravelSettleMs ?? Hosting.ClientConfig.DefaultTravelSettleMs;
-        return WorldEntry.Legs.TryLeg((long)Engine.GetPhysicsFrames(), (long)settleMs * Engine.PhysicsTicksPerSecond / 1000);
+        return WorldEntry.Legs.TryLeg(Ashgate.World.WorldClock.Tick, (long)settleMs * Engine.PhysicsTicksPerSecond / 1000);
     }
 
     private bool SendJoin(ClientConnection connection)

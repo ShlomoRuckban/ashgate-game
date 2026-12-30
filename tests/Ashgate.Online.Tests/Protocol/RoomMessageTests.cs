@@ -32,6 +32,7 @@ public class RoomMessageTests
         new EnemySnapshotMessage(0, 0, List(RoomSamples.Grunt with { Z = -Far })),
         new EnemySnapshotMessage(0, 0, List(RoomSamples.Grunt with { State = (TargetState)99 })),
         new EnemySnapshotMessage(0, 0, List(RoomSamples.Grunt with { Phase = (BrainPhase)99 })),
+        new EnemySnapshotMessage(0, 0, List(RoomSamples.Grunt with { Hp = -1 })),
         new TelegraphStartedMessage(0, 0, 0, 1, "slam", List(RoomSamples.Slam)),
         new TelegraphStartedMessage(1, 0, 0, 1, "slam", ValueList<TelegraphPlacement>.Empty),
         new TelegraphStartedMessage(1, 0, 0, 1, "", List(RoomSamples.Slam)),
@@ -92,6 +93,17 @@ public class RoomMessageTests
         // The second entry's id (two bytes) after the header and the first entry.
         packet[1 + 8 + 1 + 1 + EnemyEntry.Bytes] = 1;
         Assert.Equal(RefusalReason.OutOfRange, MessageCodec.Decode(packet).Refusal);
+    }
+
+    [Fact]
+    public void A_decoded_snapshot_with_a_negative_hp_is_out_of_range_and_the_largest_hp_reads_back()
+    {
+        var packet = Encode(new EnemySnapshotMessage(5, 1, List(RoomSamples.Grunt)));
+        // The entry's HP is its last 4 bytes, little-endian: set the sign bit.
+        packet[^1] = 0x80;
+        Assert.Equal(RefusalReason.OutOfRange, MessageCodec.Decode(packet).Refusal);
+        var largest = new EnemySnapshotMessage(5, 1, List(RoomSamples.Grunt with { Hp = int.MaxValue }));
+        Assert.Equal(largest, MessageCodec.Decode(Encode(largest)).Message);
     }
 
     [Fact]

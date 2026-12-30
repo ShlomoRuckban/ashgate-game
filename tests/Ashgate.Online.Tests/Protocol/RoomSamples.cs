@@ -8,7 +8,7 @@ namespace Ashgate.Online.Tests.Protocol;
 /// <summary>Room and enemy messages for the codec tests: ordinary ones and the largest of each kind.</summary>
 internal static class RoomSamples
 {
-    public static readonly EnemyEntry Grunt = new(1, 2.5f, 0f, 14f, -1.2f, TargetState.Standing, BrainPhase.Chase);
+    public static readonly EnemyEntry Grunt = new(1, 2.5f, 0f, 14f, -1.2f, TargetState.Standing, BrainPhase.Chase, 100);
 
     public static readonly TelegraphPlacement Slam = new(0, 1f, 12f, 0.5f, 0f);
 
@@ -21,7 +21,7 @@ internal static class RoomSamples
         new RoomStateMessage(1200, 3, RoomPhase.Cleared, 3, true, true),
         new EnemySpawnedMessage(901, 3, 1, "grunt", 2.5f, 0f, 14f, 3.1f),
         new EnemySnapshotMessage(0, 0, ValueList<EnemyEntry>.Empty),
-        new EnemySnapshotMessage(960, 3, new ValueList<EnemyEntry>([Grunt, new EnemyEntry(2, -4f, 0.5f, 18f, 0f, TargetState.Airborne, BrainPhase.Interrupted)])),
+        new EnemySnapshotMessage(960, 3, new ValueList<EnemyEntry>([Grunt, new EnemyEntry(2, -4f, 0.5f, 18f, 0f, TargetState.Airborne, BrainPhase.Interrupted, 0)])),
         new TelegraphStartedMessage(1, 970, 3, 2, "slam", new ValueList<TelegraphPlacement>([Slam])),
         new TelegraphStartedMessage(7, 980, 4, 9, "sweep", new ValueList<TelegraphPlacement>([Slam, new TelegraphPlacement(2, -3f, 20f, -0.4f, 1.5f)])),
         new TelegraphEndedMessage(1, 1000, false),

@@ -162,12 +162,114 @@ public class RoomMembershipTests
     }
 
     [Fact]
-    public void A_second_join_of_a_known_player_changes_nothing()
+    public void A_join_of_a_dropped_player_is_its_reconnect_so_it_counts_again_and_is_kept_inside_the_sealed_room()
+    {
+        var m = Members(A, B);
+        m.Report(A, In(1));
+        m.Report(B, CorridorAfter(0));
+        m.Dropped(B);
+        m.Seal(1);
+        Assert.Equal(new RoomMove(B, EntryOf(1), 1, RoomMoveReason.OutsideSealedRoom), m.Join(B, CorridorAfter(0)));
+        Assert.True(m.Counts(B));
+        // Its reports are taken again: one outside is moved back.
+        Assert.Null(m.Report(B, EntryOf(1)));
+        Assert.Equal(RoomMoveReason.OutsideSealedRoom, m.Report(B, CorridorAfter(0))?.Reason);
+    }
+
+    [Fact]
+    public void A_join_of_a_known_player_with_no_floor_and_no_party_room_goes_to_the_dungeons_entry()
     {
         var m = Members(A);
+        m.Report(A, Pose(2));
+        m.Dropped(A);
+        Assert.Equal(new RoomMove(A, DungeonEntry, null, RoomMoveReason.NoFloor), m.Join(A, Pose(2), hasFloor: false));
+    }
+
+    // Entry spots.
+
+    [Fact]
+    public void A_seal_gives_each_moved_player_its_own_spot_inside_the_room()
+    {
+        var m = Members(A, B, C, 4);
+        m.Report(A, EntryOf(1));
+        var moves = m.Seal(1);
+        Assert.Equal([B, C, 4], moves.Select(move => move.PlayerId));
+        var room = m.Layout.Rooms[1];
+        PresencePose[] spots = [EntryOf(1), .. moves.Select(move => move.To)];
+        foreach (var spot in spots) Assert.True(room.Bounds.Contains(spot));
+        for (var i = 0; i < spots.Length; i++)
+            for (var j = i + 1; j < spots.Length; j++)
+                Assert.True(MathF.Abs(spots[i].X - spots[j].X) >= m.Spots.Spacing - 1e-4f, $"spots {i} and {j} too close");
+        // Spot 0 (the entry) is A's, so the others take the next: right, left, two to the right.
+        Assert.Equal([1f, -1f, 2f], moves.Select(move => move.To.X));
+        foreach (var move in moves) Assert.Null(m.Report(move.PlayerId, move.To));
+    }
+
+    [Fact]
+    public void Spots_outside_the_bounds_are_skipped_and_with_every_spot_taken_the_entry_is_used()
+    {
+        var narrow = new RoomPlace(new RoomBox(new Vector3(0, 0, 10), new Vector3(1.2f, 3, 5), 0), Pose(6, PoseState.Idle));
+        var m = new RoomMembership(Layout(narrow));
+        foreach (var id in new long[] { A, B, C, 4 }) m.Join(id, DungeonEntry);
+        m.Report(A, Pose(12));
+        var moves = m.Seal(0);
+        Assert.Equal([0f, 1f, -1f], moves.Select(move => move.To.X));
+        Assert.Equal(Pose(6, PoseState.Idle), m.Join(5, DungeonEntry)?.To);
+    }
+
+    [Fact]
+    public void Spots_run_along_the_entrys_right()
+    {
+        var turned = new RoomPlace(new RoomBox(new Vector3(0, 0, 10), new Vector3(5, 3, 5), 0), new PresencePose(0, 0, 10, MathF.PI / 2, PoseState.Idle, PoseFlags.None));
+        var m = new RoomMembership(Layout(turned));
+        m.Join(A, DungeonEntry);
+        m.Join(B, DungeonEntry);
+        var moves = m.Seal(0);
+        // Facing yaw pi/2, the right is -Z.
+        Assert.Equal(10f, moves[0].To.Z, 3);
+        Assert.Equal(9f, moves[1].To.Z, 3);
+        Assert.Equal(0f, moves[1].To.X, 3);
+    }
+
+    [Fact]
+    public void A_move_to_the_dungeons_entry_clears_the_own_room_so_a_partner_is_not_sent_to_the_old_one()
+    {
+        var m = Members(A, B);
         m.Report(A, In(1));
-        Assert.Null(m.Join(A, DungeonEntry));
-        Assert.True(m.CountedInside(A, 1));
+        m.Report(B, In(2));
+        m.Dropped(A);
+        m.Dropped(B);
+        Assert.Equal(new RoomMove(B, DungeonEntry, null, RoomMoveReason.NoFloor), m.Reconnect(B, In(2), hasFloor: false));
+        Assert.Null(m.OwnRoom(B));
+        // B stands at the start now, so A in room 1 is not behind any party room.
+        Assert.Null(m.Reconnect(A, In(1), hasFloor: true));
+    }
+
+    [Fact]
+    public void A_reconnect_with_a_sealed_room_of_no_valid_bounds_is_never_moved_into_it()
+    {
+        var layout = DungeonLayout.Create([new RoomPlace(new RoomBox(Vector3.Zero, Vector3.Zero, 0), Pose(1))], DungeonEntry, out _);
+        var m = new RoomMembership(layout);
+        m.Join(A, Pose(1));
+        m.Join(B, Pose(2));
+        m.Seal(0);
+        m.Dropped(B);
+        Assert.Null(m.Reconnect(B, Pose(2), hasFloor: true));
+        m.Dropped(B);
+        Assert.Equal(new RoomMove(B, DungeonEntry, null, RoomMoveReason.NoFloor), m.Reconnect(B, Pose(2), hasFloor: false));
+    }
+
+    [Fact]
+    public void Bad_entry_spot_values_fall_back_to_their_defaults()
+    {
+        var m = new RoomMembership(Layout(), new EntrySpots { Spacing = float.NaN, Count = 0 });
+        Assert.Equal(2, m.Problems.Count);
+        Assert.Equal(EntrySpots.DefaultSpacing, m.Spots.Spacing);
+        Assert.Equal(EntrySpots.DefaultCount, m.Spots.Count);
+        new EntrySpots { Spacing = 0.1f }.Sanitized(out var low);
+        Assert.Single(low);
+        Assert.Empty(new RoomMembership(Layout()).Problems);
+        Assert.Equal([0f, 2f, -2f, 4f, -4f], Enumerable.Range(0, 5).Select(i => new EntrySpots { Spacing = 2f }.Offset(i)));
     }
 
     [Fact]

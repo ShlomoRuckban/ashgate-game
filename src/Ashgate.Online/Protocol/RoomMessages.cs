@@ -118,18 +118,21 @@ public sealed record EnemySpawnedMessage(long ServerTick, int Room, int EnemyId,
     }
 }
 
-/// <summary>One enemy in a snapshot: its room id, where it is, its facing, its reaction state and its brain's phase.</summary>
-public readonly record struct EnemyEntry(int EnemyId, float X, float Y, float Z, float Yaw, TargetState State, BrainPhase Phase)
+/// <summary>
+/// One enemy in a snapshot: its room id, where it is, its facing, its reaction state, its brain's phase and its current HP (its
+/// maximum comes from its kind's data), so a client that joins or reconnects mid-room shows each enemy's HP from its first snapshot.
+/// </summary>
+public readonly record struct EnemyEntry(int EnemyId, float X, float Y, float Z, float Yaw, TargetState State, BrainPhase Phase, int Hp)
 {
-    public const int Bytes = 2 + RoomWire.SpotBytes + 1 + 1;
+    public const int Bytes = 2 + RoomWire.SpotBytes + 1 + 1 + 4;
 
     internal bool IsInRange => EnemyId is >= 1 and <= RoomWire.MaxEnemyId && RoomWire.SpotInRange(X, Y, Z, Yaw)
-        && RoomWire.Defined(State) && RoomWire.Defined(Phase);
+        && RoomWire.Defined(State) && RoomWire.Defined(Phase) && Hp >= 0;
 }
 
 /// <summary>
 /// Room <see cref="Room"/>'s living enemies as the server holds them at <see cref="ServerTick"/>, sent a few times a second; at
-/// most <see cref="MaxEnemies"/>, each id once.
+/// most <see cref="MaxEnemies"/>, each id once. Each entry is 24 bytes (the HP 4 of them), so a full snapshot is 779 bytes.
 /// </summary>
 public sealed record EnemySnapshotMessage(long ServerTick, int Room, ValueList<EnemyEntry> Enemies) : IMessage
 {
@@ -154,6 +157,7 @@ public sealed record EnemySnapshotMessage(long ServerTick, int Room, ValueList<E
             RoomWire.Spot(w, e.X, e.Y, e.Z, e.Yaw);
             w.U8((byte)Math.Clamp((int)e.State, 0, byte.MaxValue));
             w.U8((byte)Math.Clamp((int)e.Phase, 0, byte.MaxValue));
+            w.I32(e.Hp);
         }
     }
 
@@ -164,8 +168,9 @@ public sealed record EnemySnapshotMessage(long ServerTick, int Room, ValueList<E
         var enemies = new EnemyEntry[count];
         for (var i = 0; i < count; i++)
         {
-            if (!r.U16(out var id) || !RoomWire.Spot(r, out var x, out var y, out var z, out var yaw) || !r.U8(out var state) || !r.U8(out var phase)) return null;
-            enemies[i] = new EnemyEntry(id, x, y, z, yaw, (TargetState)state, (BrainPhase)phase);
+            if (!r.U16(out var id) || !RoomWire.Spot(r, out var x, out var y, out var z, out var yaw) || !r.U8(out var state) || !r.U8(out var phase)
+                || !r.I32(out var hp)) return null;
+            enemies[i] = new EnemyEntry(id, x, y, z, yaw, (TargetState)state, (BrainPhase)phase, hp);
         }
         var message = new EnemySnapshotMessage(tick, room, new ValueList<EnemyEntry>(enemies));
         if (!message.IsInRange) { r.Fail(RefusalReason.OutOfRange); return null; }
@@ -292,7 +297,7 @@ public sealed record EnemyProjectileMessage(uint ProjectileId, long ServerTick, 
     }
 }
 
-/// <summary>Enemy <see cref="EnemyId"/> of room <see cref="Room"/> died on <see cref="ServerTick"/> (named by room and id, M4.4a); sent once.</summary>
+/// <summary>Enemy <see cref="EnemyId"/> of room <see cref="Room"/> died on <see cref="ServerTick"/> (named by room and id, since enemy ids are unique only within their room); sent once.</summary>
 public sealed record EnemyDiedMessage(long ServerTick, int Room, int EnemyId) : IMessage
 {
     public const int MaxBytes = 1 + 8 + 1 + 2;

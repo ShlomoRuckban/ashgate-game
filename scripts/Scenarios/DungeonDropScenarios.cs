@@ -200,7 +200,7 @@ public sealed class DungeonDropWindowEndedScenario : DungeonDropScenario
 /// through the town, which takes part of his window, then says goodbye again: the second drop gets only what was left of it. Ana's
 /// game then goes silent too. With both roster players dropped the dungeon reports the run paused; Bo's shorter window ends first
 /// and the run waits on, and when Ana's, the last, ends the run fails and the town hears it. The dungeon saves both and exits
-/// cleanly; Ana's game, reading again, is back on the login screen.
+/// cleanly; Ana's game, reading again, finds its connection lost and goes back to town on its own, where the town reads her.
 /// </summary>
 public sealed class DungeonBothDroppedPausedScenario : DungeonDropScenario
 {
@@ -246,7 +246,7 @@ public sealed class DungeonBothDroppedPausedScenario : DungeonDropScenario
                 && Server.Lines.Any(l => l.Contains($"instance {InstanceId} (", StringComparison.Ordinal) && l.Contains("run ended (Failed)", StringComparison.Ordinal)), NetSeconds);
         WaitInstanceEnded(s, 28);
         s.At(29, ctx => Connection(ctx).HoldForTest = false, "Ana's game reads again")
-            .WaitUntil(29, "her game is back on the login screen", ctx => CurrentScreen(ctx) is not null && !WorldEntry.InDungeon, NetSeconds)
+            .WaitUntil(29, "her game went back to town on its own", BackInTown, BootSeconds)
             .At(30, _ => _bo.Connection?.QueueFree(), "close Bo")
             .End(31);
     }

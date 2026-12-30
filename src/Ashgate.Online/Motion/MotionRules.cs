@@ -14,7 +14,7 @@ public static class MotionRules
 
     /// <summary>
     /// Judges a move from <paramref name="from"/> to <paramref name="to"/> over <paramref name="ticks"/> own ticks: horizontally at most
-    /// <paramref name="horizontalCap"/> and vertically at most the vertical cap, each times the slack, for that time, plus up to
+    /// <paramref name="horizontalCap"/> and vertically at most the upward or the downward cap, each times the slack, for that time, plus up to
     /// <paramref name="slack"/> metres (none without time); never further than the teleport distance on either axis group.
     /// </summary>
     public static MoveCheck CheckMove(PresencePose from, PresencePose to, int ticks, float horizontalCap, MotionTuning t, float slack)
@@ -24,9 +24,10 @@ public static class MotionRules
         var dx = to.X - from.X;
         var dz = to.Z - from.Z;
         var horizontal = MathF.Sqrt(dx * dx + dz * dz);
-        var vertical = MathF.Abs(to.Y - from.Y);
+        var dy = to.Y - from.Y;
+        var vertical = MathF.Abs(dy);
         var capH = horizontalCap * t.SpeedSlack * seconds;
-        var capV = t.VerticalSpeedCap * t.SpeedSlack * seconds;
+        var capV = (dy > 0 ? t.UpwardSpeedCap : t.VerticalSpeedCap) * t.SpeedSlack * seconds;
         var slackUsed = Math.Clamp(Math.Max(horizontal - capH, vertical - capV), 0, slackDistance);
         var teleport = horizontal > t.TeleportDistance || vertical > t.TeleportDistance;
         if (horizontal > capH + slackDistance) return new MoveCheck(true, teleport, horizontal, capH + slackDistance, slackUsed);

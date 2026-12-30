@@ -37,7 +37,7 @@ public enum ForcedStep
     /// <summary>Unacknowledged past the limit: sent again with the same id and pose.</summary>
     Resend,
 
-    /// <summary>Unacknowledged after the re-send cap: drop the player as a dead connection.</summary>
+    /// <summary>Unacknowledged after the re-send cap: drop the player as a dead connection (once; its ids stay for its reconnect).</summary>
     Drop,
 }
 
@@ -72,6 +72,9 @@ public sealed class ForcedStates
     /// <summary>Re-sends of the latest forced state so far.</summary>
     public int Resends { get; private set; }
 
+    /// <summary>The player was dropped for the latest forced state; nothing more is due until it joins again or a new one is sent.</summary>
+    public bool Dropped { get; private set; }
+
     /// <summary>
     /// A new forced state to <paramref name="pose"/> sent on <paramref name="serverTick"/>, cancelling the client's actions of the
     /// last <paramref name="roundTripTicks"/> (at most the view-lag cap).
@@ -84,6 +87,7 @@ public sealed class ForcedStates
         Pending = true;
         AcknowledgedTick = null;
         Resends = 0;
+        Dropped = false;
         _firstSentTick = _lastSentTick = serverTick;
         return Latest;
     }
@@ -109,15 +113,20 @@ public sealed class ForcedStates
     public uint Welcomed(long serverTick)
     {
         if (Pending) Acknowledge(serverTick);
+        Dropped = false;
         return LatestId;
     }
 
     /// <summary>The re-send or drop due on <paramref name="serverTick"/>, if any.</summary>
     public ForcedStep Step(long serverTick)
     {
-        if (!Pending || serverTick - _lastSentTick < _tuning.ForcedAckLimitTicks) return ForcedStep.None;
+        if (!Pending || Dropped || serverTick - _lastSentTick < _tuning.ForcedAckLimitTicks) return ForcedStep.None;
         _lastSentTick = serverTick;
-        if (Resends >= _tuning.ForcedResendCap) return ForcedStep.Drop;
+        if (Resends >= _tuning.ForcedResendCap)
+        {
+            Dropped = true;
+            return ForcedStep.Drop;
+        }
         Resends++;
         return ForcedStep.Resend;
     }

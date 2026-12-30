@@ -163,8 +163,10 @@ public sealed record PlayerReportMessage(
 
 /// <summary>
 /// The server moves a player's owner to <see cref="Pose"/> (a report broke a limit, or the server moved it), numbered by
-/// <see cref="Id"/> (from 1, per player per run; a re-send keeps its id and pose). The client applies it at once, cancels
-/// the actions it started from own tick <see cref="CancelFromTick"/> on, and names the id in its reports from then on.
+/// <see cref="Id"/> (from 1, per player per run; a re-send keeps its id and pose). The client applies it at once: it ends every
+/// action that is running (a dodge, an attack, a skill, whenever it started) and stands at the pose with no velocity, takes back
+/// the actions it started from own tick <see cref="CancelFromTick"/> on (the server refuses them), and names the id in its
+/// reports from then on. The server judges the next report from that pose with no action running.
 /// </summary>
 public sealed record ForcedStateMessage(uint Id, long ServerTick, long CancelFromTick, PresencePose Pose) : IMessage
 {

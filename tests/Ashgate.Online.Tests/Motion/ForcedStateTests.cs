@@ -63,6 +63,23 @@ public class ForcedStateTests
         Assert.Equal(bot.Server + (Tuning.ForcedResendCap + 1) * Tuning.ForcedAckLimitTicks, dropped);
         Assert.Equal(Tuning.ForcedResendCap, _log.Count(l => l.Contains(DungeonMotion.ResendLine)));
         Assert.Single(_log, l => l.Contains(DungeonMotion.DropLine));
+
+        // The drop comes once: no more re-sends, drops or lines while the player is away, and its record stays.
+        for (var t = dropped!.Value + 1; t <= dropped.Value + 10 * Tuning.ForcedAckLimitTicks; t++)
+        {
+            var step = motion.Step(t);
+            Assert.Empty(step.Sends);
+            Assert.Empty(step.Drops);
+        }
+        Assert.Single(_log, l => l.Contains(DungeonMotion.DropLine));
+        Assert.True(motion.ForcedOf(bot.Id)!.Dropped);
+
+        // Its reconnect inside the window gets the same id in its welcome, and the next forced state goes on from it.
+        bot.Server = dropped.Value + 300;
+        bot.Own = bot.Server;
+        Assert.Equal(forced.Id, bot.Join());
+        Assert.False(motion.ForcedOf(bot.Id)!.Dropped);
+        Assert.Equal(forced.Id + 1, motion.Force(bot.Id, MotionBot.Pose(0), bot.Server, "test")!.Id);
     }
 
     [Fact]
@@ -223,5 +240,69 @@ public class ForcedStateTests
         Assert.Equal(bot.Server - 6, motion.Force(bot.Id, MotionBot.Pose(0), bot.Server, "test")!.CancelFromTick);
         motion.SetRoundTrip(bot.Id, 500);
         Assert.Equal(bot.Server - Tuning.ViewLagCapTicks, motion.Force(bot.Id, MotionBot.Pose(0), bot.Server, "test")!.CancelFromTick);
+    }
+
+    [Fact]
+    public void The_acknowledging_report_is_judged_over_the_ticks_since_the_forced_state_went_out()
+    {
+        var (_, bot, forced) = Broken();
+        bot.Apply(forced);
+        // One server tick after the forced state, a report that moved 30 ticks' walk is over what one tick allows.
+        Assert.Equal(MotionLimit.Speed, bot.Step(30 * 0.1f).Broken);
+
+        var (_, late, lateForced) = Broken();
+        for (var i = 0; i < 9; i++) late.Step(0.1f);
+        late.Apply(lateForced);
+        Assert.Equal(MotionOutcome.Taken, late.Step(10 * 0.1f).Outcome);
+    }
+
+    [Fact]
+    public void A_forced_state_keeps_the_clock_bank()
+    {
+        var motion = Motion();
+        var bot = new MotionBot(motion);
+        bot.Join();
+        for (var i = 0; i < 60; i++) bot.Step(0.1f);
+        // Two reports a server tick drain the bank (each is judged over at least one tick), then one breaks the speed cap.
+        for (var i = 0; i < 80; i++) Assert.Equal(MotionOutcome.Taken, bot.Step(0.1f, serverTicks: i % 2).Outcome);
+        var forced = bot.Step(5f).Forced!;
+        bot.Apply(forced);
+        Assert.Equal(MotionOutcome.Taken, bot.Step(0.1f).Outcome);
+        // The drained bank is still drained: a burst of 30 reports on one server tick breaks the clock's rate.
+        MotionResult? burst = null;
+        for (var i = 0; i < 30 && burst is not { Outcome: MotionOutcome.Forced }; i++) burst = bot.Step(0.1f, serverTicks: 0);
+        Assert.Equal(MotionLimit.OwnTickRate, burst!.Broken);
+    }
+
+    [Fact]
+    public void A_start_in_a_breaking_report_is_judged_once_and_the_forced_state_ends_every_action()
+    {
+        var (motion, bot, forced) = Broken();
+        bot.Apply(forced);
+        bot.Step(0);
+        // A dodge start with no press breaks the limit. Its report arrives 3 server ticks on, and with no round trip measured
+        // the cancel window starts after the start, so the window doesn't refuse it.
+        motion.SetRoundTrip(bot.Id, 0);
+        var noPress = bot.Step(0, MotorKind.Dodge, serverTicks: 3, start: StartKind.Dodge);
+        Assert.Equal(MotionLimit.DodgeWithoutPress, noPress.Broken);
+        bot.Apply(noPress.Forced!);
+        // The acknowledging report still repeats that start with its redundant frames: seen, not judged again.
+        var ack = bot.Step(0);
+        Assert.Equal(MotionOutcome.Taken, ack.Outcome);
+        Assert.Empty(ack.Starts);
+        Assert.Empty(ack.RefusedStarts);
+
+        // A dodge running when a forced state comes is ended: a new dodge right after the acknowledgement isn't too soon.
+        var (dodging, dodger, _) = Broken();
+        var first = dodging.ForcedOf(dodger.Id)!.Latest!;
+        dodger.Apply(first);
+        dodger.Step(0);
+        dodger.Step(0, presses: [CommandKind.Dodge]);
+        dodger.Step(0, MotorKind.Dodge, start: StartKind.Dodge);
+        var moved = dodging.Force(dodger.Id, MotionBot.Pose(dodger.X), dodger.Server, "room sealed")!;
+        dodger.Apply(moved);
+        dodger.Step(0);
+        dodger.Step(0, presses: [CommandKind.Dodge]);
+        Assert.Equal(MotionOutcome.Taken, dodger.Step(0, MotorKind.Dodge, start: StartKind.Dodge).Outcome);
     }
 }

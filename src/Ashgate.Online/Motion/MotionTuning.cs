@@ -27,6 +27,12 @@ public sealed record MotionTuning
     /// <summary>A ping sample further than this from the estimate replaces it outright (a stall or a server restart), instead of easing in.</summary>
     public int ClockSnapTicks { get; init; } = 6;
 
+    /// <summary>
+    /// The client's own tick moves 1 per local tick; at most once per this many local ticks it moves 2 or holds, to slew toward
+    /// the estimate. It never goes back, and jumps forward only outside a dodge or an attack.
+    /// </summary>
+    public int ClockSlewIntervalTicks { get; init; } = 4;
+
     /// <summary>Own ticks a player gains per server tick (1 to 2): its own tick may run this much faster than the server's, no more.</summary>
     public float ClockRateLimit { get; init; } = 1.05f;
 
@@ -63,14 +69,29 @@ public sealed record MotionTuning
     /// <summary>A hovering skill moves at most at a run.</summary>
     public float HoverSpeedCap { get; init; } = 6f;
 
-    /// <summary>The longest knockback: 1.4 m in 10 ticks (the boss, the mid-boss).</summary>
+    /// <summary>
+    /// The longest knockback: 1.4 m in 10 ticks (the boss, the mid-boss). Unused until M8.6e sends hit events: a knockback
+    /// state is held to the walk cap until then.
+    /// </summary>
     public float KnockbackSpeedCap { get; init; } = 10f;
 
-    /// <summary>Knocked down, getting up or dead: the body barely moves.</summary>
-    public float OtherSpeedCap { get; init; } = 6f;
+    /// <summary>Knocked down, getting up or dead: the boss's knockdown push is 1.5 m in 12 ticks (7.5 m/s).</summary>
+    public float OtherSpeedCap { get; init; } = 8f;
 
-    /// <summary>Vertical speed in any state: the 30 m/s fall cap.</summary>
+    /// <summary>Downward speed in any state: the 30 m/s fall cap.</summary>
     public float VerticalSpeedCap { get; init; } = 30f;
+
+    /// <summary>Upward speed in any state: a full jump's take-off, <c>MoveMath.JumpSpeed</c> of gravity 28 and 1.3 m (8.5 m/s).</summary>
+    public float UpwardSpeedCap { get; init; } = 9f;
+
+    /// <summary>
+    /// How fast a cap falls when the motor state changes to a slower one (m/s²): the ground's slower rate,
+    /// <c>MovementTuning.GroundAcceleration</c> (drawing the weapon mid-sprint eases 12 to 6 m/s at it).
+    /// </summary>
+    public float CapFallRate { get; init; } = 45f;
+
+    /// <summary>Own ticks a fast move carried into the air keeps its cap after the first take-off: a full jump's 33 with room for a drop.</summary>
+    public int MaxAirCarryTicks { get; init; } = 60;
 
     /// <summary>The caps are multiplied by this before a report is judged.</summary>
     public float SpeedSlack { get; init; } = 1.25f;
@@ -92,6 +113,15 @@ public sealed record MotionTuning
 
     /// <summary>The fewest own ticks between two attack or skill starts when the attack data doesn't name the earlier one.</summary>
     public int MinAttackSpacingTicks { get; init; } = 6;
+
+    /// <summary>Ticks of rounding an attack's or skill's spacing and duration get, like <see cref="DodgeSlackTicks"/> for the dodge.</summary>
+    public int AttackSlackTicks { get; init; } = 1;
+
+    /// <summary>
+    /// The own ticks after its start an attack or skill the action data doesn't know may hold its raised cap (attack, charge
+    /// run, launch, hover).
+    /// </summary>
+    public int FallbackActionTicks { get; init; } = 60;
 
     /// <summary>Server ticks a forced state waits for its acknowledgement before it is sent again: the view-lag cap plus 2.</summary>
     public int ForcedAckLimitTicks { get; init; } = 19;
@@ -148,6 +178,7 @@ public sealed record MotionTuning
             RedundantInputFrames = Ticks(RedundantInputFrames, 1, PlayerReportMessage.MaxFrames, d.RedundantInputFrames, nameof(RedundantInputFrames)),
             ClockSmoothing = smoothing,
             ClockSnapTicks = Ticks(ClockSnapTicks, 1, 600, d.ClockSnapTicks, nameof(ClockSnapTicks)),
+            ClockSlewIntervalTicks = Ticks(ClockSlewIntervalTicks, 1, 600, d.ClockSlewIntervalTicks, nameof(ClockSlewIntervalTicks)),
             ClockRateLimit = Between(ClockRateLimit, 1, 2, d.ClockRateLimit, nameof(ClockRateLimit)),
             ClockBankTicks = Ticks(ClockBankTicks, 1, 600, d.ClockBankTicks, nameof(ClockBankTicks)),
             FirstReportTicks = Ticks(FirstReportTicks, 1, 600, d.FirstReportTicks, nameof(FirstReportTicks)),
@@ -162,12 +193,17 @@ public sealed record MotionTuning
             KnockbackSpeedCap = Positive(KnockbackSpeedCap, d.KnockbackSpeedCap, nameof(KnockbackSpeedCap)),
             OtherSpeedCap = Positive(OtherSpeedCap, d.OtherSpeedCap, nameof(OtherSpeedCap)),
             VerticalSpeedCap = Positive(VerticalSpeedCap, d.VerticalSpeedCap, nameof(VerticalSpeedCap)),
+            UpwardSpeedCap = Positive(UpwardSpeedCap, d.UpwardSpeedCap, nameof(UpwardSpeedCap)),
+            CapFallRate = Positive(CapFallRate, d.CapFallRate, nameof(CapFallRate)),
+            MaxAirCarryTicks = Ticks(MaxAirCarryTicks, 0, 600, d.MaxAirCarryTicks, nameof(MaxAirCarryTicks)),
             SpeedSlack = Between(SpeedSlack, 1, 4, d.SpeedSlack, nameof(SpeedSlack)),
             SlackDistance = Between(SlackDistance, 0, 10, d.SlackDistance, nameof(SlackDistance)),
             LandingCarryTicks = Ticks(LandingCarryTicks, 0, 600, d.LandingCarryTicks, nameof(LandingCarryTicks)),
             TeleportDistance = Positive(TeleportDistance, d.TeleportDistance, nameof(TeleportDistance)),
             DodgeSlackTicks = Ticks(DodgeSlackTicks, 0, 60, d.DodgeSlackTicks, nameof(DodgeSlackTicks)),
             MinAttackSpacingTicks = Ticks(MinAttackSpacingTicks, 1, 600, d.MinAttackSpacingTicks, nameof(MinAttackSpacingTicks)),
+            AttackSlackTicks = Ticks(AttackSlackTicks, 0, 60, d.AttackSlackTicks, nameof(AttackSlackTicks)),
+            FallbackActionTicks = Ticks(FallbackActionTicks, 1, 600, d.FallbackActionTicks, nameof(FallbackActionTicks)),
             ForcedAckLimitTicks = Ticks(ForcedAckLimitTicks, 1, 600, d.ForcedAckLimitTicks, nameof(ForcedAckLimitTicks)),
             ForcedResendCap = Ticks(ForcedResendCap, 0, 100, d.ForcedResendCap, nameof(ForcedResendCap)),
             MinOneWayDelayTicks = Ticks(MinOneWayDelayTicks, 0, 60, d.MinOneWayDelayTicks, nameof(MinOneWayDelayTicks)),

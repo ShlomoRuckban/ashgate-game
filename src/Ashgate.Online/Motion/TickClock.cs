@@ -23,6 +23,9 @@ public static class TickClamp
 /// A ping sample is the server's reply tick plus half the round trip; the estimate eases toward each sample by
 /// <see cref="MotionTuning.ClockSmoothing"/>, or takes it whole when it is further than <see cref="MotionTuning.ClockSnapTicks"/>
 /// (a stall, a restart). Local ticks are the client's physics ticks; pings carry them as their sent tick.
+/// The client stamps its inputs and reports with <see cref="OwnTick"/>, which <see cref="Step"/> moves 1 per local tick and slews
+/// toward the estimate (<see cref="MotionTuning.ClockSlewIntervalTicks"/>): it never goes back, and jumps forward to the estimate
+/// only outside a dodge or an attack, whose lengths the server counts in own ticks.
 /// </summary>
 public sealed class ServerTickEstimate
 {
@@ -46,6 +49,8 @@ public sealed class ServerTickEstimate
     {
         _offset = null;
         _roundTrip = null;
+        // A new connection starts its own ticks afresh from the estimate.
+        _lastLocal = null;
         Take(serverTick - (double)localTick, snap: true);
     }
 
@@ -62,7 +67,49 @@ public sealed class ServerTickEstimate
     }
 
     /// <summary>The estimated server tick on local tick <paramref name="localTick"/> (the local tick itself before any sample).</summary>
-    public long OwnTick(long localTick) => Math.Max((long)Math.Round(localTick + (_offset ?? 0)), 0);
+    public long TargetTick(long localTick) => Math.Max((long)Math.Round(localTick + (_offset ?? 0)), 0);
+
+    /// <summary>The own tick of the last <see cref="Step"/> (0 before the first).</summary>
+    public long OwnTick { get; private set; }
+
+    /// <summary>Forward jumps of <see cref="OwnTick"/> to the estimate so far.</summary>
+    public int Jumps { get; private set; }
+
+    private long? _lastLocal;
+    private long _lastSlew;
+
+    /// <summary>
+    /// The own tick for local tick <paramref name="localTick"/>, called once per local tick: the last one plus the local ticks since,
+    /// with one tick more or less at most every <see cref="MotionTuning.ClockSlewIntervalTicks"/> while the estimate is a tick or more
+    /// away. Further than <see cref="MotionTuning.OwnTickToleranceTicks"/> behind it, it jumps to the estimate. While
+    /// <paramref name="timedAction"/> (a dodge, an attack or a skill is running) it neither slews nor jumps. Until the first
+    /// sample, and on the first step after a welcome, it is the estimate itself.
+    /// </summary>
+    public long Step(long localTick, bool timedAction)
+    {
+        if (!Ready || _lastLocal is not { } last)
+        {
+            OwnTick = TargetTick(localTick);
+            if (Ready) { _lastLocal = localTick; _lastSlew = localTick; }
+            return OwnTick;
+        }
+        var next = OwnTick + Math.Max(localTick - last, 0);
+        _lastLocal = Math.Max(localTick, last);
+        var error = localTick + _offset!.Value - next;
+        if (!timedAction && error > _tuning.OwnTickToleranceTicks)
+        {
+            next = TargetTick(localTick);
+            Jumps++;
+            _lastSlew = localTick;
+        }
+        else if (!timedAction && Math.Abs(error) >= 1 && localTick - _lastSlew >= _tuning.ClockSlewIntervalTicks && localTick > last)
+        {
+            next += error > 0 ? 1 : -1;
+            _lastSlew = localTick;
+        }
+        OwnTick = Math.Max(next, OwnTick);
+        return OwnTick;
+    }
 
     private void Take(double sample, bool snap)
     {

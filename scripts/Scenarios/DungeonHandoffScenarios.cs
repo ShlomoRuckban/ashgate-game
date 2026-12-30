@@ -184,6 +184,10 @@ public sealed class DungeonSoloHandoffScenario : DungeonHandoffScenario
     private Action<IMessage>? _tradeWatch;
     private uint _townReports;
     private Vector3 _stoppedAt;
+    private ulong _inDungeonMs;
+
+    /// <summary>Past the 120-tick join deadline (2 s at 60 ticks a second) with room for a slow tick.</summary>
+    private const ulong PastDeadlineMs = 3000;
 
     public override string Name => "dungeon_solo_handoff";
 
@@ -220,7 +224,12 @@ public sealed class DungeonSoloHandoffScenario : DungeonHandoffScenario
             .Check(14, "the rooms are quiet: no run started, none of them sealed or spawned, and no boss was prepared", ctx =>
                 ctx.Tree.CurrentScene is DungeonRun run && run.Run is null && run.Rooms.Count > 0
                 && run.Rooms.All(room => room.Quiet && !room.SpawnedEnemies.Any() && !room.BossesPrepared))
-            .Check(14, "the hop kept the chat log: the town's line is still there", ChatKeptTownLine);
+            .Check(14, "the hop kept the chat log: the town's line is still there", ChatKeptTownLine)
+            .At(14, _ => _inDungeonMs = Time.GetTicksMsec(), "note when she got into the dungeon")
+            // Real time: the dungeon ticks at 60 a second, and only after the deadline can it be seen that the join stopped it.
+            .WaitUntil(14, "the dungeon's join deadline passed", _ => Time.GetTicksMsec() - _inDungeonMs >= PastDeadlineMs, NetSeconds)
+            .Check(14, "she is still connected to the dungeon, and it timed out no join", ctx =>
+                Connection(ctx).Status == ConnectionStatus.Connected && Server!.LineWith("refused JoinTimeout") is null);
         ConnectToTown(s, 15, "AnaEarly", c => _early = c);
         s.Check(16, "a join of her account is sent while she is in the dungeon", _ => _early!.SendJoin(FakeAccountService.TokenOf("ana"), Hero))
             .WaitUntil(16, "the town routes it back to the dungeon: its port and a fresh token, no join result", _ =>

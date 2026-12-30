@@ -472,7 +472,6 @@ public sealed class TownDungeons
             if (LinkOf(instance) is { } adoptedLink) AskToken(adoptedLink, instance, characterId);
             else if (instance.RelinkBy is not null)
             {
-                _tokenAsks[characterId] = _tokenAsks.GetValueOrDefault(characterId) + 1;
                 if (!_routesAfterRelink.TryGetValue(instance.Id, out var waiting)) _routesAfterRelink[instance.Id] = waiting = [];
                 waiting.Add(characterId);
                 Log($"{instance} hasn't relinked yet; character {characterId}'s join waits for it");
@@ -493,18 +492,14 @@ public sealed class TownDungeons
         Log($"{instance} is asked for a fresh token for character {characterId} (a join routed back to it)");
     }
 
-    // An adopted instance relinked: the joins that waited for it get their token asked for now (one ask each, already counted).
+    // An adopted instance relinked: each character whose joins waited for it gets one token asked for now, however many joins waited.
     private void OnRelinked(int link, DungeonInstance instance)
     {
         Log($"{instance} relinked; it holds {instance.Held.Count} character(s)");
         RecordHeld(instance);
         if (!_routesAfterRelink.Remove(instance.Id, out var waiting)) return;
         foreach (var character in waiting)
-        {
-            if (!instance.Holds(character)) continue;
-            _linkSends.Add((link, new TokenRequest(character)));
-            Log($"{instance} is asked for a fresh token for character {character} (a join routed back to it)");
-        }
+            if (instance.Holds(character)) AskToken(link, instance, character);
     }
 
     // Only the last request's answer is handed on: the older tokens stopped working when the newer ones were issued.

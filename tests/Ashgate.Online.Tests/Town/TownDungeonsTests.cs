@@ -1405,6 +1405,40 @@ public class TownDungeonsTests
     }
 
     [Fact]
+    public void Two_joins_waiting_for_a_relink_ask_for_one_token_and_its_answer_and_later_ones_route_the_join()
+    {
+        var path = TempRangeFile();
+        try
+        {
+            using var w = Restarted(path);
+            var hero = w.Heroes[0];
+            w.Town.Join(9, w.Tokens[0], hero);
+            w.Step();
+            w.Town.Join(10, w.Tokens[0], hero);
+            w.Step();
+
+            Relink(w, hero);
+            Assert.Single(w.LinkSends, s => s.Message is TokenRequest);
+            w.Packet(new TokenIssued(hero, Fresh('r')));
+            w.Step();
+            Assert.Equal((10, hero), (w.Town.Single<JoinRouted>().PeerId, w.Town.Single<JoinRouted>().CharacterId));
+
+            w.Town.Leave(10);
+            w.Town.Join(11, w.Tokens[0], hero);
+            w.Step();
+            w.Packet(new TokenIssued(hero, Fresh('s')));
+            w.Step();
+            Assert.Contains(w.Town.Events, e => e is JoinRouted { PeerId: 11 });
+            Assert.Equal(0, w.Town.ReadsOf(hero));
+            Assert.Empty(w.Errors);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public void A_join_for_a_character_the_relink_says_was_let_go_meanwhile_is_read_in_town()
     {
         var path = TempRangeFile();

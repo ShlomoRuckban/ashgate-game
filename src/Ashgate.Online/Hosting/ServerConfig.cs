@@ -114,8 +114,8 @@ public sealed record ServerConfig
     public int DungeonReconnectWindowTicks { get; init; } = Dungeon.DungeonPlayers.DefaultReconnectWindowTicks;
 
     /// <summary>
-    /// Whole metres below a returning player's held pose a dungeon looks for floor; with none that far down it comes back at the
-    /// dungeon's entry (plan assumption 5; estimate: well past a jump's height).
+    /// Whole metres below a living returning player's held pose a dungeon looks for floor; with none that far down it comes back at
+    /// the dungeon's entry, while a dead or out one stays at its pose (plan assumption 5; estimate: well past a jump's height).
     /// </summary>
     public int DungeonFloorCheckM { get; init; } = DefaultDungeonFloorCheckM;
 

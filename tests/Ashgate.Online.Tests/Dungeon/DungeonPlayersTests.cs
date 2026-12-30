@@ -19,17 +19,21 @@ public class DungeonPlayersTests
 
     private sealed class World
     {
-        public World(int members = 1, uint version = 7)
+        public World(int members = 1, uint version = 7, bool gateReads = false)
         {
+            Reads = new Town.GatedStore(Store);
             var seeder = new SaveWorld(Store);
             for (var i = 0; i < members; i++) Heroes.Add(seeder.Seed(level: 4 + i, version: version, itemId: 10 + i));
             ulong seed = 70;
             Session = new ItemSession(new ItemCatalog([SaveWorld.Sword, SaveWorld.Ore]), () => ++seed);
-            Players = new DungeonPlayers(Store, Session, SaveWorld.Rules, new InstanceLimits { TokenExpiryTicks = TokenExpiry }, secrets: new SeededSecrets(),
+            Players = new DungeonPlayers(gateReads ? Reads : Store, Session, SaveWorld.Rules, new InstanceLimits { TokenExpiryTicks = TokenExpiry }, secrets: new SeededSecrets(),
                 log: Log.Add) { EndTimeoutTicks = 600, IdleReturnTicks = IdleReturn };
         }
 
         public MemoryCharacterStore Store { get; } = new();
+
+        /// <summary>The store with its reads gated, used when the world is made with <c>gateReads</c>.</summary>
+        public Town.GatedStore Reads { get; }
 
         public ItemSession Session { get; }
 
@@ -381,6 +385,155 @@ public class DungeonPlayersTests
     }
 
     [Fact]
+    public void A_fresh_token_lets_a_new_connection_take_over_a_player_in_the_dungeon_with_no_read_and_ends_the_old_one()
+    {
+        var w = new World();
+        var tokens = w.Ready();
+        var hero = w.Heroes[0];
+        var first = w.Join(5, hero, tokens[hero]);
+        first.Player.Player.AddExp(9);
+        var reads = w.Store.Log.Count(e => e.Call == StoreCall.GetCharacter);
+        w.Link.Clear();
+
+        Assert.True(w.Players.TokenRequested(hero, w.Tick));
+        w.Take();
+        var fresh = Assert.Single(w.Link.OfType<TokenIssued>());
+        Assert.Equal(hero, fresh.CharacterId);
+        Assert.NotEqual(tokens[hero], fresh.Token);
+
+        var again = w.Join(6, hero, fresh.Token!);
+
+        Assert.True(again.Resumed);
+        Assert.Same(first.Player, again.Player);
+        Assert.Equal(first.Player.Player.Level.Exp, again.Skills.Exp);
+        Assert.Equal(reads, w.Store.Log.Count(e => e.Call == StoreCall.GetCharacter));
+        Assert.Equal(new DungeonKick(5, DisconnectReason.ReplacedByNewerJoin), Assert.Single(w.Events.OfType<DungeonKick>()));
+        Assert.Same(first.Player, w.Players.PlayerOf(6));
+        Assert.Null(w.Players.PlayerOf(5));
+        // The old connection's close afterwards changes nothing: the player stays with the new one.
+        w.Players.Leave(5, w.Tick);
+        Assert.False(first.Player.Leaving);
+        Assert.Empty(w.Link.OfType<PlayerSaved>());
+    }
+
+    [Fact]
+    public void An_older_token_stops_working_once_a_fresh_one_is_issued_and_a_newer_join_drops_an_older_read()
+    {
+        var w = new World(gateReads: true);
+        var tokens = w.Ready();
+        var hero = w.Heroes[0];
+        w.Reads.HoldReads();
+        w.Players.Join(5, new JoinDungeonMessage(hero, tokens[hero]), w.Tick);
+        w.Take();
+        Assert.True(w.Players.TokenRequested(hero, w.Tick));
+        w.Take();
+        var fresh = w.Link.OfType<TokenIssued>().Last().Token!;
+
+        w.Players.Join(6, new JoinDungeonMessage(hero, fresh), w.Tick);
+        w.Take();
+        Assert.Equal((5, JoinRefusal.Replaced), Assert.Single(w.Events.OfType<DungeonJoinRefused>()) is var r ? (r.PeerId, r.Refusal) : default);
+        w.Reads.ReleaseReads();
+        w.StepUntil(() => w.Events.OfType<DungeonJoined>().Any(j => j.PeerId == 6));
+        var joined = Assert.Single(w.Events.OfType<DungeonJoined>());
+        Assert.False(joined.Resumed);
+        Assert.Null(w.Players.PlayerOf(5));
+
+        Assert.True(w.Players.TokenRequested(hero, w.Tick));
+        w.Take();
+        var newest = w.Link.OfType<TokenIssued>().Last().Token!;
+        Assert.True(w.Players.TokenRequested(hero, w.Tick));
+        w.Players.Join(7, new JoinDungeonMessage(hero, newest), w.Tick);
+        w.Take();
+        Assert.Equal(JoinRefusal.BadToken, w.Events.OfType<DungeonJoinRefused>().Last(e => e.PeerId == 7).Refusal);
+    }
+
+    [Fact]
+    public void No_fresh_token_is_issued_for_a_leaving_player_or_a_character_let_go()
+    {
+        var w = new World(members: 2);
+        var tokens = w.Ready();
+        var joined = w.Join(5, w.Heroes[0], tokens[w.Heroes[0]]);
+        w.Store.HoldWrites();
+        Assert.True(w.Players.SendBack(joined.Player.PlayerId));
+        Assert.False(w.Players.TokenRequested(w.Heroes[0], w.Tick));
+        Assert.True(w.Players.Drop(w.Heroes[1], DropReason.SameAccountJoin));
+        w.Take();
+        Assert.False(w.Players.TokenRequested(w.Heroes[1], w.Tick));
+        w.Take();
+        Assert.Empty(w.Link.OfType<TokenIssued>());
+    }
+
+    [Theory]
+    [InlineData(DropReason.SameAccountJoin, DisconnectReason.ReplacedByNewerJoin)]
+    [InlineData(DropReason.Kicked, DisconnectReason.Kicked)]
+    public void The_towns_drop_saves_and_lets_the_player_go_then_tells_its_connection_why(DropReason reason, DisconnectReason goodbye)
+    {
+        var w = new World();
+        var tokens = w.Ready();
+        var hero = w.Heroes[0];
+        var joined = w.Join(5, hero, tokens[hero]);
+        joined.Player.Player.AddExp(11);
+        w.Link.Clear();
+
+        Assert.True(w.Players.Drop(hero, reason));
+        Assert.False(w.Players.Drop(hero, reason));
+        w.Take();
+        Assert.True(joined.Player.Leaving);
+        Assert.Empty(w.Events.OfType<DungeonKick>());
+
+        w.StepUntil(() => w.Link.OfType<PlayerSaved>().Any());
+        Assert.Equal(joined.Player.Player.Level.Exp, w.Store.Stored(hero)!.Value.Character.Xp);
+        Assert.Equal(new DungeonKick(5, goodbye), Assert.Single(w.Events.OfType<DungeonKick>()));
+        AssertOffTheRoster(w, hero, tokens[hero]);
+    }
+
+    [Fact]
+    public void The_towns_drop_of_a_roster_character_that_never_joined_lets_it_go_unloaded_and_reads_nothing()
+    {
+        var w = new World();
+        w.Ready();
+        var hero = w.Heroes[0];
+        w.Link.Clear();
+
+        Assert.True(w.Players.Drop(hero, DropReason.SameAccountJoin));
+        w.Take();
+
+        Assert.Equal([new PlayerSaved(hero)], w.Link.OfType<PlayerSaved>());
+        Assert.DoesNotContain(w.Store.Log, e => e.Id == hero && e.Call == StoreCall.GetCharacter);
+        Assert.False(w.Players.Drop(hero, DropReason.SameAccountJoin));
+    }
+
+    [Theory]
+    [InlineData(DropReason.Kicked)]
+    [InlineData(DropReason.SameAccountJoin)]
+    public void The_towns_drop_of_a_character_still_loading_ends_that_join_and_never_sends_it_back_to_town(DropReason reason)
+    {
+        var w = new World(gateReads: true);
+        var tokens = w.Ready();
+        var hero = w.Heroes[0];
+        w.Reads.HoldReads();
+        w.Players.Join(5, new JoinDungeonMessage(hero, tokens[hero]), w.Tick);
+        w.Take();
+        w.Link.Clear();
+
+        Assert.True(w.Players.Drop(hero, reason));
+        w.Take();
+        w.Reads.ReleaseReads();
+        w.Step(5);
+
+        // A kick says goodbye as a kick; a same-account drop refuses as replaced. Neither is BackToTown, which the client follows into the town.
+        if (reason == DropReason.Kicked)
+        {
+            Assert.Equal(new DungeonKick(5, DisconnectReason.Kicked), Assert.Single(w.Events.OfType<DungeonKick>()));
+            Assert.Empty(w.Events.OfType<DungeonJoinRefused>());
+        }
+        else Assert.Equal((5, JoinRefusal.Replaced), Assert.Single(w.Events.OfType<DungeonJoinRefused>()) is var r ? (r.PeerId, r.Refusal) : default);
+        Assert.Empty(w.Events.OfType<DungeonJoined>());
+        Assert.Equal([new PlayerSaved(hero)], w.Link.OfType<PlayerSaved>());
+        Assert.Empty(w.Players.Players);
+    }
+
+    [Fact]
     public void A_join_with_more_stored_items_than_ids_left_is_refused_back_to_town_and_the_character_is_let_go_unloaded()
     {
         var w = new World();
@@ -447,15 +600,14 @@ public class DungeonPlayersTests
     }
 
     [Fact]
-    public void The_towns_drop_for_a_party_leave_sends_the_player_back_and_the_other_drop_reasons_change_nothing_yet()
+    public void The_towns_drop_for_a_party_leave_sends_the_player_back_and_an_unknown_drop_reason_changes_nothing()
     {
         var w = new World(members: 2);
         var tokens = w.Ready();
         var dropped = w.Join(5, w.Heroes[0], tokens[w.Heroes[0]]);
         var other = w.Join(6, w.Heroes[1], tokens[w.Heroes[1]]);
 
-        Assert.False(w.Players.Drop(w.Heroes[1], DropReason.Kicked));
-        Assert.False(w.Players.Drop(w.Heroes[1], DropReason.SameAccountJoin));
+        Assert.False(w.Players.Drop(w.Heroes[1], (DropReason)99));
         Assert.False(w.Players.Drop(Guid.NewGuid(), DropReason.PartyLeft));
         Assert.True(w.Players.Drop(w.Heroes[0], DropReason.PartyLeft));
         Assert.False(w.Players.Drop(w.Heroes[0], DropReason.PartyLeft));
@@ -542,6 +694,28 @@ public class DungeonPlayersTests
         Assert.True(busy.Player.Leaving);
         w.StepUntil(() => w.Players.Done);
         Assert.Equal([new DungeonKick(5, DisconnectReason.ReturnedToTown), new DungeonKick(6, DisconnectReason.ReturnedToTown)], w.Events.OfType<DungeonKick>());
+    }
+
+    [Fact]
+    public void A_relogin_takeover_after_a_clear_counts_as_input_so_the_idle_time_starts_again_from_it()
+    {
+        var w = new World();
+        var tokens = w.Ready();
+        var hero = w.Heroes[0];
+        var first = w.Join(5, hero, tokens[hero]);
+        w.Players.RunEnded(w.Tick, RunOutcome.Cleared);
+        w.Step(IdleReturn - 2);
+        Assert.True(w.Players.TokenRequested(hero, w.Tick));
+        w.Take();
+        var fresh = Assert.Single(w.Link.OfType<TokenIssued>());
+
+        var again = w.Join(6, hero, fresh.Token!);
+        Assert.True(again.Resumed);
+
+        w.Step(IdleReturn - 1);
+        Assert.False(first.Player.Leaving);
+        w.Step();
+        Assert.True(first.Player.Leaving);
     }
 
     [Fact]

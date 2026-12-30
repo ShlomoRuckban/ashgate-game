@@ -182,6 +182,7 @@ public static class ServerConfigReader
     public const string MaxDungeons = "max_dungeons";
     public const string DungeonStartTimeoutTicks = "dungeon_start_timeout_ticks";
     public const string DungeonTokenExpiryTicks = "dungeon_token_expiry_ticks";
+    public const string DungeonRouteWaitTicks = "dungeon_route_wait_ticks";
     public const string DungeonExitTimeoutTicks = "dungeon_exit_timeout_ticks";
     public const string DungeonEndTimeoutTicks = "dungeon_end_timeout_ticks";
     public const string DungeonIdleReturnTicks = "dungeon_idle_return_ticks";
@@ -200,8 +201,8 @@ public static class ServerConfigReader
         TradeMaxOfferItems, TradeRequestTimeoutTicks, TradeDeclineCooldownTicks, TradePromptCooldownTicks, TradeActionsPerSecond,
         PartyMaxMembers, PartyInviteExpiryTicks, PartyReadyCheckCooldownTicks, PartyStartCountdownTicks, PartyStartSettleTicks,
         PartyStartHandOffTicks, Dungeons, LinkPort, DungeonFirstPort, DungeonLastPort, MaxDungeons, DungeonStartTimeoutTicks,
-        DungeonTokenExpiryTicks, DungeonExitTimeoutTicks, DungeonEndTimeoutTicks, DungeonIdleReturnTicks, DungeonAddress, DungeonIdRangeSize,
-        DungeonIdRefillPercent, IdRangeFile,
+        DungeonTokenExpiryTicks, DungeonRouteWaitTicks, DungeonExitTimeoutTicks, DungeonEndTimeoutTicks, DungeonIdleReturnTicks, DungeonAddress,
+        DungeonIdRangeSize, DungeonIdRefillPercent, IdRangeFile,
     ];
 
     /// <summary>
@@ -414,13 +415,14 @@ public static class ServerConfigReader
             if (!ReadInt(root, MaxDungeons, source, notes, out var maxDungeons, rawInstances.MaxInstances, out error)) return Fail(error);
             if (!ReadInt(root, DungeonStartTimeoutTicks, source, notes, out var startTimeout, rawInstances.StartTimeoutTicks, out error)) return Fail(error);
             if (!ReadInt(root, DungeonTokenExpiryTicks, source, notes, out var tokenExpiry, rawInstances.TokenExpiryTicks, out error)) return Fail(error);
+            if (!ReadInt(root, DungeonRouteWaitTicks, source, notes, out var routeWait, rawInstances.RouteWaitTicks, out error)) return Fail(error);
             if (!ReadInt(root, DungeonExitTimeoutTicks, source, notes, out var exitTimeout, rawInstances.ExitTimeoutTicks, out error)) return Fail(error);
             if (!ReadInt(root, DungeonIdRangeSize, source, notes, out var idRange, rawInstances.IdRangeSize, out error)) return Fail(error);
             if (!ReadInt(root, DungeonIdRefillPercent, source, notes, out var idRefill, rawInstances.IdRefillPercent, out error)) return Fail(error);
             rawInstances = new Instances.InstanceLimits
             {
                 FirstPort = firstPort, LastPort = lastPort, MaxInstances = maxDungeons, StartTimeoutTicks = startTimeout,
-                TokenExpiryTicks = tokenExpiry, ExitTimeoutTicks = exitTimeout, IdRangeSize = idRange, IdRefillPercent = idRefill,
+                TokenExpiryTicks = tokenExpiry, RouteWaitTicks = routeWait, ExitTimeoutTicks = exitTimeout, IdRangeSize = idRange, IdRefillPercent = idRefill,
             };
             var instances = rawInstances.Sanitized();
             Note(DungeonFirstPort, rawInstances.FirstPort, instances.FirstPort);
@@ -428,6 +430,7 @@ public static class ServerConfigReader
             Note(MaxDungeons, rawInstances.MaxInstances, instances.MaxInstances);
             Note(DungeonStartTimeoutTicks, rawInstances.StartTimeoutTicks, instances.StartTimeoutTicks);
             Note(DungeonTokenExpiryTicks, rawInstances.TokenExpiryTicks, instances.TokenExpiryTicks);
+            Note(DungeonRouteWaitTicks, rawInstances.RouteWaitTicks, instances.RouteWaitTicks);
             Note(DungeonExitTimeoutTicks, rawInstances.ExitTimeoutTicks, instances.ExitTimeoutTicks);
             Note(DungeonIdRangeSize, rawInstances.IdRangeSize, instances.IdRangeSize);
             Note(DungeonIdRefillPercent, rawInstances.IdRefillPercent, instances.IdRefillPercent);

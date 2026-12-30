@@ -917,6 +917,7 @@ Issue: #352
 
 - The second and third bullets (the reconnect window, life state and pose on return, the off-floor fallback, the pause and the failed run, one window per player per run, a clean disconnect counting at once) and the dead-connection timeout (10 s, assumption 5) applied to ENet's own peer timeout; after the window the dungeon saves and releases the player as a Leave run. The town's party marks a dropped member and its return (`PartyRegistry.Disconnected` for a member in a dungeon, `Reconnected`, `ReconnectWindowEnded`), told over the control link (`PlayerLeft` and its reasons).
 - Ledger rows: the reconnect after a drop (M8.1b), a reconnect from inside a packet handler (M8.1c), ENet's resends, timeout and keep-alive the test link can't reach (M8.1c), and the chests of a dropped roster player (with M8.6g).
+- **From M8.5e1** (#277): a relogin takeover (a fresh token's join for a player the dungeon still holds) goes on at the dungeon's spawn. M8.5d2 makes it keep the server's pose and life and reaction state exactly like a reconnect after a drop (assumption 5: a disconnect is no escape), since both need the same new start-pose message to the client and the same off-floor fallback.
 
 Acceptance: the first and second acceptance scenarios above.
 
@@ -967,6 +968,39 @@ Gate: none
 Acceptance:
 - Online scenario `relogin_during_dungeon_window`: the client's process is killed in a dungeon and a new client logs in with the same account within the window; it is routed back to the dungeon, and the store never sees a town write for that character in between.
 - Online scenario: while the bot's character is in a dungeon, the bot's account joins the town with another character; the dungeon drops and saves the first (the store's log shows its save before the town's read of the second), and the account has one character online.
+- Online scenario: killing the dungeon process mid-run returns both players to town with the notice; a dungeon process that stops answering (a server test routine hangs it) is killed before its characters are reloaded; a forged token is refused by the dungeon.
+- The instance maximum refuses a party with its reason when every slot is used.
+
+**Split** (M8.5e task chat, 2026-12-29): too big for one PR, so it runs as two, each with its own issue. Together they cover the list and acceptance above; a task that depends on M8.5e waits for both. Until M8.5d2's reconnect window, "the window" is the time until the dungeon notices the dead connection.
+
+### M8.5e1: Relogin and same-account joins
+
+Depends on: M8.5b  
+Gate: none  
+Issue: #277
+
+- **Relogin** (assumption 5): a join for a character a dungeon holds (its lease moved, or a held lease after a lost handoff) is routed back to that dungeon: the town asks it for a fresh token over the control link (`TokenRequest`/`TokenIssued`), answers the join with the dungeon's address and the token, and never reads the character in town; no token in time refuses the join with the dungeon reason. The dungeon takes the fresh token's join over from a connection it still has for that character (the old one is told why), and a newer join replaces an older one still loading.
+- **Same-account joins:** a join for another character while one of the account's is in a dungeon makes the town send the dungeon "drop player (same-account join)"; the dungeon saves and releases the first character, then the town reads the second; no release in time refuses the join with the dungeon reason.
+- **Kick:** the dungeon's side of "drop player (kicked)" (the player told why and saved and released); M8.8b sends it.
+- **Client:** a login join answered with a dungeon address goes straight into the dungeon.
+- A relogin takeover goes on at the dungeon's spawn (its items, skills and EXP as the dungeon holds them); keeping its pose is M8.5d2's.
+
+Acceptance:
+- Online scenario `relogin_during_dungeon_window` (as above; the old client's connection is closed without a goodbye and a new client of the same account logs in from the login screen).
+- Online scenario: the same-account join (as above).
+- Unit tests: routed joins (fresh token, lost handoff, only the last token answer delivered, no token in time), the same-account wait and its cap, and the dungeon's takeover, token and drop rules.
+
+### M8.5e2: Failed instances
+
+Depends on: M8.5e1  
+Gate: none  
+Issue: #358
+
+- **Failed instances** (as above): a dungeon that doesn't start in time, exits, crashes or stops answering on the control link (pings over the link, a data limit) is killed by the town (if still alive) and confirmed gone before the town reloads its characters; its party is sent back to town with a placeholder notice.
+- A forged token is refused by the dungeon; the instance maximum refuses a party with its own reason.
+- Client hand-offs from M8.5b2b1 (#342): a shorter connect timeout for a hop, a closing dungeon's join routed to town, and a join timeout that names the dungeon.
+
+Acceptance:
 - Online scenario: killing the dungeon process mid-run returns both players to town with the notice; a dungeon process that stops answering (a server test routine hangs it) is killed before its characters are reloaded; a forged token is refused by the dungeon.
 - The instance maximum refuses a party with its reason when every slot is used.
 

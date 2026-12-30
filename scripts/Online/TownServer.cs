@@ -535,6 +535,10 @@ public partial class TownServer : Node
                 case LeaseMoved moved:
                     GD.Print($"{Tag} character {moved.Lease.CharacterId} (player {moved.Lease.PlayerId}) saved and moved to its dungeon");
                     break;
+                case JoinRouted routed:
+                    GD.Print($"{Tag} peer {routed.PeerId}'s join for character {routed.CharacterId} is routed back to its dungeon (port {routed.Handoff.Port})");
+                    Send(routed.PeerId, routed.Handoff);
+                    break;
                 case LeaseEnded ended:
                     GD.Print($"{Tag} character {ended.Lease.CharacterId} (player {ended.Lease.PlayerId}) "
                         + (ended.Saved ? "saved and let go" : $"not saved: {ended.Problem}{(ended.Lease.State == LeaseState.Held ? "; held until the server restarts" : "")}"));

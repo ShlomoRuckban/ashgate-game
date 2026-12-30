@@ -301,10 +301,14 @@ public static class ServerRoutines
                 return processes.Send(id, $"{Command} {string.Join(' ', args[1..])}") ? "sent" : throw new InvalidOperationException($"instance {id} has no process");
             },
             // "store_log <character id>": the store's calls for the character in order, as "<call>:<stored>" (s stored, - not).
+            // "store_log <id> <other id>": both characters' calls in their one order, each as "<call>:<stored>:<1 or 2>".
             ["store_log"] = (server, args) =>
             {
-                if (args.Length != 1 || !Guid.TryParse(args[0], out var id)) throw new ArgumentException("expected a character id");
-                return string.Join(",", Memory(server).Store.Log.Where(e => e.Id == id).Select(e => $"{e.Call}:{(e.Stored ? "s" : "-")}"));
+                if (args.Length is not (1 or 2) || !Guid.TryParse(args[0], out var id)) throw new ArgumentException("expected one or two character ids");
+                if (args.Length == 1) return string.Join(",", Memory(server).Store.Log.Where(e => e.Id == id).Select(e => $"{e.Call}:{(e.Stored ? "s" : "-")}"));
+                if (!Guid.TryParse(args[1], out var other)) throw new ArgumentException("expected one or two character ids");
+                return string.Join(",", Memory(server).Store.Log.Where(e => e.Id == id || e.Id == other)
+                    .Select(e => $"{e.Call}:{(e.Stored ? "s" : "-")}:{(e.Id == id ? 1 : 2)}"));
             },
             ["place"] = (server, args) =>
             {

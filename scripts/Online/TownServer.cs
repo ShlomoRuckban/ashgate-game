@@ -55,6 +55,7 @@ public partial class TownServer : Node
     private ENetMultiplayerPeer? _peer;
     private PeerRegistry? _registry;
     private RefusedPacketLog? _log;
+    private ConnectionLog? _connections;
     private ServerConsole? _console;
     private TownJoins? _joins;
     private TownPresence? _presence;
@@ -288,6 +289,8 @@ public partial class TownServer : Node
 
         _log = new RefusedPacketLog(line => GD.Print($"{Tag} {line}"));
         _registry = new PeerRegistry(config.Limits, DataVersion.Current, _log);
+        _connections = new ConnectionLog(line => GD.Print($"{Tag} {line}"), _registry.Limits.ConnectionLogLines);
+        GD.Print($"{Tag} {LimitsLine(_registry.Limits)}");
 
         // Kept only once it listens: _ExitTree then disconnects only signals that were connected.
         var peer = new ENetMultiplayerPeer();
@@ -346,6 +349,7 @@ public partial class TownServer : Node
             }
         }
         _log!.Flush(_tick);
+        _connections!.Flush(_tick);
         _commands!.Flush(_tick);
 
         while (_console!.TryReadLine(out var line)) RunCommand(line);
@@ -477,7 +481,7 @@ public partial class TownServer : Node
             switch (e)
             {
                 case PlayerJoined joined:
-                    GD.Print($"{Tag} peer {joined.PeerId} joined the town as player {joined.Lease.PlayerId}{(joined.Resumed ? " (resumed)" : "")}");
+                    _connections!.Line($"peer {joined.PeerId} joined the town as player {joined.Lease.PlayerId}{(joined.Resumed ? " (resumed)" : "")}", _tick);
                     // The old connection's trade ends in this step, before either side's next trade message: the new one has no window.
                     if (joined.Resumed) _trades!.Leave(joined.Lease.PlayerId);
                     Send(joined.PeerId, joined.Result);
@@ -502,7 +506,7 @@ public partial class TownServer : Node
                     Send(refused.PeerId, refused.Result);
                     if (!refused.Close)
                     {
-                        GD.Print($"{Tag} peer {refused.PeerId} join refused ({refused.Result.Refusal}), connection kept: {refused.Detail}");
+                        _connections!.Line($"peer {refused.PeerId} join refused ({refused.Result.Refusal}), connection kept: {refused.Detail}", _tick);
                         break;
                     }
                     if (_registry!.EndQuietly(refused.PeerId, _tick)) CloseLater(refused.PeerId);
@@ -514,8 +518,8 @@ public partial class TownServer : Node
                     else Apply(kicked.PeerId, _registry.Leave(kicked.PeerId, kicked.Reason, _tick));
                     break;
                 case PlayerDeparted departed:
-                    GD.Print($"{Tag} player {departed.Lease.PlayerId} left the town; "
-                        + (departed.ToDungeon ? "its character is the dungeon's" : $"saving character {departed.Lease.CharacterId}"));
+                    _connections!.Line($"player {departed.Lease.PlayerId} left the town; "
+                        + (departed.ToDungeon ? "its character is the dungeon's" : $"saving character {departed.Lease.CharacterId}"), _tick);
                     _presence!.Leave(departed.Lease.PlayerId);
                     _chat!.Leave(departed.Lease.PlayerId);
                     _trades!.Leave(departed.Lease.PlayerId);
@@ -582,8 +586,8 @@ public partial class TownServer : Node
     {
         _connected.Add((int)id);
         EnetTransport.KeepSendingAll(_peer!.GetPeer((int)id));
-        var outcome = _registry!.Connect((int)id, _tick);
-        if (outcome.Dropped == PeerState.Joined) GD.Print($"{Tag} peer {id} left (replaced by a new connection with its id)");
+        var outcome = _registry!.Connect((int)id, _tick, AddressOf((int)id));
+        if (outcome.Dropped == PeerState.Joined) _connections!.Line($"peer {id} left (replaced by a new connection with its id)", _tick);
         // The old session with this id is gone, and so is anything it joined.
         if (outcome.Dropped is not null) _joins!.Leave((int)id, _tick);
         Apply((int)id, outcome);
@@ -600,7 +604,7 @@ public partial class TownServer : Node
     {
         if (_connected.Contains(id)) return; // reconnected with the same id in the same poll
         _closing.Remove(id);
-        if (_registry!.Remove(id) == PeerState.Joined) GD.Print($"{Tag} peer {id} left (connection closed)");
+        if (_registry!.Remove(id) == PeerState.Joined) _connections!.Line($"peer {id} left (connection closed)", _tick);
         _joins!.Leave(id, _tick);
     }
 
@@ -609,9 +613,13 @@ public partial class TownServer : Node
         // A peer refused at the limit isn't held; its packets until the close are expected, not counted.
         if (_closing.Contains(id) && _registry!.StateOf(id) is null) return;
         var outcome = _registry!.Receive(id, packet, channel, delivery, _tick);
-        if (outcome.Message is Disconnect) GD.Print($"{Tag} peer {id} left (said goodbye)");
+        if (outcome.Message is Disconnect) _connections!.Line($"peer {id} left (said goodbye)", _tick);
         Apply(id, outcome);
-        if (outcome.Message is JoinTownMessage join) _joins!.Join(id, join, _tick, AddressOf(id));
+        if (outcome.Message is JoinTownMessage join)
+        {
+            _registry.StartJoin(id);
+            _joins!.Join(id, join, _tick, AddressOf(id));
+        }
         else if (outcome.Message is PoseReportMessage report) OnPoseReport(id, report);
         else if (outcome.Message is PlayerRequestMessage request) Answer(id, request);
         else if (outcome.Message is ConsoleSendMessage consoleLine) AnswerCommand(id, consoleLine);
@@ -745,7 +753,7 @@ public partial class TownServer : Node
 
     private void Apply(int id, PeerOutcome outcome)
     {
-        if (outcome.Message is null && outcome.Reply is Welcome) GD.Print($"{Tag} peer {id} joined");
+        if (outcome.Message is null && outcome.Reply is Welcome) _connections!.Line($"peer {id} joined", _tick);
         if (outcome.Reply is HelloRefused { Reason: HandshakeRefusal.DataVersion } refused) WarnDataRefusal(id, refused.ClientDataVersion);
         if (outcome.Dropped == PeerState.Joined && outcome.Reply is Disconnect { Reason: DisconnectReason.ServerShutdown })
             GD.Print($"{Tag} peer {id} left (server stopping)");
@@ -801,6 +809,11 @@ public partial class TownServer : Node
         foreach (var send in _parties!.TakeSends()) Send(send.PeerId, send.Message);
     }
 
+    /// <summary>The boot line naming the connection limits both servers apply.</summary>
+    public static string LimitsLine(OnlineLimits l) =>
+        $"connections: up to {l.MaxPeersPerAddress} per address, {l.MaxPacketsPerWindow} packets per {l.PacketWindowTicks} ticks per peer, "
+        + $"a join within {l.JoinDeadlineTicks} ticks of the welcome, {l.ConnectionLogLines} join and leave lines logged per second";
+
     /// <summary>The connection's remote IP address, or null when ENet doesn't hold it.</summary>
     private string? AddressOf(int id) =>
         _connected.Contains(id) && _peer?.GetPeer(id) is { } enet && enet.GetRemoteAddress() is { Length: > 0 } address ? address : null;
@@ -833,7 +846,7 @@ public partial class TownServer : Node
         _joins!.Leave(id, _tick);
         _closing.Remove(id);
         if (!_connected.Remove(id)) return;
-        GD.Print($"{Tag} peer {id} {ForceClosedLine}");
+        _connections!.Line($"peer {id} {ForceClosedLine}", _tick);
         var enet = _peer!.GetPeer(id);
         _peer.DisconnectPeer(id, true);
         enet?.PeerDisconnectNow();

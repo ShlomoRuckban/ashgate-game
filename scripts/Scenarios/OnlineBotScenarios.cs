@@ -137,7 +137,9 @@ public sealed class OnlineBotDropScenario : OnlineBotScenario
 
     public override void Build(ScenarioScript s)
     {
-        StartServer(s, 0, p => _server = p);
+        // The players' packet rate limit, not the scenario servers' higher one: the stream must fit under it.
+        StartServer(s, 0, p => _server = p,
+            $$"""{ "port": {port}, "store": "memory", "max_packets_per_window": {{Ashgate.Online.Sessions.OnlineLimits.DefaultMaxPacketsPerWindow}} }""");
         StartBot(s, 1, "reliable_stream", b => _bot = b, () => _server!.Port, Link);
         WaitForReport(s, 1, () => _bot!, "done");
         s.Check(2, $"all {ReliableStreamBot.Pings} reliable pongs arrived, in the order they were sent", ctx =>
@@ -152,7 +154,8 @@ public sealed class OnlineBotDropScenario : OnlineBotScenario
                 var expected = parts[0] * Link.UnreliableDropRate;
                 return parts[0] > 0 && parts[1] >= expected / 2 && parts[1] <= expected * 2;
             })
-            .Check(2, "the bot refused nothing the server sent", _ => _bot!.Report("refused") == "0");
+            .Check(2, "the bot refused nothing the server sent", _ => _bot!.Report("refused") == "0")
+            .Check(2, "the server refused none of the stream for its packet rate", _ => _server!.LineWith("refused PacketRate") is null);
         WaitForPass(s, 2, () => _bot!);
         s.End(3);
     }

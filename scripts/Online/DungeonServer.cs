@@ -46,6 +46,7 @@ public partial class DungeonServer : Node
     private ENetMultiplayerPeer? _peer;
     private PeerRegistry? _registry;
     private RefusedPacketLog? _log;
+    private ConnectionLog? _connections;
     private ServerConsole? _console;
     private ControlLinkPeer? _link;
     private LinkCharacterStore? _linkStore;
@@ -163,6 +164,8 @@ public partial class DungeonServer : Node
 
         _log = new RefusedPacketLog(line => GD.Print($"{Tag} {line}"));
         _registry = new PeerRegistry(config.Limits, DataVersion.Current, _log);
+        _connections = new ConnectionLog(line => GD.Print($"{Tag} {line}"), _registry.Limits.ConnectionLogLines);
+        GD.Print($"{Tag} {TownServer.LimitsLine(_registry.Limits)}");
         var peer = new ENetMultiplayerPeer();
         peer.SetBindIP(config.BindAddress);
         var err = peer.CreateServer(dungeon.Port, config.Limits.TransportConnections, MessageCatalog.MaxChannel);
@@ -213,6 +216,7 @@ public partial class DungeonServer : Node
             }
         }
         _log!.Flush(_tick);
+        _connections!.Flush(_tick);
 
         while (_console!.TryReadLine(out var line)) RunCommand(line);
         if (_console.StopReason is { } reason) Close(reason);
@@ -398,7 +402,7 @@ public partial class DungeonServer : Node
                     Send(joined.PeerId, joined.Skills);
                     Send(joined.PeerId, _chat!.Setup);
                     Spawn(joined.Player.PlayerId, joined.Player.CharacterId, joined.PeerId, joined.Result.CharacterName);
-                    GD.Print($"{Tag} peer {joined.PeerId} joined the dungeon as player {joined.Player.PlayerId}{(joined.Resumed ? " (resumed)" : "")}");
+                    _connections!.Line($"peer {joined.PeerId} joined the dungeon as player {joined.Player.PlayerId}{(joined.Resumed ? " (resumed)" : "")}", _tick);
                     break;
                 case DungeonJoinRefused refused:
                     Send(refused.PeerId, JoinResultMessage.Refused(refused.Refusal));
@@ -408,7 +412,7 @@ public partial class DungeonServer : Node
                     if (_registry!.StateOf(kick.PeerId) is not null) Apply(kick.PeerId, _registry.Leave(kick.PeerId, kick.Reason, _tick));
                     break;
                 case DungeonPlayerLeft left:
-                    GD.Print($"{Tag} player {left.Player.PlayerId} left; saving character {left.Player.CharacterId}");
+                    _connections!.Line($"player {left.Player.PlayerId} left; saving character {left.Player.CharacterId}", _tick);
                     Despawn(left.Player.PlayerId);
                     _chat!.Leave(left.Player.PlayerId);
                     break;
@@ -420,7 +424,7 @@ public partial class DungeonServer : Node
     {
         _connected.Add((int)id);
         EnetTransport.KeepSendingAll(_peer!.GetPeer((int)id));
-        var outcome = _registry!.Connect((int)id, _tick);
+        var outcome = _registry!.Connect((int)id, _tick, AddressOf((int)id));
         if (outcome.Dropped is not null) _players!.Leave((int)id, _tick);
         Apply((int)id, outcome);
     }
@@ -444,7 +448,11 @@ public partial class DungeonServer : Node
         Apply(id, outcome);
         if (outcome.Message is PlayerRequestMessage or ChatSendMessage or LeaveRunMessage || outcome.Message is PoseReportMessage { Input.Active: true })
             _players!.Input(id, _tick);
-        if (outcome.Message is JoinDungeonMessage join) _players!.Join(id, join, _tick);
+        if (outcome.Message is JoinDungeonMessage join)
+        {
+            _registry.StartJoin(id);
+            _players!.Join(id, join, _tick);
+        }
         else if (outcome.Message is PoseReportMessage report) OnPoseReport(id, report);
         else if (outcome.Message is PlayerRequestMessage request) Answer(id, request);
         else if (outcome.Message is LeaveRunMessage) _players!.LeaveRun(id, _tick);
@@ -583,6 +591,10 @@ public partial class DungeonServer : Node
         _peer!.SetTargetPeer(id);
         EnetTransport.Put(_peer, bytes, type);
     }
+
+    /// <summary>The connection's remote IP address, or null when ENet doesn't hold it.</summary>
+    private string? AddressOf(int id) =>
+        _connected.Contains(id) && _peer?.GetPeer(id) is { } enet && enet.GetRemoteAddress() is { Length: > 0 } address ? address : null;
 
     private void CloseLater(int id)
     {

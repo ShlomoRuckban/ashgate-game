@@ -77,6 +77,18 @@ SR asked to finish M8 earlier by running the rest in parallel. For the tasks sti
 - **Order when several tasks are ready:** first the longest chain, M8.5d2b, M8.6b2, M8.6c2, M8.6d2, M8.6e2, M8.6f2, with the part 1 the next of them needs; then the other part 1s; then the rest.
 - **Workers:** at most 3 at a time, plus up to 2 more on tasks that change only `src/`, `tests/` and `docs/` (they need no local scenario runs, so they add little to the shared test lock). A part 1 that changes a rule `scripts/` already uses runs the scenarios locally too.
 - **Message kinds** are reserved, so parallel PRs don't pick the same id: M8.5d2b 16, 17, 58 and 59 (control link), M8.5e2 18, 19 and 62 to 65 (control link), M8.8b 93 to 95, M8.8a2 96 to 99, M8.6b 100 to 109, M8.6c 110 to 129, M8.6d 130 to 139, M8.6e 140 to 149, M8.6f 150 to 159, M8.6h 160 to 169, M8.6g 170 to 179, M8.6i 180 to 189. `OnlineProtocol.Version` is still set by hand at each merge: the PR that merges second takes the next number.
+- **Shared between two tasks:** for each row below, whichever of the two merges second does the work, with the scenario named. Every task named here checks this table before its PR opens, and again after merging `dev`.
+
+| Tasks | The second to merge |
+|---|---|
+| M8.6e2, M8.6i | Connects the bosses' melee, zone and projectile hits to the hits on players, and the HP refill when a boss room seals (as solo, `RefillOnBossRoom`). Scenarios: a boss's hit lowers the bot's HP; a bot at half HP is full on the server and both clients once the mid-boss room seals, and a dead one stays dead; the client's death in a boss room with the bot dropped fails the run. |
+| M8.6i, M8.6f2 | Connects the MP refill when a boss room seals, checked in the same way. |
+| M8.6i, M8.6j | Predicts reactions for bosses too, both directions. Scenario: at 50 ms one-way delay the bot perfect-guards a mid-boss melee hit and a boss projectile, and the cue shows at the impact it renders. |
+| M8.6j, M8.6f2 | Predicts skill hits and skill guards too. Scenario: at 50 ms one-way delay a skill's perfect guard shows its cue at the impact the bot renders. |
+| M8.6g, M8.6i | Scenario: the final boss dies, the run clears once, and both players get its kill EXP, the run EXP, a grade and chests. |
+| M8.6g, M8.6h2 | Connects the results panel's wait to the server's drop list. |
+| M8.8a2, M8.6e2 | Adds the god mode command on the server. |
+| M8.8a2, M8.6f2 | Adds the Wrath and MP commands on the server. |
 
 ## Backend requests (asked on `ashgate-backend`, not built here)
 
@@ -1102,7 +1114,7 @@ Issue: #369
 
 - Holds each player's own room and the party's room, who is moved to which entry and when (seal, join, reconnect, revive, a pose outside a sealed room, no floor below), which players a room and its enemies may count, and the message records. It takes only poses the caller has accepted and returns the move as a decision; skipping stale reports and sending the forced state are part 2's.
 
-Acceptance: a unit test for each other case of the "Rooms read" and "Room membership and reconnects" bullets below, and codec tests.
+Acceptance: a unit test for each case of the "Rooms read" and "Room membership and reconnects" bullets below except part 2's two, and codec tests.
 
 ### M8.6c2: Rooms and enemies on the server
 
@@ -1110,7 +1122,7 @@ Depends on: M8.6c1, M8.6b2
 Gate: none  
 Issue: #261
 
-- A boss room stays quiet (no seal, no boss) in a dungeon process until M8.6i.
+- A boss room stays quiet (no seal, no boss, its gates open) in a dungeon process until M8.6i.
 - The melee grunt, the ranged and the heavy enemy (AI with `EnemyBrain`, telegraph zones, the ranged bolt as an enemy projectile), and the room flow (sealing, waves, gates) run only on the dungeon server. Clients get spawn, state snapshots, telegraph start and end, projectile spawns, gate changes and deaths (by room and enemy id, M4.4a) and show them interpolated. Telegraph zones render on the interpolated timeline, with their enemy (question 1). The enemies of this task don't hit players yet (their hits on players come with M8.6e). The avoidability check (`BossAvoidability`) runs for these enemies' attacks too, with the latency the hold doesn't cover added (Decisions, "One view-lag number"; as M8.6i for bosses); a failing attack is listed in the PR and its tuning is a follow-up. Bosses come with M8.6i.
 - Rooms read the connected players inside the room, not every player in the scene; when a room seals, living connected party members outside are moved to its entry (assumption 9); enemies don't target a dropped player (assumption 5) or a dead one (assumption 15). The sealing rule (assumption 9): a living connected member is never outside a sealed room, and a sealed room opens only when cleared. The server checks each living connected member's pose against a sealed room's bounds on every report and moves one outside it to the entry; examples are a seal, a first join after the seal, a reconnect, a revive whose body is outside (M8.6e, which owns revives), and a dodge, charge or knockback past a closing gate. The move is sent as M8.6b's forced-state message (the pose, cancelling client actions started within the round-trip window), and the check skips that player's reports whose applied forced-state id is below the latest one sent to it (M8.6b's forced-state ids). Cost: one bounds check per player per report (estimate, unmeasured). There is no per-room straggler flag: every room with waves seals, and a room that should never seal is a corridor (no waves; `room_corridor_never_seals` covers it). A paused run (assumption 5) keeps its rooms' seal state: rooms stop with the enemies and timers.
 - **Room membership and reconnects** (assumption 5): a player is in a room when its reported pose is inside the room's bounds, and its own room is the last room whose bounds it entered (tracked per player by the server), so a pose in a corridor still has a room for the comparisons below; the party's room is the sealed room while one is sealed, otherwise the furthest own room among the living connected members, always computed without the reconnecting player. A reconnecting living player is moved to the party room's entry when a room is sealed and the player is outside it (a player inside it is never moved out), the party room is past the player's own room (forward only: a player who was ahead keeps its pose), or its pose has no floor below it; with no party room (no room entered yet, or nobody living and connected and no room sealed) a no-floor pose goes to the dungeon's entry and any other pose is kept. This replaces M8.5d's dungeon-entry fallback, and M8.6c updates M8.5d's off-floor scenario to run with no room entered, so it still expects the dungeon's entry.
@@ -1186,7 +1198,7 @@ Depends on: M8.6e1, M8.6d2
 Gate: none  
 Issue: #263
 
-- **Bosses:** whichever of M8.6e2 and M8.6i merges second connects the bosses' melee, zone and projectile hits to the hits on players, with an online scenario where a boss's hit lowers the bot's HP and one where the client's death in a boss room fails the run.
+- Shares rows of the "Parallel order" table with M8.6i and M8.8a2.
 - Enemy attacks on players resolve on the server against the player's reported state at that tick (pose, dodging, guard, posture). Enemy melee, zone and projectile hits on players (the regular enemies of M8.6c) resolve here. The player's guard, dodge and pose are judged at its own tick, the enemy's attack timing at the view tick, and each enemy hit on a player is held for that player's measured view lag (capped by the view-lag number) before it resolves (question 1): the fresh guard press of the Guard (Q) and the guard's facing from the yaw in each input frame. Skill guard windows come with M8.6f.
 - The task defines and tests the order: held enemy hits and player claims resolve in view-tick order (an earlier interrupt voids a held hit; a death voids later claims); hitstun refusals apply to requests whose own tick is at or after T (a request is the player's own action and hitstun its own state, so both use its own clock, as guards and dodges do); a cancelled action is never shown for more than 6 ticks (data).
 - **Hitstun:** while the server holds a player in hitstun from tick T (the held hit's tick on the player's own timeline), it refuses attack and skill requests whose own tick is at or after T; the client applies the hit event at once and cancels any action it started after T. The rule is about the motor state only: walk and sprint poses with an own tick at or after T still update the server's pose within a window that covers the reports already in flight: it ends at T plus that player's measured round trip plus 2 ticks (jitter margin), capped by `ViewLagCapTicks`, or earlier once the owner's reports show the reaction. In-window poses only move the reaction's start point and never override the knockback path mid-flight; the reaction starts from the latest accepted pose. After the window a walk or sprint state during the reaction is handled like a dodge or attack state; once that one forced state is acknowledged, further walk states during the reaction are ignored without another forced state. A dodge or attack state at or after T is ignored and answered with one forced state carrying the reaction, logged as a hitstun correction (not a limit breach).
@@ -1217,6 +1229,7 @@ Acceptance:
 Depends on: M8.6e2  
 Gate: none
 
+- Shares rows of the "Parallel order" table with M8.6i and M8.6f2.
 - **Attacker:** on its own claim the attacker's client also shows the start of the target's reaction (its hit-stop freeze and the start of its flinch or launch), presentation only, snapped to the server's event (question 1).
 - **Defender:** the defender's client shows its own guard, perfect-guard cue and hit reaction at the impact it renders, confirmed or corrected by the server's event.
 - The task defines and tests the timeline for follow-up claims: a claim's target posture is judged on a timeline that includes the attacker's own earlier hits on that target, so a juggle's pop count and landing tick match solo within 2 ticks (data), with no snap-back on the client.
@@ -1230,7 +1243,7 @@ Acceptance:
 Depends on: M8.6d2  
 Gate: none
 
-- It can run next to M8.6e2. Whichever of the two merges second takes the "Bosses" bullet of M8.6e2; if that is M8.6e2, the failed run at the end of the first scenario below is M8.6e2's too.
+- It can run next to M8.6e2. Shares rows of the "Parallel order" table with M8.6e2, M8.6f2, M8.6g and M8.6j; the failed run at the end of the first scenario below is part of the M8.6e2 row.
 - The mid-boss and the final boss (phases, patterns, the break gauge, their projectiles and multi-zone attacks) run only on the dungeon server; clients show them from events and snapshots.
 - **Break gauge** scales with the number of connected party members (assumption 10), and drops back when a member leaves or drops; a resize keeps the gauge's fill fraction and never triggers a break by itself.
 - **Avoidability with latency:** the boss avoidability check (`BossAvoidability`, M4.5d) runs again with the reaction budget plus the latency the hold doesn't cover (Decisions, "One view-lag number": the 2-tick own-tick tolerance under (B), the whole cap under (A)); an attack that fails it is listed in the PR, and its tuning becomes a follow-up task (not changed here).
@@ -1262,7 +1275,7 @@ Gate: SR playtest
 Issue: #264
 
 - **When SR plays it:** the task can be built early, but its PR stays a draft until M8.6j, M8.6i, M8.6g and M8.6h2 are merged and in its branch, so the playtest is a full run with predicted reactions, bosses, results and loot. This doesn't delay the release, which needs all of them anyway.
-- **Predicted feedback for skills:** once M8.6j is in the branch, its prediction covers skill hits and skill guards too, with an online scenario where a skill's perfect guard shows its cue at the impact the bot renders, at 50 ms one-way delay.
+- Shares rows of the "Parallel order" table with M8.6i, M8.6j and M8.8a2. It merges after M8.6i and M8.6j, so those two rows are its own.
 - Skill guards: a skill's guard and perfect-guard windows count from the skill's start at the player's own tick (the start is the player's own state; `SkillStartTick`, not `FreshGuardPressTick`, M5.2e), with the fresh-press budget tracked from the commands.
 - A skill press (key or sequence) is a request the server checks with its own record (learned rank, MP, cooldown, branch, items and runes) before opening the skill's activations; the use snapshot is built on the server (ADR 0004), and the client's prediction shows the skill at once and is cancelled if the server refuses (with the "Not ready" cue).
 - MP, cooldowns, Wrath (the gauge, the perfect-guard roll from a per-player seeded stream on the server, the ultimate and its buff) are the server's; each starts the run as in solo for every roster player (no late joiner, assumption 5).
@@ -1281,6 +1294,7 @@ Acceptance:
 Depends on: M8.6e2, M8.5c1, M8.5d2b, M8.10a  
 Gate: none
 
+- Shares rows of the "Parallel order" table with M8.6h2 and M8.6i. Before M8.6i, the server test routine that shortens the dungeon makes a room without a boss the last one.
 - `DungeonRun` on the server owns the run: the roster by `PlayerId`, kill EXP granted from the server's enemy data to connected roster players, run EXP and grades per player, reward chests rolled and claimed on the server (the pending chest cap from M8.2b, with the notice), and saving each player at the end through the queue. A player who used "Leave run" gets no run EXP and no chests; a failed run pays no run EXP and no chests, and kill EXP already earned stays (assumption 18).
 - Each client shows its own grade badge, results and chests from the server; the results panel's Return button uses M8.5d's leave and takes only the presser back to town (assumption 8), costing nothing (assumption 18). A client never shows "rolled when the grade is final" for a player not on the roster: a player outside the roster can't be in the run.
 - Opening a chest on the results panel (`RunResultsPanel.OpenChest`) is an M8.10a request.
@@ -1315,7 +1329,7 @@ Gate: none
 Issue: #266
 
 - Also has the unit test of two presses past the cap (it needs M8.6b1's clamp), the local grab cue, and refusing a dead player's pick-up or throw.
-- Whichever of M8.6g and M8.6h2 merges second connects the results panel's wait to the server's drop list.
+- Shares a row of the "Parallel order" table with M8.6g.
 - Drop rolls, scatter and settling run on the server with the server's seeds; ground drops (with their beams) are sent to the clients in the room; R sends a pick-up request with its view tick, and the server settles claims as assumption 16 says (the hold, `LandedTick`, the server pose at the claim tick, pickup range, one claim per player per tick with the earliest kept, so `GroundLoot.Claim` never gets two); `GroundLoot.Claim`'s doc comment (the server filling place and tick from its own state) is updated to match; thrown drops are requests too (M8.10a's drop) and stay saved in the thrower's reserved slot, frozen for every request, until someone takes them and the taker's save has settled (assumption 17).
 - The dungeon stops refusing Drop (M8.5b refused it until this task's thrown-slot reservation).
 - The dungeon saves a player after a pick-up or a taken thrown item (debounced, assumption 4).
@@ -1399,7 +1413,7 @@ Depends on: M8.8a1, M8.6b2, M8.6d2
 Gate: none  
 Issue: #348
 
-- God mode needs hits on players (M8.6e2), and the Wrath and MP edits need them on the server (M8.6f2): whichever of M8.8a2 and that task merges second adds the command.
+- God mode, Wrath and MP share rows of the "Parallel order" table with M8.6e2 and M8.6f2.
 - The Dev world commands on the server: teleport (a server-forced state, M8.6b), god mode, spawning enemies and `kill_all` (the dungeon's own hits and enemies, M8.6d), and the run edits the offline console has (Wrath, MP), through M8.8a1's gate and log; the dungeon process runs console lines with the role its roster carries.
 
 Acceptance: unit tests (a Player and a Moderator refused each world command, a Dev allowed, the dungeon using the roster's role); online scenario: a Dev's `spawn_enemy` in a dungeon puts an enemy the server runs into the room, and a Player's forged `teleport` there is refused and logged.

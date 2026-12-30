@@ -36,6 +36,13 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - The M4 working assumptions and designer questions are on #52, each phrased so "yes" accepts what was built. A "no" becomes a follow-up task.
   - Left for later (from the task entries): the two per-call physics queries at `scripts/Dev/DevCheats.cs:206` and `scripts/Rooms/Room.cs:473` still rely on the GC (fixed in M5.9). The wall check for the final boss's escape attacks treats the boss room as an empty square. `boss_phases_no_skip` takes its phase 3 screenshot after the kill, so `m4.5c-phase3-eruption.png` comes from `boss_multizone_shapes`.
 
+## 2026-12-30: The parallel order for the rest of M8
+
+- SR asked how to finish M8 earlier and chose to run the remaining tasks in parallel. `plan/M8-online.md` has a new "Parallel order" section, which replaces the chat split's order for open tasks.
+- M8.6b, c, d, e, f and h split into an engine-free part 1 (#368 to #373) and a game part 2 (the old issues). The `Depends on:` lines name the exact parts, and a table says what the second of two parallel tasks connects.
+- The longest chain is now M8.5d2b, M8.6b2, M8.6c2, M8.6d2, M8.6e2, then M8.6f2 or the tasks beside it (M8.6g, M8.6i, M8.6j, M8.6h2).
+- Decided here: SR's playtest of M8.6f2 waits for bosses, results, loot and predicted reactions, so it is a full run; the release needs them all anyway.
+
 ## 2026-12-30: M8.5c2a The reattach on the servers
 
 - **Split:** M8.5c2 (#354) is too big for one PR, so it runs as two, recorded in `plan/M8-online.md` under M8.5c2: M8.5c2a (this entry, #354, retitled) and M8.5c2b, the online scenario of a restarted town and its harness (#363, Todo, on the board). A task that depends on M8.5c2 waits for both.

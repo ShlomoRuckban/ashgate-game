@@ -68,6 +68,16 @@ M8 has 39 tasks, so it runs in four orchestrator chats, one after another:
 
 No task of a later chat is needed by a task of an earlier chat. Only three tasks wait on the backend (M8.2f on BE-1, M8.8c on BE-3, M8.9b on BE-4); all three are in the last chat and nothing depends on any of them, so one that isn't unblocked in time moves, with a comment, to a "Later" GitHub milestone (created then if missing; free) and its plan section says so, and the release goes ahead with every M8 issue closed or moved. Question 1 no longer stops the third chat (answered (B) on 2026-12-26).
 
+## Parallel order (SR, 2026-12-30)
+
+SR asked to finish M8 earlier by running the rest in parallel. For the tasks still open, this section replaces the order of the chat split above: any chat starts any task whose `Depends on:` line is met.
+
+- **Engine-free parts first.** M8.6b, M8.6c, M8.6d, M8.6e, M8.6f and M8.6h each run as two PRs: part 1 (`M8.6b1`, new issue) holds the rules and message records in `src/Ashgate.Online` or `src/Ashgate.Combat` with unit tests, and changes nothing in `scripts/`; part 2 (`M8.6b2`, the task's old issue) wires them into the game and carries every online scenario. A plan line that names the task without a number means part 2, or both parts for a rule. Each part 1 lists what it holds; everything else in the task's bullets, notes and acceptance is part 2's. If part 2 shows a rule of part 1 to be wrong, part 2 fixes it.
+- **Exact dependencies.** For M8.6 and M8.8 the `Depends on:` lines below name the parts really needed. They win over "a task that depends on M8.5c, M8.5d or M8.5e waits for all of them" in those sections: M8.5c2b, M8.5d3b and M8.5e2 block no other task, only the release.
+- **Order when several tasks are ready:** first the longest chain, M8.5d2b, M8.6b2, M8.6c2, M8.6d2, M8.6e2, M8.6f2, with the part 1 the next of them needs; then the other part 1s; then the rest.
+- **Workers:** at most 3 at a time, plus up to 2 more on tasks that change only `src/`, `tests/` and `docs/` (they need no local scenario runs, so they add little to the shared test lock).
+- **Message kinds** are reserved, so parallel PRs don't pick the same id: M8.6b 100 to 109, M8.6c 110 to 129, M8.6d 130 to 139, M8.6e 140 to 149, M8.6f 150 to 159, M8.6h 160 to 169, M8.6g 170 to 179, M8.6i 180 to 189. `OnlineProtocol.Version` is still set by hand at each merge: the PR that merges second takes the next number.
+
 ## Backend requests (asked on `ashgate-backend`, not built here)
 
 This repo never changes the backend contract. These are asked as issues on `ashgate-backend` (the first M8 orchestrator chat posts them; the backend's own chats shape the endpoints). None blocks a task another task needs.
@@ -270,14 +280,17 @@ M8.2e (all five parts)         ──► M8.3a, M8.10b (+ M8.10a), M8.8a (+ M8.3
 M8.3a + M8.3b + M8.10b         ──► M8.3c
 M8.4a + M8.3c                  ──► M8.4b
 M8.5a + M8.4b + M8.2c          ──► M8.5b ──► M8.5c, M8.5d, M8.5e (M8.5b1 needs only M8.4b and M8.2c; M8.5b1 ──► M8.5b2a ──► M8.5b2b1 ──► M8.5b2b2 ──► M8.5b3a ──► M8.5b3b; M8.5c1 ──► M8.5c2a ──► M8.5c2b; M8.5d1 ──► M8.5d2, and M8.5d3a ──► M8.5d3b alone)
-M8.6a + M8.5b + M8.5d + M8.5e  ──► M8.6b (+ question 1)
-M8.6b + M8.5d                  ──► M8.6c ──► M8.6d ──► M8.6e ──► M8.6j, M8.6i
-M8.6e + M8.6j                  ──► M8.6f (gate)
-M8.6e + M8.5c + M8.5d + M8.10a ──► M8.6g
-M8.6d + M8.5c + M8.5d + M8.10a ──► M8.6h
+M8.6a + M8.3a                  ──► M8.6b1 ──► M8.6d1 ──► M8.6e1, and M8.6b1 ──► M8.6f1 (+ M8.10a)
+M8.6a                          ──► M8.6c1, M8.6h1 (+ M8.10a, M8.5c1)
+M8.6b1 + M8.5d2b               ──► M8.6b2 (+ question 1)
+M8.6b2 + M8.6c1                ──► M8.6c2
+M8.6c2 + M8.6d1                ──► M8.6d2 ──► M8.6i
+M8.6d2 + M8.6e1                ──► M8.6e2 ──► M8.6j, M8.6g
+M8.6e2 + M8.6f1                ──► M8.6f2 (gate; its playtest also waits for M8.6j)
+M8.6d2 + M8.6h1                ──► M8.6h2
 M8.7a + M8.3c + M8.10b         ──► M8.7b
-M8.8a + M8.5e                  ──► M8.8b ──► M8.8c (+ BE-3) (M8.8b needs only M8.8a1)
-M8.8a1 + M8.6b + M8.6d         ──► M8.8a2
+M8.8a1 + M8.5e1                ──► M8.8b ──► M8.8c (+ BE-3)
+M8.8a1 + M8.6b2 + M8.6d2       ──► M8.8a2
 M8.9a + M8.2d + BE-4           ──► M8.9b
 ```
 
@@ -1028,8 +1041,12 @@ Acceptance:
 
 ## M8.6b: Players in the dungeon
 
-Depends on: M8.6a, M8.5b, M8.5d, M8.5e, SR's answer to question 1  
+Depends on: see its two parts (question 1 is answered)  
 Gate: none
+
+**Split** ("Parallel order"):
+- **M8.6b1: Tick mapping, pose limits and forced-state rules (engine-free).** Depends on: M8.6a, M8.3a. Gate: none. Issue: #368. Holds the tick estimate and the clamps (with `ViewLagCapTicks` and `OwnTickToleranceTicks` in an engine-free tuning record; part 2 adds its data file), the limit on how fast a client's tick may advance, the report limits (speed caps, dodge length and spacing, attack spacing, teleports), the forced-state ids with their re-sends and refusals, the redundant input frames, the message records, and the two ADR amendments. Town presence keeps its behaviour. Acceptance: the unit tests of the first acceptance bullet, and one per limit and per forced-state rule.
+- **M8.6b2: Players in the dungeon.** Depends on: M8.6b1, M8.5d2b (the start pose on a reconnect). Gate: none. Issue: #260.
 
 M8.6b owns the players' movement and the switch-off of the client's local authority; hits are M8.6d's. Written for the recommended answer (B); with (A) this task adds the server's simulation of each player from input frames and the owner's correction path instead of the owner's reports.
 - **Tick mapping:** each client keeps an estimate of the server's tick (from the ping round trip and the welcome's tick, smoothed), and stamps every input frame and report with its own tick and its view tick (question 1); the server maps them to its own and clamps them to the one view-lag cap (Decisions). Input and pose reports carry the last 4 input frames (data) redundantly, so a lost unreliable packet loses nothing.
@@ -1061,8 +1078,12 @@ Acceptance:
 
 ## M8.6c: Rooms and enemies on the server
 
-Depends on: M8.6b, M8.5d  
+Depends on: see its two parts  
 Gate: none
+
+**Split** ("Parallel order"):
+- **M8.6c1: Room membership and enemy messages (engine-free).** Depends on: M8.6a. Gate: none. Issue: #369. Holds each player's own room and the party's room, who is moved to which entry and when (seal, join, reconnect, revive, a pose outside a sealed room, no floor below), which players a room and its enemies may count, and the message records. It returns the move as a decision; sending it as a forced state is part 2's. Acceptance: a unit test for each case of the "Rooms read" and "Room membership and reconnects" bullets, and codec tests.
+- **M8.6c2: Rooms and enemies on the server.** Depends on: M8.6c1, M8.6b2. Gate: none. Issue: #261.
 
 - The melee grunt, the ranged and the heavy enemy (AI with `EnemyBrain`, telegraph zones, the ranged bolt as an enemy projectile), and the room flow (sealing, waves, gates) run only on the dungeon server. Clients get spawn, state snapshots, telegraph start and end, projectile spawns, gate changes and deaths (by room and enemy id, M4.4a) and show them interpolated. Telegraph zones render on the interpolated timeline, with their enemy (question 1). The enemies of this task don't hit players yet (their hits on players come with M8.6e). The avoidability check (`BossAvoidability`) runs for these enemies' attacks too, with the latency the hold doesn't cover added (Decisions, "One view-lag number"; as M8.6i for bosses); a failing attack is listed in the PR and its tuning is a follow-up. Bosses come with M8.6i.
 - Rooms read the connected players inside the room, not every player in the scene; when a room seals, living connected party members outside are moved to its entry (assumption 9); enemies don't target a dropped player (assumption 5) or a dead one (assumption 15). The sealing rule (assumption 9): a living connected member is never outside a sealed room, and a sealed room opens only when cleared. The server checks each living connected member's pose against a sealed room's bounds on every report and moves one outside it to the entry; examples are a seal, a first join after the seal, a reconnect, a revive whose body is outside (M8.6e, which owns revives), and a dodge, charge or knockback past a closing gate. The move is sent as M8.6b's forced-state message (the pose, cancelling client actions started within the round-trip window), and the check skips that player's reports whose applied forced-state id is below the latest one sent to it (M8.6b's forced-state ids). Cost: one bounds check per player per report (estimate, unmeasured). There is no per-room straggler flag: every room with waves seals, and a room that should never seal is a corridor (no waves; `room_corridor_never_seals` covers it). A paused run (assumption 5) keeps its rooms' seal state: rooms stop with the enemies and timers.
@@ -1083,8 +1104,12 @@ Acceptance:
 
 ## M8.6d: Hits on enemies over the network
 
-Depends on: M8.6c  
+Depends on: see its two parts  
 Gate: none
+
+**Split** ("Parallel order"):
+- **M8.6d1: Claim and activation rules on the server (engine-free).** Depends on: M8.6b1. Gate: none. Issue: #370. Holds the server's activations (opened only for an accepted attack, closed by the owner's report or the cap), a history of target postures read at a claim's view tick, claims checked against the attacker's accepted pose at their own tick or waiting for it within the hold, the `StateMismatch` count, one combo counter per player, and the message records. Acceptance: a unit test per rule, with the dropped claims counted, and codec tests.
+- **M8.6d2: Hits on enemies over the network.** Depends on: M8.6d1, M8.6c2. Gate: none. Issue: #262.
 
 - Clients' hitboxes send claims on enemies to the server (ADR 0004; under (B) from the owner's hitboxes); the server opens the activation when it accepts the attack (a basic attack or a skill, M8.6f for skills), resolves claims with its own enemy state and poses, and sends hit events to every client. An activation closes when its owner reports it closed, within a cap on its data length plus the owner's hit-stop (data), so hit-stop on the client never makes the server drop the swing's later hits. Claims and "activation closed" travel on one reliable ordered channel. Online, claims whose seen state differs from the server's (`StateMismatch`) are counted separately from solo's. Until M8.6f checks skills, the server opens a skill's activations unchecked (only basic attacks are tested here).
 - **Predicted feedback, first part** (question 1): on its own claim tick the attacker's client shows the spark, its own hit-stop and a provisional damage number, snapped to the server's event (a refused hit's number is removed); the target's reaction comes from the event until M8.6j predicts it. Every other client's presentation comes only from events. Each claim's target posture is judged at the claim's view tick.
@@ -1104,8 +1129,12 @@ Acceptance:
 
 ## M8.6e: Hits on players, HP, deaths and revives
 
-Depends on: M8.6d  
+Depends on: see its two parts  
 Gate: none
+
+**Split** ("Parallel order"):
+- **M8.6e1: Held hits, hitstun window and life rules (engine-free).** Depends on: M8.6b1, M8.6d1. Gate: none. Issue: #371. Holds the hold of an enemy hit, the view-tick order of held hits and claims, guard and dodge judged at the player's own tick, the hitstun window and its one forced state, held hits resolved at a drop, the run failing when every connected roster player is out, and the message records. Acceptance: a unit test per rule, including the cases in "Notes for this task's chat" and #263's comments, and codec tests.
+- **M8.6e2: Hits on players, HP, deaths and revives.** Depends on: M8.6e1, M8.6d2. Gate: none. Issue: #263.
 
 - Enemy attacks on players resolve on the server against the player's reported state at that tick (pose, dodging, guard, posture). Enemy melee, zone and projectile hits on players (the regular enemies of M8.6c) resolve here. The player's guard, dodge and pose are judged at its own tick, the enemy's attack timing at the view tick, and each enemy hit on a player is held for that player's measured view lag (capped by the view-lag number) before it resolves (question 1): the fresh guard press of the Guard (Q) and the guard's facing from the yaw in each input frame. Skill guard windows come with M8.6f.
 - The task defines and tests the order: held enemy hits and player claims resolve in view-tick order (an earlier interrupt voids a held hit; a death voids later claims); hitstun refusals apply to requests whose own tick is at or after T (a request is the player's own action and hitstun its own state, so both use its own clock, as guards and dodges do); a cancelled action is never shown for more than 6 ticks (data).
@@ -1134,7 +1163,7 @@ Acceptance:
 
 ## M8.6j: Predicted reactions
 
-Depends on: M8.6e
+Depends on: M8.6e2  
 Gate: none
 
 - **Attacker:** on its own claim the attacker's client also shows the start of the target's reaction (its hit-stop freeze and the start of its flinch or launch), presentation only, snapped to the server's event (question 1).
@@ -1147,7 +1176,7 @@ Acceptance:
 
 ## M8.6i: Bosses and projectiles on the server
 
-Depends on: M8.6e  
+Depends on: M8.6d2 (it runs next to M8.6e2: whichever of the two merges second adds an online scenario where a boss's hit lowers the bot's HP, and the failed run at the end of the first scenario below)  
 Gate: none
 
 - The mid-boss and the final boss (phases, patterns, the break gauge, their projectiles and multi-zone attacks) run only on the dungeon server; clients show them from events and snapshots.
@@ -1161,8 +1190,12 @@ Acceptance:
 
 ## M8.6f: Skills, MP, cooldowns and Wrath on the server
 
-Depends on: M8.6e, M8.6j  
-Gate: SR playtest
+Depends on: see its two parts  
+Gate: SR playtest (M8.6f2)
+
+**Split** ("Parallel order"):
+- **M8.6f1: Skill requests, MP, cooldowns and Wrath rules (engine-free).** Depends on: M8.6b1, M8.10a. Gate: none. Issue: #372. Holds the server's check of a skill press against its own record (rank, MP, cooldown, branch, items, runes, an unacknowledged forced state), the use snapshot built from that record, MP, cooldowns and Wrath per player with a seeded roll stream each, the guard windows from the skill's start with the fresh-press budget, the party-size multiplier, and the message records. Acceptance: a unit test per refusal and per rule, a snapshot equal to solo's for the same rank, items and runes, and codec tests.
+- **M8.6f2: Skills, MP, cooldowns and Wrath on the server.** Depends on: M8.6f1, M8.6e2. Gate: SR playtest. Issue: #264. It can be built next to M8.6j, but gets its `sr-playtest` label only once M8.6j is merged and in its branch, since the predicted reactions are part of the feel.
 
 - Skill guards: a skill's guard and perfect-guard windows count from the skill's start at the player's own tick (the start is the player's own state; `SkillStartTick`, not `FreshGuardPressTick`, M5.2e), with the fresh-press budget tracked from the commands.
 - A skill press (key or sequence) is a request the server checks with its own record (learned rank, MP, cooldown, branch, items and runes) before opening the skill's activations; the use snapshot is built on the server (ADR 0004), and the client's prediction shows the skill at once and is cancelled if the server refuses (with the "Not ready" cue).
@@ -1179,7 +1212,7 @@ Acceptance:
 
 ## M8.6g: Run results on the server
 
-Depends on: M8.6e, M8.5c, M8.5d, M8.10a  
+Depends on: M8.6e2, M8.5c1, M8.5d2b, M8.10a  
 Gate: none
 
 - `DungeonRun` on the server owns the run: the roster by `PlayerId`, kill EXP granted from the server's enemy data to connected roster players, run EXP and grades per player, reward chests rolled and claimed on the server (the pending chest cap from M8.2b, with the notice), and saving each player at the end through the queue. A player who used "Leave run" gets no run EXP and no chests; a failed run pays no run EXP and no chests, and kill EXP already earned stays (assumption 18).
@@ -1195,8 +1228,12 @@ Acceptance:
 
 ## M8.6h: Loot on the server
 
-Depends on: M8.6d, M8.5c, M8.5d, M8.10a  
+Depends on: see its two parts  
 Gate: none
+
+**Split** ("Parallel order"):
+- **M8.6h1: Pick-up settling and thrown items (engine-free).** Depends on: M8.6a, M8.10a, M8.5c1. Gate: none. Issue: #373. Holds the settle rule and the claim's checks (it takes ticks already clamped), the thrown item's reserved and frozen slot, the order of the taker's and the thrower's saves, voiding claims at a leave or a drop, refusing with no item ids left (#266's comments), and the message records. Acceptance: the two unit-test bullets below, a unit test per rule above, and codec tests.
+- **M8.6h2: Loot on the server.** Depends on: M8.6h1, M8.6d2, M8.5d2b. Gate: none. Issue: #266.
 
 - Drop rolls, scatter and settling run on the server with the server's seeds; ground drops (with their beams) are sent to the clients in the room; R sends a pick-up request with its view tick, and the server settles claims as assumption 16 says (the hold, `LandedTick`, the server pose at the claim tick, pickup range, one claim per player per tick with the earliest kept, so `GroundLoot.Claim` never gets two); `GroundLoot.Claim`'s doc comment (the server filling place and tick from its own state) is updated to match; thrown drops are requests too (M8.10a's drop) and stay saved in the thrower's reserved slot, frozen for every request, until someone takes them and the taker's save has settled (assumption 17).
 - The dungeon stops refusing Drop (M8.5b refused it until this task's thrown-slot reservation).
@@ -1277,7 +1314,7 @@ Acceptance: the three acceptance bullets above, for the town's commands.
 
 #### M8.8a2: Role-gated world commands and the dungeon's console
 
-Depends on: M8.8a1, M8.6b, M8.6d  
+Depends on: M8.8a1, M8.6b2, M8.6d2  
 Gate: none  
 Issue: #348
 
@@ -1287,7 +1324,7 @@ Acceptance: unit tests (a Player and a Moderator refused each world command, a D
 
 ## M8.8b: Moderator tools
 
-Depends on: M8.8a1 (not M8.8a2), M8.5e  
+Depends on: M8.8a1 (not M8.8a2), M8.5e1  
 Gate: none
 
 - Kick (disconnects a player with a reason), mute and unmute (until the server restarts or a time, data; M8.3b's mute hook; the town sends mute changes to the dungeon holding the player over the control link, and a kick of a dungeon player as "drop player (kicked)", M8.5e), and logs: the server writes chat and commands to a log file on its PC (rotated by size, data, estimate 10 MB), readable by a Moderator with a `logs` command showing the last lines.

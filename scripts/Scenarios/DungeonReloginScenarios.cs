@@ -74,6 +74,7 @@ public sealed class ReloginDuringDungeonWindowScenario : DungeonHandoffScenario
                 && new Vector2(p.GlobalPosition.X - HeldAt.X, p.GlobalPosition.Z - HeldAt.Z).Length() < 0.1f && Mathf.Abs(p.GlobalPosition.Y - HeldAt.Y) < 0.2f
                 && p.GlobalPosition.DistanceTo(new Vector3(0, 0, 22)) > 2 && Mathf.Abs(Mathf.AngleDifference(p.Rotation.Y, HeldYaw)) < 0.01f)
             .Check(20, "and dead", _ => PlayerController.Local is { Life.State: LifeState.Dead })
+            .At(20, ctx => ctx.Screenshot("held_pose_dead"), "picture her back dead at the held pose")
             .At(20, _ => Dungeon?.QueueFree(), "close the dead connection");
         WaitRoutine(s, 21, () => $"store_log {Hero}", r => Regex.IsMatch(Calls(r), "^RRRW+RRR$"),
             "the store still holds only those calls: no town read or write for Ana, no second dungeon read");

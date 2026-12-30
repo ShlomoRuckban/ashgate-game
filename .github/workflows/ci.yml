@@ -21,7 +21,8 @@ jobs:
   build-test:
     runs-on: ubuntu-latest
     # Unit tests without the freeze search (its own job below), then the scenarios.
-    timeout-minutes: 30
+    # Room above the job's ~29 min (2026-12-30); minutes are free on this public repo.
+    timeout-minutes: 45
     steps:
       # No LFS checkout: CI downloads would eat the 10 GiB/month LFS bandwidth quota.
       - uses: actions/checkout@v4

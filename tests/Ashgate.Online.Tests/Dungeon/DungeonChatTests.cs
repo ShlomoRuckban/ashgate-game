@@ -3,6 +3,7 @@ using Ashgate.Combat.Items;
 using Ashgate.Online.Chat;
 using Ashgate.Online.Dungeon;
 using Ashgate.Online.Instances;
+using Ashgate.Online.Parties;
 using Ashgate.Online.Protocol;
 using Ashgate.Online.Storage;
 using Ashgate.Online.Tests.Instances;
@@ -130,7 +131,7 @@ public class DungeonChatTests
         w.Join(0);
         w.Join(1);
 
-        foreach (var command in new[] { "/invite Tester", "/leave", "/trade Tester" })
+        foreach (var command in new[] { "/invite Tester", "/accept", "/trade Tester" })
         {
             var sends = w.Say(0, command);
             var line = Assert.IsType<ChatLineMessage>(Assert.Single(sends, s => s.PeerId == World.Peer(0)).Message);
@@ -189,9 +190,54 @@ public class DungeonChatTests
         Assert.Equal(new ChatRefusedMessage(ChatRefusal.NotInParty), Assert.Single(w.Say(1, "out")).Message);
         Assert.Equal([new PartyChatLine(w.Heroes[0], "Tester", "still a party")], w.Chat.TakeLinkSends());
         // Commands still answer the one left out.
-        Assert.Equal(DungeonChat.TownOnlyText, Assert.IsType<ChatLineMessage>(Assert.Single(w.Say(1, "/leave")).Message).Text);
+        Assert.Equal(DungeonChat.TownOnlyText, Assert.IsType<ChatLineMessage>(Assert.Single(w.Say(1, "/trade Tester")).Message).Text);
 
         w.Chat.LeftParty(w.Heroes[2]);
         Assert.Empty(w.Chat.FromTown(new PartyChatLine(w.Heroes[2], "Tester", "gone too")));
+    }
+
+    [Fact]
+    public void Leave_and_remove_go_to_the_town_with_the_senders_character_and_answer_nothing_here_yet()
+    {
+        var w = new World(members: 2, muted: 1);
+        w.Join(0);
+        w.Join(1);
+
+        Assert.Empty(w.Say(0, "/leave"));
+        // Muted, a player can still leave its party or remove a member.
+        Assert.Empty(w.Say(1, "/remove Tester"));
+
+        Assert.Equal(new IMessage[] { new DungeonPartyCommand(w.Heroes[0], PartyCommand.Leave, ""), new DungeonPartyCommand(w.Heroes[1], PartyCommand.Remove, "Tester") },
+            w.Chat.TakeLinkSends());
+    }
+
+    [Fact]
+    public void A_removal_naming_nobody_or_a_name_longer_than_any_is_answered_here_and_never_reaches_the_town()
+    {
+        var w = new World(members: 1);
+        w.Join(0);
+
+        var usage = Assert.IsType<ChatLineMessage>(Assert.Single(w.Say(0, "/remove")).Message);
+        var tooLong = Assert.IsType<ChatLineMessage>(Assert.Single(w.Say(0, "/remove " + new string('n', PartyWire.MaxNameBytes + 1))).Message);
+
+        Assert.Equal((ChatChannel.System, PartyText.RemoveUsage), (usage.Channel, usage.Text));
+        Assert.Equal((ChatChannel.System, PartyText.Refusal(PartyRefusal.TargetNotInParty)), (tooLong.Channel, tooLong.Text));
+        Assert.Empty(w.Chat.TakeLinkSends());
+    }
+
+    [Fact]
+    public void The_towns_system_line_reaches_its_player_here_also_while_it_is_leaving_and_nobody_else()
+    {
+        var w = new World(members: 3);
+        w.Join(0);
+        w.Join(1);
+        var line = new ChatLineMessage(ChatChannel.System, "", "You left the party.");
+
+        Assert.Equal([new TownChatSend(World.Peer(0), line)], w.Chat.FromTown(new DungeonSystemLine(w.Heroes[0], line.Text)));
+        Assert.True(w.Players.SendBack(w.Id(0)));
+        Assert.Equal([new TownChatSend(World.Peer(0), line)], w.Chat.FromTown(new DungeonSystemLine(w.Heroes[0], line.Text)));
+        // A roster member not here, and a stranger, get nothing.
+        Assert.Empty(w.Chat.FromTown(new DungeonSystemLine(w.Heroes[2], line.Text)));
+        Assert.Empty(w.Chat.FromTown(new DungeonSystemLine(Guid.NewGuid(), line.Text)));
     }
 }

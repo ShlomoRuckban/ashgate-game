@@ -1,5 +1,6 @@
 using Ashgate.Online.Chat;
 using Ashgate.Online.Instances;
+using Ashgate.Online.Parties;
 using Ashgate.Online.Protocol;
 using Ashgate.Online.Town;
 
@@ -12,15 +13,16 @@ namespace Ashgate.Online.Dungeon;
 /// the town reports out of the party (<see cref="LeftParty"/>) neither gets nor sends them any more. Each party line also goes to
 /// the town (<see cref="TakeLinkSends"/>), which hands it to the roster members back in town and still in the party; a line from
 /// one of those (<see cref="FromTown"/>) reaches the roster players here. A roster member muted at the start (the roster's flag) or
-/// later (<see cref="MuteChanged"/>) is refused as in town. The town's party and trade commands answer that they work only in
-/// town. Each player's rate windows live in a <see cref="ChatSender"/> kept by player id until <see cref="Leave"/>. Driven from the
+/// later (<see cref="MuteChanged"/>) is refused as in town. The party's <c>/leave</c> and <c>/remove</c> go to the town
+/// (<see cref="DungeonPartyCommand"/>, plan assumption 6), which answers with a system line; the other party commands and trading
+/// answer that they work only in town. Each player's rate windows live in a <see cref="ChatSender"/> kept by player id until <see cref="Leave"/>. Driven from the
 /// dungeon's main thread. Cost per line: one pass over the dungeon's players (at most <see cref="InstanceLimits.MaxRoster"/>)
 /// (estimate, unmeasured), at most the rate limit's lines per player, and one link message per party line.
 /// </summary>
 public sealed class DungeonChat : IPartyLookup, IMuteLookup
 {
     /// <summary>Commands that only the town runs.</summary>
-    public static readonly IReadOnlyList<string> TownOnlyCommands = ["invite", "leave", "remove", "accept", "decline", "trade"];
+    public static readonly IReadOnlyList<string> TownOnlyCommands = ["invite", "accept", "decline", "trade"];
 
     /// <summary>The answer to a town-only command typed in a dungeon (placeholder text).</summary>
     public const string TownOnlyText = "That command works only in town.";
@@ -29,7 +31,7 @@ public sealed class DungeonChat : IPartyLookup, IMuteLookup
     private readonly Dictionary<long, ChatSender> _senders = [];
     private readonly Dictionary<Guid, bool> _mutes = [];
     private readonly HashSet<Guid> _leftParty = [];
-    private readonly List<PartyChatLine> _linkSends = [];
+    private readonly List<IMessage> _linkSends = [];
 
     public DungeonChat(DungeonPlayers players, ChatLimits? limits = null)
     {
@@ -37,6 +39,9 @@ public sealed class DungeonChat : IPartyLookup, IMuteLookup
         Rules = new ChatRules(ChatPlace.Dungeon, this, limits, this);
         foreach (var name in TownOnlyCommands)
             Rules.Commands.Register(name, c => [ChatRules.SystemLine(c.SenderId, TownOnlyText)], allowWhenMuted: true);
+        Rules.Commands.Register("leave", c => ToTown(c, PartyCommand.Leave, ""), allowWhenMuted: true);
+        Rules.Commands.Register("remove", c => c.Arguments.Count == 0 ? [ChatRules.SystemLine(c.SenderId, PartyText.RemoveUsage)] : ToTown(c, PartyCommand.Remove, c.Arguments[0]),
+            allowWhenMuted: true);
     }
 
     public ChatRules Rules { get; }
@@ -84,8 +89,17 @@ public sealed class DungeonChat : IPartyLookup, IMuteLookup
         return [.. PartyPlayers(roster).Select(p => new TownChatSend(p.PeerId!.Value, message))];
     }
 
-    /// <summary>Party lines for the town, oldest first.</summary>
-    public IReadOnlyList<PartyChatLine> TakeLinkSends()
+    /// <summary>The town's system line for a roster player: to its connection here, also while it is leaving (a <c>/leave</c>'s answer); nothing for a player not here.</summary>
+    public IReadOnlyList<TownChatSend> FromTown(DungeonSystemLine line)
+    {
+        ArgumentNullException.ThrowIfNull(line);
+        return _players.Players.FirstOrDefault(p => p.CharacterId == line.CharacterId) is { PeerId: { } peer }
+            ? [new TownChatSend(peer, new ChatLineMessage(ChatChannel.System, "", line.Text))]
+            : [];
+    }
+
+    /// <summary>Party lines and party commands for the town, oldest first.</summary>
+    public IReadOnlyList<IMessage> TakeLinkSends()
     {
         if (_linkSends.Count == 0) return [];
         var taken = _linkSends.ToArray();
@@ -120,6 +134,16 @@ public sealed class DungeonChat : IPartyLookup, IMuteLookup
         if (_players.Find(playerId) is not { } player) return false;
         if (_mutes.TryGetValue(player.CharacterId, out var changed)) return changed;
         return _players.Roster?.Members.FirstOrDefault(m => m.CharacterId == player.CharacterId)?.Muted == true;
+    }
+
+    // The party lives in the town: the command goes there, and its answer comes back as a system line.
+    private IReadOnlyList<ChatDelivery> ToTown(ChatCommand c, PartyCommand command, string target)
+    {
+        if (_players.Find(c.SenderId) is not { } player) return [];
+        // A name longer than any name names nobody in the party.
+        if (System.Text.Encoding.UTF8.GetByteCount(target) > PartyWire.MaxNameBytes) return [ChatRules.SystemLine(c.SenderId, PartyText.Refusal(PartyRefusal.TargetNotInParty))];
+        _linkSends.Add(new DungeonPartyCommand(player.CharacterId, command, target));
+        return [];
     }
 
     private IEnumerable<DungeonPlayer> PartyPlayers(RosterMessage roster) =>

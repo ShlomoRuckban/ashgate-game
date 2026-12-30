@@ -69,3 +69,20 @@ public sealed record JoinDungeonMessage(Guid CharacterId, string Token) : IMessa
         return true;
     }
 }
+
+/// <summary>
+/// The player's "Leave run" (plan assumption 18): the dungeon saves it and sends it back to town with a
+/// <see cref="DisconnectReason.ReturnedToTown"/> goodbye; the party carries on without it.
+/// </summary>
+public sealed record LeaveRunMessage : IMessage
+{
+    public const int MaxBytes = 1;
+
+    public MessageKind Kind => MessageKind.LeaveRun;
+
+    public void Write(PacketWriter w)
+    {
+    }
+
+    public static IMessage? Read(PacketReader r) => new LeaveRunMessage();
+}

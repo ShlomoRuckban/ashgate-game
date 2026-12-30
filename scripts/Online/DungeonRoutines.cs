@@ -18,7 +18,7 @@ public static class DungeonRoutines
     public static readonly IReadOnlyDictionary<string, Func<DungeonServer, string[], string>> All =
         new Dictionary<string, Func<DungeonServer, string[], string>>(StringComparer.Ordinal)
         {
-            // Sends the player playing <character id> back to the town (until the Leave run exists): saved, reported, then the goodbye.
+            // Sends the player playing <character id> back to the town (standing in for the run's Return): saved, reported, then the goodbye.
             ["send_back"] = (server, args) =>
             {
                 var players = server.Players ?? throw new InvalidOperationException("the dungeon has no players yet");
@@ -36,11 +36,17 @@ public static class DungeonRoutines
                 if (player.Player.AddExp(amount) is null) throw new InvalidOperationException("refused: the player is leaving");
                 return $"{player.Player.Level.Level} {player.Player.Level.Exp}";
             },
-            // The run ended; the end timeout starts.
-            ["end_run"] = (server, _) =>
+            // "end_run [cleared|failed]" (cleared when not given): the run ended; the end timeout starts, and after a clear the idle return. "<end timeout ticks>".
+            ["end_run"] = (server, args) =>
             {
                 var players = server.Players ?? throw new InvalidOperationException("the dungeon has no players yet");
-                players.RunEnded(server.Tick);
+                var outcome = args switch
+                {
+                    [] or ["cleared"] => Instances.RunOutcome.Cleared,
+                    ["failed"] => Instances.RunOutcome.Failed,
+                    _ => throw new ArgumentException("expected cleared or failed"),
+                };
+                players.RunEnded(server.Tick, outcome);
                 return $"{players.EndTimeoutTicks}";
             },
             // "presence <character id>": "<x> <y> <z> <last sequence> <stale> <clamps> <not in dungeon> <node x> <node y> <node z>", the pose the

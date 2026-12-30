@@ -47,11 +47,21 @@ public sealed record ClientConfig
     public const int MinEnterWorldBudgetMs = 1_000;
     public const int MaxEnterWorldBudgetMs = 120_000;
 
+    /// <summary>
+    /// How long the player stays in the town or a dungeon before the next travel counts its legs afresh (estimate), counted in
+    /// game ticks: longer than a dungeon that keeps dropping the player stays up, so a town and dungeon that keep sending the
+    /// character back and forth stop at <c>WorldTravel.MaxLegs</c>.
+    /// </summary>
+    public const int DefaultTravelSettleMs = 60_000;
+    public const int MinTravelSettleMs = 1_000;
+    public const int MaxTravelSettleMs = 600_000;
+
     /// <summary>The servers the server select screen lists, in file order; never empty.</summary>
     public IReadOnlyList<ServerEntry> Servers { get; init; } = [DefaultServer];
     public int AnswerTimeoutMs { get; init; } = DefaultAnswerTimeoutMs;
     public int JoinTimeoutMs { get; init; } = DefaultJoinTimeoutMs;
     public int EnterWorldBudgetMs { get; init; } = DefaultEnterWorldBudgetMs;
+    public int TravelSettleMs { get; init; } = DefaultTravelSettleMs;
 
     /// <summary>The backend's address for the login, or null: the game's project setting is used then.</summary>
     public Uri? BackendUrl { get; init; }
@@ -81,6 +91,7 @@ public static class ClientConfigReader
     public const string AnswerTimeoutMs = "answer_timeout_ms";
     public const string JoinTimeoutMs = "join_timeout_ms";
     public const string EnterWorldBudgetMs = "enter_world_budget_ms";
+    public const string TravelSettleMs = "travel_settle_ms";
     public const string BackendUrl = "backend_url";
 
     /// <summary><paramref name="json"/> null means there is no file.</summary>
@@ -145,6 +156,14 @@ public static class ClientConfigReader
             else
                 lines.Add($"{source}: {EnterWorldBudgetMs} is not a number of ms; using {budget}");
 
+            var settle = fallback.TravelSettleMs;
+            if (!root.TryGetProperty(TravelSettleMs, out var s) || s.ValueKind == JsonValueKind.Null)
+                lines.Add($"{source}: no {TravelSettleMs}; using {settle}");
+            else if (s.ValueKind == JsonValueKind.Number && s.TryGetInt32(out var sms) && sms is >= ClientConfig.MinTravelSettleMs and <= ClientConfig.MaxTravelSettleMs)
+                settle = sms;
+            else
+                lines.Add($"{source}: {TravelSettleMs} is not {ClientConfig.MinTravelSettleMs} to {ClientConfig.MaxTravelSettleMs} ms; using {settle}");
+
             Uri? backend = null;
             if (!root.TryGetProperty(BackendUrl, out var b) || b.ValueKind == JsonValueKind.Null)
                 lines.Add($"{source}: no {BackendUrl}; using the game's setting");
@@ -152,7 +171,8 @@ public static class ClientConfigReader
                 // The value isn't quoted: a key pasted in by mistake would land in the log.
                 lines.Add($"{source}: {BackendUrl} is not an absolute http or https address without user info, query or fragment; using the game's setting");
 
-            return new ClientConfig { Servers = servers, AnswerTimeoutMs = timeout, JoinTimeoutMs = join, EnterWorldBudgetMs = budget, BackendUrl = backend };
+            return new ClientConfig { Servers = servers, AnswerTimeoutMs = timeout, JoinTimeoutMs = join, EnterWorldBudgetMs = budget, TravelSettleMs = settle,
+                BackendUrl = backend };
         }
     }
 

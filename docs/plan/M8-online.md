@@ -92,8 +92,8 @@ SR asked to finish M8 earlier by running the rest in parallel. For the tasks sti
 | M8.8a2, M8.6i | Lets `spawn_enemy` spawn the two bosses; M8.8a2 refuses them until M8.6i is merged. |
 | M8.6e2, M8.6h2 | Refuses a pick-up whose own tick falls while the server holds the player knocked down (as solo, `CanPickUp`). Scenario: a heavy's slam knocks the bot down beside a drop and the bot presses R: refused, the drop stays; after the get-up R takes it. |
 | M8.6e1, M8.6f1 | Uses the first one's fresh-press budget for guards: one budget per player, shared by Guard (Q) and skill guards (ADR 0004). |
-| M8.5d2b, M8.5e2 | Keeps one path in the game after a lost dungeon connection: join through the town, which routes back to a live dungeon, or takes the player in with the notice once the dungeon is confirmed gone. Scenario: with the game itself as one of the players, killing the dungeon ends in town with the notice, not on the login screen. |
-| M8.5e2, M8.6g | Finishes the release of a character whose Leave-run save failed. |
+| M8.5d2b, M8.5e2a | Keeps one path in the game after a lost dungeon connection: join through the town, which routes back to a live dungeon, or takes the player in with the notice once the dungeon is confirmed gone. Scenario: with the game itself as one of the players, killing the dungeon ends in town with the notice, not on the login screen. Done by M8.5e2a (`OnlineDungeon`, `Travel`, `WorldTravel`; scenario `dungeon_process_killed`); M8.5d2b keeps only the pose and state on return. |
+| M8.5e2b, M8.6g | Finishes the release of a character whose Leave-run save failed. |
 
 ## Backend requests (asked on `ashgate-backend`, not built here)
 
@@ -212,7 +212,7 @@ Each hand-off to M8 and where it lands. "Deferred" ones say why.
 | A throwing bot `BetweenFrames` handler: in `ScenarioRunner._PhysicsProcess`, `PaceBotFrame()` runs before the parent-exit and stop checks, so a handler that throws skips the sleep and those checks; the bot spins at full speed and, if its parent was killed, stays orphaned using a core on the shared PC. Fix then: run the parent and stop checks first, and turn a handler exception into `Finish(Outcome.Fail, ...)` (M8.1c) | Settled by M8.2e3: the parent and stop checks run first, and a throwing handler fails the bot (`ScenarioRunner.PaceBotFrame`) |
 | Non-ASCII child output: `ChildProcess.Drain` decodes each 4 KiB chunk on its own with `Encoding.UTF8.GetString`, so a multi-byte character split across a chunk edge is corrupted. Fix then: one `Encoding.UTF8.GetDecoder()` per pipe (M8.1c) | M8.3c (done: `Testing/Utf8LineReader.cs`, one decoder per pipe, with a test splitting a character across a 4 KiB edge) |
 | A bot's `RoundTripMs` stamps the pong while it serves its connection between frames (about 1 ms late), a release client at the tick's poll (up to a frame, about 16.7 ms, later): a player reads up to a frame more than a bot on the same link (M8.1c) | The first task that shows ping to players |
-| A `Refused` connection (another version, server full, handshake timeout) is never retried automatically (M8.1b) | Settled by M8.2e3 for Enter world (`Sessions/JoinRetry.cs`): a hello refusal is never retried; a `ServerFull` or `HandshakeTimeout` goodbye before the town loads is. M8.5d2b keeps the reconnect after a drop |
+| A `Refused` connection (another version, server full, handshake timeout) is never retried automatically (M8.1b) | Settled by M8.2e3 for Enter world (`Sessions/JoinRetry.cs`): a hello refusal is never retried; a `ServerFull` or `HandshakeTimeout` goodbye before the town loads is. The game's own return after a lost dungeon connection is done by M8.5e2a (it joins the town, which routes it back while the run holds the character); M8.5d2b keeps the pose and state on return |
 | `DataVersion.Current` is worked out lazily on the client's main thread at its first connect. It was measured at 143 to 153 ms on a client and 179 ms on a server child, in fresh processes, so the first connect hitches about 9 frames (M8.12 review) | M8.2e2b1 (worked out behind the login screen, deferred past its first frame; scenario runs keep the lazy first-connect path) |
 | The client's data refusal warning has no cap; that is fine while nothing retries a refused connection automatically (M8.12 review) | Settled by M8.2e3: `Diagnostics/DataRefusalWarnings.cs` caps the client's warnings like the server's |
 | The server's data refusal warning budget (8 versions per `DataWarnWindowTicks`) is shared by all peers, so one client sending junk versions can keep a real mismatched player from being named in that window (M8.12 review) | Settled by M8.2e3: a budget per peer address (2 versions from one address, 8 per window in all; `DataRefusalWarnings`, `online_data_refusal_log_capped`) |
@@ -974,7 +974,7 @@ Issue: #352
   - A member removed or leaving before its dungeon join loads is sent back with no reason shown (the dungeon drops the "removed" line, the town's notice reaches no peer, `WorldTravel.cs` logs the refusal only): the town keeps the notice and sends it as a system line on that character's town join; scenario: a `dungeon_remove_before_join` variant with the game as the removed member. M8.5d2b.
   - After Leave run the client keeps full local control while the server has frozen the player (requests refused, pose reports ignored, chat lines such as `/leave` dropped with no answer) until the save settles: freeze local gameplay input and `PlayerInput` once `LeaveRunSent` and show the travel label. M8.6c (kill EXP and pickups in that window would be lost from then on).
   - `LeaveRunButton.Disabled` is set only when the menu opens, so a menu left open during the idle return shows Leave run live (the press does nothing): close the menu when travel starts, or refresh it while open. M8.6c, with the local freeze above.
-  - A failed Leave-run save kicks with `ProgressNotSaved` and keeps the character held until the dungeon exits, which is open-ended before a server-side run end: a reroute or release path. M8.5e2, with M8.6g's run end.
+  - A failed Leave-run save kicks with `ProgressNotSaved` and keeps the character held until the dungeon exits, which is open-ended before a server-side run end: a reroute or release path. M8.5e2b, with M8.6g's run end.
   - A party `/leave` or `/remove` is dropped silently while the control link is down (the dungeon's `SendLink` and `TownDungeons.OnMemberLeft` skip with no log line): log both skips. M8.5d2b.
   - A member removed while its join is read whose connection then drops is released with the log reason "its join token ran out unused" instead of "left the party" (outcome correct). M8.5d2b.
   - A broken doc comment line in `DungeonLeaveScenarios.cs` (~51-52). M8.5d2b.
@@ -1006,7 +1006,7 @@ Gate: none
 Issue: #362
 
 - The state on return: a reconnect and a relogin takeover (the "From M8.5e1" bullet above) bring the player back at the pose the dungeon held (a new start-pose message to the client), with its life state (a dead player dead at its body's pose with its revives left; a life state the dungeon holds per player, set by a test routine until M8.6e); the off-floor fallback to the dungeon's entry (the navigable level's check, data distance).
-- Ledger rows: the reconnect after a drop (M8.1b: the game joins again on its own after a lost dungeon connection), a reconnect from inside a packet handler (M8.1c), and the chests of a dropped roster player (with M8.6g).
+- Ledger rows: the reconnect after a drop (M8.1b: the game's own join after a lost dungeon connection is done by M8.5e2a, so only the pose and state on return are left here), a reconnect from inside a packet handler (M8.1c), and the chests of a dropped roster player (with M8.6g).
 - The reaction state on return (hitstun, knockdown, get-up) is M8.6e's, for a reconnect and a takeover alike.
 - The #352 hand-offs marked M8.5d2b in M8.5d2's list above.
 
@@ -1096,7 +1096,7 @@ Acceptance:
 - Online scenario: killing the dungeon process mid-run returns both players to town with the notice; a dungeon process that stops answering (a server test routine hangs it) is killed before its characters are reloaded; a forged token is refused by the dungeon.
 - The instance maximum refuses a party with its reason when every slot is used.
 
-**Split** (M8.5e2 task chat, 2026-12-30): two PRs, each with its own issue. M8.5e2a takes the first two bullets and the acceptance above; M8.5e2b takes the client hand-offs and #358's lows. A task that depends on M8.5e2 (and so on M8.5e) waits for both.
+**Split** (M8.5e2 task chat, 2026-12-30): two PRs, each with its own issue. M8.5e2a takes the first two bullets and the acceptance above; M8.5e2b takes the client hand-offs, the fourth bullet (from #352, a failed Leave-run save's reroute or release, with M8.6g) and #358's lows. A task that depends on M8.5e2 (and so on M8.5e) waits for both.
 
 #### M8.5e2a: Failed instances on the servers and the way back to town
 
@@ -1117,6 +1117,7 @@ Gate: none
 Issue: #367
 
 - Client hand-offs from M8.5b2b1 (#342): a shorter connect timeout for a hop, a closing dungeon's join routed to town (a `ServerShutdown` goodbye before the join, a `ServerStopping` refusal, and a join for a character the dungeon let go in the routing window: refused `BackToTown` before the token check), and a join timeout that names the dungeon.
+- From #352 (M8.5d1's review): a failed Leave-run save kicks with `ProgressNotSaved` and holds the character until the dungeon exits; add a reroute or release path (with M8.6g's run end).
 - #358's lows from M8.5e1's reviews: a routed join runs `DungeonCharacterOf` too; a routed join that never hops can't keep a character held by re-asking for tokens; a character a dungeon can't save no longer locks its account out until the dungeon exits; the route wait against the save limit; `WorldTravel.FromLogin` returning quietly after "Entering the dungeon...".
 
 Acceptance: unit tests for each rule; an online scenario where a relogin routed with a fresh token whose dungeon sends the character back before the new client arrives lands the client in town.

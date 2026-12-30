@@ -39,15 +39,11 @@ public sealed class DungeonProcesses : IDungeonLauncher
         public bool Stopping { get; set; }
     }
 
-    /// <summary>How often a watched process (another town's, adopted) is checked (estimate: one OS lookup each).</summary>
-    private const ulong WatchIntervalMs = 500;
-
     /// <summary>How far two reads of one process's start time may differ (Linux derives it from the boot time, read per process).</summary>
     private const long StartTimeToleranceMs = 2000;
 
     private readonly Dictionary<long, Child> _children = [];
-    private readonly Dictionary<long, ProcessIdentity> _watched = [];
-    private ulong _watchedCheckedMs;
+    private readonly WatchedProcesses _watched = new(Runs, KillByOs, line => GD.Print(line));
     private readonly List<long> _exited = [];
     private readonly List<string> _read = [];
     private readonly int _linkPort;
@@ -101,12 +97,7 @@ public sealed class DungeonProcesses : IDungeonLauncher
     public ProcessIdentity? IdentityOf(long instanceId) => _children.TryGetValue(instanceId, out var c) ? c.Identity : null;
 
     /// <summary>Watches an adopted instance's process (no pipes: another town started it); its exit is noted like a child's.</summary>
-    public void Watch(long instanceId, ProcessIdentity process)
-    {
-        _watched[instanceId] = process;
-        GD.Print($"[server] watching dungeon process {process.Pid} (instance {instanceId}, from the last town)");
-        _watchedCheckedMs = 0;
-    }
+    public void Watch(long instanceId, ProcessIdentity process) => _watched.Watch(instanceId, process);
 
     /// <summary>The process's identity now, or null when no process has that id (or it can't be read).</summary>
     private static ProcessIdentity? Identify(int pid)
@@ -126,40 +117,10 @@ public sealed class DungeonProcesses : IDungeonLauncher
     private static bool Runs(ProcessIdentity process) =>
         Identify(process.Pid) is { } now && Math.Abs(now.StartedUnixMs - process.StartedUnixMs) <= StartTimeToleranceMs;
 
-    private void PumpWatched()
-    {
-        if (_watched.Count == 0 || (_watchedCheckedMs != 0 && Time.GetTicksMsec() - _watchedCheckedMs < WatchIntervalMs)) return;
-        _watchedCheckedMs = Time.GetTicksMsec();
-        foreach (var (id, process) in new List<KeyValuePair<long, ProcessIdentity>>(_watched))
-        {
-            if (Runs(process)) continue;
-            _watched.Remove(id);
-            GD.Print($"[server] dungeon process {process.Pid} (instance {id}, from the last town) is gone");
-            _exited.Add(id);
-        }
-    }
-
     public void Stop(long instanceId)
     {
-        if (_watched.Remove(instanceId, out var watched))
-        {
-            if (Runs(watched))
-            {
-                GD.Print($"[server] stopping dungeon process {watched.Pid} (instance {instanceId}, from the last town)");
-                try
-                {
-                    using var p = System.Diagnostics.Process.GetProcessById(watched.Pid);
-                    p.Kill();
-                    p.WaitForExit(2000);
-                }
-                catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
-                {
-                    GD.Print($"[server] dungeon process {watched.Pid} couldn't be stopped ({e.GetType().Name}); counted as gone");
-                }
-            }
-            _exited.Add(instanceId);
-            return;
-        }
+        // Like a child's: killed, and reported exited only once the OS no longer runs it; the town asks again until then.
+        if (_watched.Stop(instanceId, (long)Time.GetTicksMsec(), _exited)) return;
         if (!_children.TryGetValue(instanceId, out var child))
         {
             if (!_exited.Contains(instanceId)) _exited.Add(instanceId);
@@ -216,7 +177,7 @@ public sealed class DungeonProcesses : IDungeonLauncher
     /// <summary>Reads each process's output since the last call and notes the processes that exited (after their last lines).</summary>
     public void Pump()
     {
-        PumpWatched();
+        _watched.Pump((long)Time.GetTicksMsec(), _exited);
         foreach (var child in new List<Child>(_children.Values))
         {
             if (child.Stopping)

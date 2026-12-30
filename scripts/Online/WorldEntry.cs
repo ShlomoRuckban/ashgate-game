@@ -41,6 +41,9 @@ public static class WorldEntry
     /// <summary>The server picked at login, whose town the player joins (also on the way back from a dungeon); null outside the online world.</summary>
     public static Hosting.ServerEntry? Server { get; private set; }
 
+    /// <summary>The travels' legs between the town and a dungeon, counted across travels (<see cref="WorldTravel.MaxLegs"/>).</summary>
+    public static Sessions.TravelLegs Legs { get; } = new(WorldTravel.MaxLegs);
+
     /// <summary>
     /// What the login screen shows when it next opens after the town (null: nothing), whether it logs out first, the
     /// character just played, which the select view selects again, and the server it was played on, whose character
@@ -140,6 +143,7 @@ public static class WorldEntry
         tree.Root.AddChild(scene);
         tree.CurrentScene = scene;
         old?.QueueFree();
+        Legs.Entered((long)Engine.GetPhysicsFrames());
         GD.Print($"{Tag} entered the {(dungeon ? "dungeon" : "town")} as {joined.CharacterName} (player {playerId}, level {skills.Level}, {items.Bag.Count} bag items)");
         return true;
     }
@@ -166,6 +170,7 @@ public static class WorldEntry
 
     private static void Reset()
     {
+        Legs.Reset();
         OwnRequests.End();
         PlayerId = 0;
         InDungeon = false;

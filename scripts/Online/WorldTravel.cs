@@ -10,7 +10,7 @@ namespace Ashgate.Online;
 /// (<see cref="FromLogin"/>), starts one to the dungeon, the dungeon's
 /// <see cref="DisconnectReason.ReturnedToTown"/> goodbye or a lost dungeon connection (<see cref="OnlineDungeon"/>) one back to the
 /// town, and a town that routes that join to the dungeon still holding the character one there again (at most <see cref="MaxLegs"/>
-/// legs in all). It drives the
+/// legs, across travels, until the player stays in one scene for a while). It drives the
 /// engine-free <see cref="Travel"/> on the <c>OnlineConnection</c> autoload: the town is left with a goodbye, the dungeon joined
 /// with the handoff's token, or the town joined again with the login's session token, on the server picked at login
 /// (<see cref="WorldEntry.Server"/>). The current scene stays up (the player was frozen by the start) until the next one is
@@ -24,12 +24,14 @@ public partial class WorldTravel : CanvasLayer
     public const string ToTownText = "Returning to town...";
     private const string Tag = "[world]";
 
-    /// <summary>Legs one travel may take, its first included, before it gives up (estimate: there, back, there again, back again).</summary>
+    /// <summary>
+    /// Legs the travels may take before the player stays in one scene for the settle time (<see cref="WorldEntry.Legs"/>,
+    /// <see cref="Hosting.ClientConfig.TravelSettleMs"/>), before they give up (estimate: there, back, there again, back again).
+    /// </summary>
     public const int MaxLegs = 4;
     public const string LegsText = "The town and the dungeon kept sending the character back and forth. Enter the world again.";
 
     private Travel _travel = new(TravelLeg.ToTown, 0);
-    private int _legs = 1;
     private string _address = "";
     private int _port;
     private string _token = "";
@@ -94,6 +96,12 @@ public partial class WorldTravel : CanvasLayer
 
     private static void Start(SceneTree tree, TravelLeg leg, string address, int port, string token)
     {
+        if (!TakeLeg(tree))
+        {
+            GD.Print($"{Tag} travel {(leg == TravelLeg.ToDungeon ? "to the dungeon" : "back to town")} not started: {LegsText}");
+            WorldEntry.Leave(tree, LegsText, logout: false);
+            return;
+        }
         var budget = WorldEntry.Connection(tree)?.EnterWorldBudgetMs ?? Hosting.ClientConfig.DefaultEnterWorldBudgetMs;
         var node = new WorldTravel { Name = NodeName, Layer = 20 };
         node.Begin(leg, address, port, token, budget);
@@ -178,9 +186,15 @@ public partial class WorldTravel : CanvasLayer
     // A town and a dungeon handing the player back and forth (each leg answering with the other) ends at the login screen.
     private bool NextLeg(SceneTree tree)
     {
-        if (++_legs <= MaxLegs) return true;
+        if (TakeLeg(tree)) return true;
         Finish(tree, LegsText);
         return false;
+    }
+
+    private static bool TakeLeg(SceneTree tree)
+    {
+        var settleMs = WorldEntry.Connection(tree)?.TravelSettleMs ?? Hosting.ClientConfig.DefaultTravelSettleMs;
+        return WorldEntry.Legs.TryLeg((long)Engine.GetPhysicsFrames(), (long)settleMs * Engine.PhysicsTicksPerSecond / 1000);
     }
 
     private bool SendJoin(ClientConnection connection)

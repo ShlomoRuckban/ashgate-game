@@ -226,7 +226,10 @@ public sealed class TownJoins : IDisposable
     /// </summary>
     public long IdFloor { get; set; } = 1;
 
-    /// <summary>Whether a dungeon holds the character (the instance manager's holders); a join for one is refused <see cref="JoinRefusal.InDungeon"/>.</summary>
+    /// <summary>
+    /// Whether a dungeon holds the character (the instance manager's holders, or a let-go character whose dungeon's store calls
+    /// haven't ended yet); a join for one is refused <see cref="JoinRefusal.InDungeon"/>, routed, or waits.
+    /// </summary>
     public Func<Guid, bool>? HeldByDungeon { get; set; }
 
     /// <summary>
@@ -244,7 +247,8 @@ public sealed class TownJoins : IDisposable
 
     /// <summary>
     /// Whether the dungeon holding a character is going away (it failed and its process is being stopped, or it announced its
-    /// shutdown): a join for the character then waits for its release and reads in town, instead of being routed to it.
+    /// shutdown, or it let the character go with store calls not ended yet): a join for the character then waits for its release
+    /// and reads in town, instead of being routed to it.
     /// </summary>
     public Func<Guid, bool>? DungeonLettingGo { get; set; }
 

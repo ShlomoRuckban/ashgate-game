@@ -601,7 +601,7 @@ public class ClientConfigTests
 {
     private const string Source = "user://online.json";
 
-    private const string Timeouts = """ "answer_timeout_ms": 3000, "join_timeout_ms": 45000, "enter_world_budget_ms": 20000, "backend_url": "https://backend.example:5277/" """;
+    private const string Timeouts = """ "answer_timeout_ms": 3000, "join_timeout_ms": 45000, "enter_world_budget_ms": 20000, "travel_settle_ms": 30000, "backend_url": "https://backend.example:5277/" """;
 
     [Fact]
     public void No_file_lists_one_server_on_localhost_on_the_default_port()
@@ -618,7 +618,8 @@ public class ClientConfigTests
             $$"""{ "servers": [ { "name": "Home", "address": "192.0.2.10", "port": 25000 }, { "name": "Away", "address": "town.example", "port": 25001 } ], {{Timeouts}} }""",
             Source, out var notes);
         Assert.Equal([new ServerEntry("Home", "192.0.2.10", 25000), new ServerEntry("Away", "town.example", 25001)], config.Servers);
-        Assert.Equal((3000, 45000, 20000, new Uri("https://backend.example:5277/")), (config.AnswerTimeoutMs, config.JoinTimeoutMs, config.EnterWorldBudgetMs, config.BackendUrl));
+        Assert.Equal((3000, 45000, 20000, 30000, new Uri("https://backend.example:5277/")),
+            (config.AnswerTimeoutMs, config.JoinTimeoutMs, config.EnterWorldBudgetMs, config.TravelSettleMs, config.BackendUrl));
         Assert.Empty(notes);
     }
 
@@ -747,6 +748,27 @@ public class ClientConfigTests
         var config = ClientConfigReader.Parse("""{ "enter_world_budget_ms": 1000 }""", Source, out var notes);
         Assert.Equal(1000, config.EnterWorldBudgetMs);
         Assert.DoesNotContain(notes, n => n.Contains("enter_world_budget_ms"));
+    }
+
+    [Theory]
+    [InlineData("""{ }""", 60000, "no travel_settle_ms; using 60000")]
+    [InlineData("""{ "travel_settle_ms": null }""", 60000, "no travel_settle_ms; using 60000")]
+    [InlineData("""{ "travel_settle_ms": "soon" }""", 60000, "travel_settle_ms is not 1000 to 600000 ms; using 60000")]
+    [InlineData("""{ "travel_settle_ms": 999 }""", 60000, "travel_settle_ms is not 1000 to 600000 ms; using 60000")]
+    [InlineData("""{ "travel_settle_ms": 600001 }""", 60000, "travel_settle_ms is not 1000 to 600000 ms; using 60000")]
+    public void The_travel_settle_time_falls_back_with_a_note(string json, int expected, string note)
+    {
+        var config = ClientConfigReader.Parse(json, Source, out var notes);
+        Assert.Equal(expected, config.TravelSettleMs);
+        Assert.Contains(notes, n => n.Contains(note));
+    }
+
+    [Fact]
+    public void A_travel_settle_time_in_range_is_taken_without_a_note()
+    {
+        var config = ClientConfigReader.Parse("""{ "travel_settle_ms": 1000 }""", Source, out var notes);
+        Assert.Equal(1000, config.TravelSettleMs);
+        Assert.DoesNotContain(notes, n => n.Contains("travel_settle_ms"));
     }
 
     [Theory]

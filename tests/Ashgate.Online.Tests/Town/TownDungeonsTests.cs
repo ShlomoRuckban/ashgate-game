@@ -1830,4 +1830,47 @@ public class TownDungeonsTests
         Assert.False(NoticeTo(w, 9));
         Assert.Empty(w.Errors);
     }
+
+    [Fact]
+    public void A_failed_dungeons_store_write_still_running_is_read_before_its_character_and_the_next_town_save_is_no_conflict()
+    {
+        using var w = new World(limits: Silence(ping: 20, silence: 50));
+        w.InDungeon();
+        var hero = w.Heroes[0];
+        var version = w.Town.Store.Stored(hero)!.Value.Character.Version;
+        w.Town.Store.HoldWrites();
+        var body = System.Text.Json.JsonSerializer.Serialize(new Ashgate.BackendClient.ProgressRequest(3, 7, 0, version),
+            new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+        w.Packet(new StoreCallMessage(1, 0, 1, StoreCall.SetProgress, hero, body));
+        w.AnswerPings = false;
+        w.StepUntil(() => w.Instance.State == InstanceState.Failed, 100);
+        w.Dungeons.ProcessExited(w.Instance.Id, w.Town.Tick);
+        w.Step(TownDungeons.DrainTicks);
+        Assert.True(w.Instance.ProcessGone);
+        var from = w.Town.Events.Count;
+
+        w.Town.Join(9, w.Tokens[0], hero);
+        w.Step(20);
+        Assert.DoesNotContain(w.Town.Events.Skip(from), e => e is JoinRefused or PlayerJoined);
+
+        w.Town.Store.ReleaseHeld();
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        while (w.Town.Events.Skip(from).All(e => e is not PlayerJoined { PeerId: 9 }) && watch.ElapsedMilliseconds < 5000)
+        {
+            Thread.Sleep(1);
+            w.Step();
+        }
+        Assert.Contains(w.Town.Events.Skip(from), e => e is PlayerJoined { PeerId: 9 });
+
+        var log = w.Town.Store.Log.Where(e => e.Id == hero).ToList();
+        var written = log.FindIndex(e => e is { Call: StoreCall.SetProgress, Stored: true });
+        Assert.True(written >= 0, "the dungeon's write never landed");
+        Assert.Contains(log.Skip(written + 1), e => e.Call == StoreCall.GetCharacter);
+        Assert.Equal(7L, w.Lease(0)!.Player.Level.Exp);
+        w.Lease(0)!.Player.AddExp(1);
+        w.Town.Leave(9);
+        w.StepUntil(() => w.Lease(0) is null);
+        Assert.DoesNotContain(w.Town.Store.Log.Where(e => e.Id == hero), e => e.Outcome == Ashgate.BackendClient.BackendFailure.Conflict);
+        Assert.Equal(8L, w.Town.Store.Stored(hero)!.Value.Character.Xp);
+    }
 }

@@ -151,8 +151,10 @@ public sealed class TownDungeons
         Manager = new InstanceManager(limits, secrets, log);
         Manager.StateChanged += i => Guarded("an instance's state change", () => OnStateChanged(i));
         Manager.Released += r => Guarded("a character's release", () => OnReleased(r));
-        _joins.HeldByDungeon = id => Manager.HolderOf(id) is not null;
-        _joins.DungeonLettingGo = id => Manager.HolderOf(id) is { State: InstanceState.Failed } or { ShutdownAnnounced: true };
+        // A released character whose dungeon's store calls haven't ended yet stays the dungeon's until they did.
+        _joins.HeldByDungeon = id => Manager.HolderOf(id) is not null || StoreCallsLeft(id);
+        _joins.DungeonLettingGo = id => Manager.HolderOf(id) is { State: InstanceState.Failed } or { ShutdownAnnounced: true }
+            || (Manager.HolderOf(id) is null && StoreCallsLeft(id));
         _joins.ReturningPlayerId = id => _returning.TryGetValue(id, out var r) ? r.Player : null;
         _joins.RouteToDungeon = id => Guarded("a join routed to its dungeon", () => RouteJoin(id), false);
         _joins.DungeonCharacterOf = (account, except) => Guarded("an account's dungeon character", () => DungeonCharacterOf(account, except), null);
@@ -183,6 +185,8 @@ public sealed class TownDungeons
 
     /// <summary>The instance a character's start or run is with, if any.</summary>
     public DungeonInstance? InstanceOf(Guid characterId) => Manager.HolderOf(characterId);
+
+    private bool StoreCallsLeft(Guid characterId) => _store?.InFlight(characterId) > 0;
 
     /// <summary>
     /// A restarted town's first step, before any join is taken: each live instance the range file kept from the town before is

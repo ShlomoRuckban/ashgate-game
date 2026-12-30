@@ -44,6 +44,8 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 - **Scenarios:** `online_forced_close_goodbye` (new; a server routine sends a `Kicked` goodbye and force-closes in the same tick, the `hold` bot ends `Lost` with `Kicked`, and the server ends up holding nothing). `online_bot_delay` now also checks that the server read the 50 ms bot's goodbye at least 50 ms after the bot sent it. `ping_rtt` reports `bye_us` and waits until its connection closed. New test routines: `goodbye_force_close`, `goodbye_clock` (the town stamps each goodbye on `Testing/MachineClock`, the performance counter every process shares; for measurements only).
 - **Unit tests:** `ForcedClosesTests`.
 - **Red-first** (`build/m8.5d3b/red/`): A, the guard off (`ForceClose` always forces): `online_forced_close_goodbye` fails, the bot ends `Lost` with goodbye none. B, `Quit` without the drain: `online_bot_delay` fails, the goodbye was read 5.6 ms after it was sent.
+- **Merge with `dev`:** merged `origin/dev` at 3b37e4a (M8.5d2a, #366, `OnlineProtocol.Version` 25). Conflicts only in this file and the plan's ledger (kept #366's rows and this task's settled one); the servers' `OnPeerConnected` merged cleanly with #366's `DropWhenSilent`.
+- **Checks** (logs in `build/m8.5d3b/`, git-ignored, each its own `run-locked` run on 05b5e41 with 0 changed files at start and end): Debug and Release builds 0 warnings, 0 errors; import 0 errors; unit tests (CI's filter) Online 1714, BackendClient 380 (+1 skipped), Combat 3179, all passed; scenarios 676 of 676 as expected (the delayed goodbye read 64.9 ms after it was sent). No change under `src/Ashgate.Combat/` or `config/`, so no freeze search.
 
 ## 2026-12-30: M8.5d2a The reconnect window
 

@@ -73,6 +73,14 @@ public enum MessageKind : byte
     ConsoleSetup = 90,
     ConsoleSend = 91,
     ConsoleResult = 92,
+    // Rooms and enemies in a dungeon use 110 to 129.
+    RoomState = 110,
+    EnemySpawned = 111,
+    EnemySnapshot = 112,
+    TelegraphStarted = 113,
+    TelegraphEnded = 114,
+    EnemyProjectile = 115,
+    EnemyDied = 116,
 }
 
 /// <summary>An engine-free message record that the codec can send.</summary>
@@ -203,6 +211,15 @@ public sealed class MessageCatalog
         new MessageType(MessageKind.ConsoleSetup, ConsoleSetupMessage.MaxBytes, MessageDirection.ServerToClient, ConsoleSetupMessage.Read),
         new MessageType(MessageKind.ConsoleSend, ConsoleSendMessage.MaxBytes, MessageDirection.ClientToServer, ConsoleSendMessage.Read),
         new MessageType(MessageKind.ConsoleResult, ConsoleResultMessage.MaxBytes, MessageDirection.ServerToClient, ConsoleResultMessage.Read),
+        // Every room and enemy event is reliable, as a client must see each spawn, telegraph and death; only snapshots replace each other.
+        new MessageType(MessageKind.RoomState, RoomStateMessage.MaxBytes, MessageDirection.ServerToClient, RoomStateMessage.Read),
+        new MessageType(MessageKind.EnemySpawned, EnemySpawnedMessage.MaxBytes, MessageDirection.ServerToClient, EnemySpawnedMessage.Read),
+        new MessageType(MessageKind.EnemySnapshot, EnemySnapshotMessage.MaxBytes, MessageDirection.ServerToClient, EnemySnapshotMessage.Read,
+            PacketDelivery.UnreliableOrdered, RoomWire.SnapshotChannel),
+        new MessageType(MessageKind.TelegraphStarted, TelegraphStartedMessage.MaxBytes, MessageDirection.ServerToClient, TelegraphStartedMessage.Read),
+        new MessageType(MessageKind.TelegraphEnded, TelegraphEndedMessage.MaxBytes, MessageDirection.ServerToClient, TelegraphEndedMessage.Read),
+        new MessageType(MessageKind.EnemyProjectile, EnemyProjectileMessage.MaxBytes, MessageDirection.ServerToClient, EnemyProjectileMessage.Read),
+        new MessageType(MessageKind.EnemyDied, EnemyDiedMessage.MaxBytes, MessageDirection.ServerToClient, EnemyDiedMessage.Read),
     ]);
 
     public IEnumerable<MessageType> Types => _byId.OfType<MessageType>();

@@ -122,13 +122,14 @@ public class InstanceLinkTests
     }
 
     [Fact]
-    public void After_its_save_a_character_gets_no_token_leave_or_chat_line_through_the_link()
+    public void After_its_save_a_character_gets_no_token_leave_chat_line_or_party_command_through_the_link()
     {
         var (link, i) = Linked();
         link.Receive(Packet(ReadyFor(i)), 1);
         var a = i.Roster[0].CharacterId;
         link.Receive(Packet(new PlayerSaved(a)), 2);
-        foreach (var m in new IMessage[] { new TokenIssued(a, new string('d', Secrets.TextLength)), new PlayerLeft(a, LeaveReason.Returned), new PartyChatLine(a, "Rook", "hi") })
+        foreach (var m in new IMessage[] { new TokenIssued(a, new string('d', Secrets.TextLength)), new PlayerLeft(a, LeaveReason.Returned), new PartyChatLine(a, "Rook", "hi"),
+            new DungeonPartyCommand(a, PartyCommand.Leave, "") })
         {
             var outcome = link.Receive(Packet(m), 3);
             Assert.Equal(RefusalReason.UnexpectedMessage, outcome.Refusal);
@@ -192,11 +193,13 @@ public class InstanceLinkTests
         [
             new TokenRequest(i.Roster[0].CharacterId),
             new DropPlayer(i.Roster[0].CharacterId, DropReason.Kicked),
+            new DungeonSystemLine(i.Roster[0].CharacterId, "a line"),
             new IdRange(1, 10),
             new LinkHello(i.Id, i.Secret),
             new TokenIssued(stranger, null),
             new PlayerLeft(stranger, LeaveReason.Returned),
             new PartyChatLine(stranger, "x", "y"),
+            new DungeonPartyCommand(stranger, PartyCommand.Remove, "Rook"),
         ];
         foreach (var m in refused)
         {
@@ -213,7 +216,8 @@ public class InstanceLinkTests
         var (link, i) = Linked();
         link.Receive(Packet(ReadyFor(i)), 1);
         var a = i.Roster[0].CharacterId;
-        IMessage[] passed = [new TokenIssued(a, new string('d', Secrets.TextLength)), new PlayerLeft(a, LeaveReason.LeftRun), new PartyChatLine(a, "Rook", "hi"), new IdRangeRequest(3)];
+        IMessage[] passed = [new TokenIssued(a, new string('d', Secrets.TextLength)), new PlayerLeft(a, LeaveReason.LeftRun), new PartyChatLine(a, "Rook", "hi"),
+            new DungeonPartyCommand(a, PartyCommand.Leave, ""), new IdRangeRequest(3)];
         foreach (var m in passed) Assert.Equal(m, link.Receive(Packet(m), 1).Message);
         Assert.Equal(new Pong(4, 9, 12), link.Receive(Packet(new Ping(4, 9)), 12).Reply);
     }
@@ -229,11 +233,12 @@ public class InstanceLinkTests
     }
 
     [Fact]
-    public void Before_ready_no_token_leave_chat_line_or_range_ask_is_handed_on()
+    public void Before_ready_no_token_leave_chat_line_party_command_or_range_ask_is_handed_on()
     {
         var (link, i) = Linked();
         var a = i.Roster[0].CharacterId;
-        foreach (var m in new IMessage[] { new TokenIssued(a, new string('d', Secrets.TextLength)), new PlayerLeft(a, LeaveReason.LeftRun), new PartyChatLine(a, "Rook", "hi"), new IdRangeRequest(0) })
+        foreach (var m in new IMessage[] { new TokenIssued(a, new string('d', Secrets.TextLength)), new PlayerLeft(a, LeaveReason.LeftRun), new PartyChatLine(a, "Rook", "hi"),
+            new DungeonPartyCommand(a, PartyCommand.Leave, ""), new IdRangeRequest(0) })
         {
             var outcome = link.Receive(Packet(m), 1);
             Assert.Equal(RefusalReason.UnexpectedMessage, outcome.Refusal);

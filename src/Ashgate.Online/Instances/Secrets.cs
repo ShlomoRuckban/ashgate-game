@@ -30,6 +30,12 @@ public static class Secrets
         return Convert.ToHexStringLower(bytes);
     }
 
+    /// <summary>
+    /// The SHA-256 of a secret, as 64 lowercase hex characters: what the town's range file keeps, so a restarted town can check a
+    /// relinking dungeon's secret without the file holding it.
+    /// </summary>
+    public static string Hash(string secret) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(secret ?? "")));
+
     /// <summary>Whether <paramref name="given"/> is <paramref name="expected"/>, in time independent of where they differ.</summary>
     public static bool Match(string expected, string given)
     {

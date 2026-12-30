@@ -10,10 +10,13 @@ namespace Ashgate.Online;
 
 /// <summary>
 /// The town's dungeon processes: the same executable, headless, started with <c>-- --server dungeon</c> and the instance's port,
-/// id, secret and the town's control-link address (the town's configuration file too, when it has one), and stopped with the
-/// town (<c>--exit-with-parent</c>). Their output is read through pipes every tick and copied into the town's log with a
-/// <c>[dungeon N]</c> prefix; their engine errors are pushed as the town's own errors, so a scenario fails on them as on the
-/// town's. The secret is never logged. Keyed by instance id. Cost: one pipe read per process per tick (estimate, unmeasured).
+/// id, secret and the town's control-link address (the town's configuration file too, when it has one), and stopped when the town
+/// stops (<see cref="StopAll"/>); a town that dies leaves them to relink to the next (<c>--exit-with-parent</c> starts their relink
+/// window). Their output is read through pipes every tick and copied into the town's log with a <c>[dungeon N]</c> prefix; their
+/// engine errors are pushed as the town's own errors, so a scenario fails on them as on the town's. The secret is never logged. A
+/// restarted town also watches the processes of the instances it adopted (<see cref="Watch"/>: another town started them, so there
+/// are no pipes; each is matched by its id and start time) and stops them when asked. Keyed by instance id. Cost: one pipe read per
+/// process per tick, and one process lookup per watched process every 500 ms (estimates, unmeasured).
 /// </summary>
 public sealed class DungeonProcesses : IDungeonLauncher
 {
@@ -30,9 +33,18 @@ public sealed class DungeonProcesses : IDungeonLauncher
         public Utf8LineReader Err { get; } = new();
         public ulong StartedMs { get; } = Time.GetTicksMsec();
         public bool ReadyLogged { get; set; }
+        public ProcessIdentity? Identity { get; set; }
     }
 
+    /// <summary>How often a watched process (another town's, adopted) is checked (estimate: one OS lookup each).</summary>
+    private const ulong WatchIntervalMs = 500;
+
+    /// <summary>How far two reads of one process's start time may differ (Linux derives it from the boot time, read per process).</summary>
+    private const long StartTimeToleranceMs = 2000;
+
     private readonly Dictionary<long, Child> _children = [];
+    private readonly Dictionary<long, ProcessIdentity> _watched = [];
+    private ulong _watchedCheckedMs;
     private readonly List<long> _exited = [];
     private readonly List<string> _read = [];
     private readonly int _linkPort;
@@ -77,13 +89,74 @@ public sealed class DungeonProcesses : IDungeonLauncher
             return false;
         }
         var child = new Child(instance.Id, result["pid"].AsInt32(), result["stdio"].As<FileAccess>(), result["stderr"].As<FileAccess>());
+        child.Identity = Identify(child.Pid);
         _children[instance.Id] = child;
         GD.Print($"[server] dungeon process {child.Pid} started for instance {instance.Id} on port {instance.Port} (link 127.0.0.1:{_linkPort})");
         return true;
     }
 
+    public ProcessIdentity? IdentityOf(long instanceId) => _children.TryGetValue(instanceId, out var c) ? c.Identity : null;
+
+    /// <summary>Watches an adopted instance's process (no pipes: another town started it); its exit is noted like a child's.</summary>
+    public void Watch(long instanceId, ProcessIdentity process)
+    {
+        _watched[instanceId] = process;
+        GD.Print($"[server] watching dungeon process {process.Pid} (instance {instanceId}, from the last town)");
+        _watchedCheckedMs = 0;
+    }
+
+    /// <summary>The process's identity now, or null when no process has that id (or it can't be read).</summary>
+    private static ProcessIdentity? Identify(int pid)
+    {
+        try
+        {
+            using var p = System.Diagnostics.Process.GetProcessById(pid);
+            return new ProcessIdentity(pid, new DateTimeOffset(p.StartTime.ToUniversalTime()).ToUnixTimeMilliseconds());
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
+        {
+            return null;
+        }
+    }
+
+    // The same process, not one that took its id after it exited.
+    private static bool Runs(ProcessIdentity process) =>
+        Identify(process.Pid) is { } now && Math.Abs(now.StartedUnixMs - process.StartedUnixMs) <= StartTimeToleranceMs;
+
+    private void PumpWatched()
+    {
+        if (_watched.Count == 0 || (_watchedCheckedMs != 0 && Time.GetTicksMsec() - _watchedCheckedMs < WatchIntervalMs)) return;
+        _watchedCheckedMs = Time.GetTicksMsec();
+        foreach (var (id, process) in new List<KeyValuePair<long, ProcessIdentity>>(_watched))
+        {
+            if (Runs(process)) continue;
+            _watched.Remove(id);
+            GD.Print($"[server] dungeon process {process.Pid} (instance {id}, from the last town) is gone");
+            _exited.Add(id);
+        }
+    }
+
     public void Stop(long instanceId)
     {
+        if (_watched.Remove(instanceId, out var watched))
+        {
+            if (Runs(watched))
+            {
+                GD.Print($"[server] stopping dungeon process {watched.Pid} (instance {instanceId}, from the last town)");
+                try
+                {
+                    using var p = System.Diagnostics.Process.GetProcessById(watched.Pid);
+                    p.Kill();
+                    p.WaitForExit(2000);
+                }
+                catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
+                {
+                    GD.Print($"[server] dungeon process {watched.Pid} couldn't be stopped ({e.GetType().Name}); counted as gone");
+                }
+            }
+            _exited.Add(instanceId);
+            return;
+        }
         if (!_children.TryGetValue(instanceId, out var child))
         {
             if (!_exited.Contains(instanceId)) _exited.Add(instanceId);
@@ -110,6 +183,7 @@ public sealed class DungeonProcesses : IDungeonLauncher
     /// <summary>Reads each process's output since the last call and notes the processes that exited (after their last lines).</summary>
     public void Pump()
     {
+        PumpWatched();
         foreach (var child in new List<Child>(_children.Values))
         {
             var running = OS.IsProcessRunning(child.Pid);
@@ -128,7 +202,7 @@ public sealed class DungeonProcesses : IDungeonLauncher
         _exited.Add(child.InstanceId);
     }
 
-    /// <summary>Stops every process (the town is going away).</summary>
+    /// <summary>Stops every process this town started (the town is going away). Watched ones from the last town are left to relink to the next.</summary>
     public void StopAll()
     {
         foreach (var id in new List<long>(_children.Keys)) Stop(id);

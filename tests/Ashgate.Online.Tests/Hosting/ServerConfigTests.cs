@@ -61,7 +61,7 @@ public class ServerConfigTests
                      "party_start_handoff_ticks", "dungeons", "link_port", "dungeon_first_port", "dungeon_last_port", "max_dungeons",
                      "dungeon_start_timeout_ticks", "dungeon_token_expiry_ticks", "dungeon_route_wait_ticks", "dungeon_exit_timeout_ticks", "dungeon_end_timeout_ticks",
                      "dungeon_idle_return_ticks", "dungeon_address", "dungeon_id_range_size", "dungeon_id_refill_percent", "id_range_file",
-                     "dungeon_reconnect_window_ticks", "dead_connection_timeout_ms" })
+                     "dungeon_relink_ticks", "dungeon_relink_retry_ticks", "dungeon_reconnect_window_ticks", "dead_connection_timeout_ms" })
             Assert.Contains(result.Notes, n => n.Contains($"no {name}"));
         // The defaults' save timeout is longer than their close wait; that is only told when the file set one of them.
         Assert.DoesNotContain(result.Notes, n => n.Contains("is longer than close_wait_ms"));
@@ -98,11 +98,12 @@ public class ServerConfigTests
               "dungeon_first_port": 25101, "dungeon_last_port": 25104, "max_dungeons": 2, "dungeon_start_timeout_ticks": 600,
               "dungeon_token_expiry_ticks": 700, "dungeon_route_wait_ticks": 450, "dungeon_exit_timeout_ticks": 800, "dungeon_end_timeout_ticks": 900,
               "dungeon_idle_return_ticks": 460, "dungeon_address": "d.example.org", "dungeon_id_range_size": 5000, "dungeon_id_refill_percent": 20,
-              "id_range_file": "user://ranges.json", "dungeon_reconnect_window_ticks": 470, "dead_connection_timeout_ms": 4000 }
+              "id_range_file": "user://ranges.json", "dungeon_relink_ticks": 470, "dungeon_relink_retry_ticks": 30,
+              "dungeon_reconnect_window_ticks": 480, "dead_connection_timeout_ms": 4000 }
             """);
         Assert.Null(result.Error);
         var c = result.Config!;
-        Assert.Equal(470, c.DungeonReconnectWindowTicks);
+        Assert.Equal(480, c.DungeonReconnectWindowTicks);
         Assert.Equal(4000, c.DeadConnectionTimeoutMs);
         Assert.Equal(25000, c.Port);
         Assert.Equal("*", c.BindAddress);
@@ -138,7 +139,7 @@ public class ServerConfigTests
         Assert.Equal(new Ashgate.Online.Instances.InstanceLimits
         {
             FirstPort = 25101, LastPort = 25104, MaxInstances = 2, StartTimeoutTicks = 600, TokenExpiryTicks = 700, RouteWaitTicks = 450, ExitTimeoutTicks = 800,
-            IdRangeSize = 5000, IdRefillPercent = 20,
+            IdRangeSize = 5000, IdRefillPercent = 20, RelinkTicks = 470, RelinkRetryTicks = 30,
         }, c.Instances);
         Assert.Equal("user://ranges.json", c.IdRangeFile);
         Assert.Empty(result.Notes);
@@ -238,7 +239,8 @@ public class ServerConfigTests
     {
         var result = Parse("""
             { "max_dungeons": 0, "dungeon_start_timeout_ticks": -1, "dungeon_end_timeout_ticks": 99999999, "dungeon_idle_return_ticks": 0, "party_start_handoff_ticks": 0,
-              "dungeon_route_wait_ticks": 0, "dungeon_reconnect_window_ticks": 0, "dead_connection_timeout_ms": 999 }
+              "dungeon_route_wait_ticks": 0, "dungeon_relink_ticks": 0, "dungeon_relink_retry_ticks": 99999999,
+              "dungeon_reconnect_window_ticks": 0, "dead_connection_timeout_ms": 999 }
             """);
         Assert.Null(result.Error);
         var config = result.Config!;
@@ -248,11 +250,13 @@ public class ServerConfigTests
         Assert.Equal(Ashgate.Online.Dungeon.DungeonPlayers.DefaultIdleReturnTicks, config.DungeonIdleReturnTicks);
         Assert.Equal(Ashgate.Online.Parties.PartyLimits.DefaultStartHandOffTicks, config.Parties.StartHandOffTicks);
         Assert.Equal(Ashgate.Online.Instances.InstanceLimits.DefaultRouteWaitTicks, config.Instances.RouteWaitTicks);
+        Assert.Equal(Ashgate.Online.Instances.InstanceLimits.DefaultRelinkTicks, config.Instances.RelinkTicks);
+        Assert.Equal(Ashgate.Online.Instances.InstanceLimits.MaxTicks, config.Instances.RelinkRetryTicks);
         Assert.Equal(Ashgate.Online.Dungeon.DungeonPlayers.DefaultReconnectWindowTicks, config.DungeonReconnectWindowTicks);
         Assert.Equal(ServerConfig.DefaultDeadConnectionTimeoutMs, config.DeadConnectionTimeoutMs);
         Assert.Equal(ServerConfig.MaxDeadConnectionTimeoutMs, Parse("{ \"dead_connection_timeout_ms\": 999999 }").Config!.DeadConnectionTimeoutMs);
         foreach (var name in new[] { "max_dungeons", "dungeon_start_timeout_ticks", "dungeon_end_timeout_ticks", "dungeon_idle_return_ticks", "party_start_handoff_ticks",
-                     "dungeon_route_wait_ticks", "dungeon_reconnect_window_ticks", "dead_connection_timeout_ms" })
+                     "dungeon_route_wait_ticks", "dungeon_relink_ticks", "dungeon_relink_retry_ticks", "dungeon_reconnect_window_ticks", "dead_connection_timeout_ms" })
             Assert.Contains(result.Notes, n => n.Contains($"{name} ") && n.Contains("is out of range"));
     }
 

@@ -111,6 +111,7 @@ public sealed class DungeonPlayers
     private JoinTokens? _tokens;
     private RosterMessage? _roster;
     private long _lastRange;
+    private long _highestRangeEnd;
     private bool _refillAsked;
     private long _refillAskedAt;
     private long _nextPlayerId = 1;
@@ -137,6 +138,9 @@ public sealed class DungeonPlayers
 
     /// <summary>The roster the town sent, once linked.</summary>
     public RosterMessage? Roster => _roster;
+
+    /// <summary>The roster characters not let go yet (a relink tells the town these, <see cref="LinkRelink"/>); empty before the roster.</summary>
+    public IReadOnlyList<Guid> Held => _roster is null ? [] : [.. _roster.Members.Select(m => m.CharacterId).Where(c => !_released.Contains(c))];
 
     /// <summary>Joins are taken: linked, ids started, the ready report sent.</summary>
     public bool Ready { get; private set; }
@@ -485,6 +489,12 @@ public sealed class DungeonPlayers
     public bool IdsGranted(IdRange range)
     {
         ArgumentNullException.ThrowIfNull(range);
+        // The town's counter only rises, so a range starting below the end of one held before is a fault (it may hold issued ids).
+        if (range.First < _highestRangeEnd)
+        {
+            Log($"item id range {range.First} (+{range.Count}) refused: it starts below the end of a range held before ({_highestRangeEnd})");
+            return false;
+        }
         try
         {
             if (_session.Ids.Started) _session.Ids.AddRange(range.First, range.Count);
@@ -496,6 +506,7 @@ public sealed class DungeonPlayers
             return false;
         }
         _lastRange = range.Count;
+        _highestRangeEnd = range.First + range.Count;
         _refillAsked = false;
         Log($"item ids {range.First} to {range.First + range.Count - 1} handed over; {_session.Ids.Remaining} left");
         return true;

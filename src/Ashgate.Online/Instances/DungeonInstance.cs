@@ -41,6 +41,8 @@ public enum InstanceFailure
     StartCancelled,
     /// <summary>Its process couldn't be started, or stopped on its own before the town expected it.</summary>
     ProcessFailed,
+    /// <summary>An instance a restarted town adopted from its range file didn't relink within <see cref="InstanceLimits.AdoptedRelinkWaitTicks"/>.</summary>
+    NotRelinked,
 }
 
 /// <summary>One roster member as the dungeon needs it: the character, its account's role (taken at join) and whether it is muted.</summary>
@@ -63,14 +65,37 @@ public sealed class DungeonInstance
         Roster = ValueList<RosterMember>.Of(roster);
         StartedTick = startedTick;
         _held = [.. roster.Select(m => m.CharacterId)];
+        SecretHash = secret.Length > 0 ? Secrets.Hash(secret) : null;
+    }
+
+    // An instance a restarted town took over from its range file: its process runs already, and only its secret's hash is known.
+    internal DungeonInstance(long id, long partyId, int port, string? secretHash, IReadOnlyList<RosterMember> roster, long tick, long relinkBy)
+        : this(id, partyId, port, "", roster, tick)
+    {
+        SecretHash = secretHash;
+        Adopted = true;
+        RelinkBy = relinkBy;
+        State = InstanceState.Running;
     }
 
     public long Id { get; }
     public long PartyId { get; }
     public int Port { get; }
 
-    /// <summary>Goes on the process's command line; the process proves itself with it on the control link. Never logged.</summary>
+    /// <summary>Goes on the process's command line; the process proves itself with it on the control link. Never logged. Empty for an adopted instance.</summary>
     public string Secret { get; }
+
+    /// <summary>The secret's <see cref="Secrets.Hash"/>, which the range file keeps; null for an adopted instance whose file entry had none (it can't relink).</summary>
+    public string? SecretHash { get; }
+
+    /// <summary>Taken over by a restarted town from its range file (<see cref="InstanceManager.Adopt"/>); the town didn't start its process.</summary>
+    public bool Adopted { get; }
+
+    /// <summary>An adopted instance not relinked yet fails at this tick (<see cref="InstanceFailure.NotRelinked"/>); null once relinked, and for any other instance.</summary>
+    public long? RelinkBy { get; internal set; }
+
+    // False for an adopted instance whose port was outside this town's range or taken: its port isn't the pool's to give back.
+    internal bool HoldsPort { get; set; } = true;
 
     public IReadOnlyList<RosterMember> Roster { get; }
     public long StartedTick { get; }

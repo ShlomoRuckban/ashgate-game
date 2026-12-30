@@ -38,6 +38,15 @@ public sealed class PortPool
         return false;
     }
 
+    /// <summary>Takes one given port (an adopted instance's); false for a port outside the range or taken already.</summary>
+    public bool TryTake(int port)
+    {
+        if (port < _first || port - _first >= _taken.Length || _taken[port - _first]) return false;
+        _taken[port - _first] = true;
+        InUse++;
+        return true;
+    }
+
     public bool IsTaken(int port) => port >= _first && port - _first < _taken.Length && _taken[port - _first];
 
     /// <summary>Gives a taken port back; false for a port outside the range or not taken.</summary>

@@ -52,6 +52,8 @@ public enum MessageKind : byte
     PlayerConnection = 57,
     PartyMemberLeft = 60,
     IdRangeRequest = 61,
+    LinkRelink = 66,
+    LinkRelinked = 67,
     // Trading uses 70 to 79.
     TradeRequest = 70,
     TradeAsked = 71,

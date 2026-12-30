@@ -24,8 +24,10 @@ namespace Ashgate.Online;
 /// secret, gets the roster, reports ready with a join token per member, and takes players on its own game port through the same
 /// handshake as the town (<see cref="PeerRegistry"/>); a join must carry its token (<see cref="DungeonPlayers"/>). With the memory
 /// store, characters are read and saved through the town over the link (one store, one log); with the backend, directly. It exits
-/// once every roster character is let go and the link flushed, when the town stops (after saving everyone), or when its parent is
-/// gone, each time after its game connections closed or a flush time (<see cref="DungeonExit"/>). Item and skill requests go through
+/// once every roster character is let go and the link flushed, or when the town stops (after saving everyone), each time after its
+/// game connections closed or a flush time (<see cref="DungeonExit"/>). When the link drops without the town's shutdown, or the town's
+/// process (its parent) exits, the run goes on and the dungeon relinks for a window (<see cref="DungeonRelink"/>, <see cref="LinkRelink"/>):
+/// a restarted town that adopted it takes it back; with none by the window's end it saves everyone and exits as before. Item and skill requests go through
 /// <see cref="DungeonRequests"/>, and every trade message is refused (trades are town only). It runs the dungeon scene
 /// (<see cref="LoadScene"/>: the rooms, quiet until the server spawns their enemies) with one <see cref="TownPlayer"/> node per
 /// player under its <c>Players</c>; each player's own client simulates its body and reports its pose, which
@@ -68,6 +70,10 @@ public partial class DungeonServer : Node
     private long? _doneTick;
     private bool _linked;
     private bool _exited;
+    private DungeonRelink? _relink;
+    // The characters the last relink named: a let-go queued while unlinked for any other one was told by the relink itself.
+    private HashSet<Guid>? _relinkHeld;
+    private bool _parentGoneSeen;
 
     public ServerConfig? Config { get; private set; }
 
@@ -135,7 +141,9 @@ public partial class DungeonServer : Node
         var result = ServerConfigReader.Parse(json, source);
         if (result.Config is not { } config) return result.Error;
         Config = config;
-        _console = new ServerConsole(parent, config.CloseWaitMs);
+        // The town going away isn't a stop: the run goes on and relinks (DungeonRelink).
+        _console = new ServerConsole(parent, config.CloseWaitMs, stopWithParent: false);
+        _relink = new DungeonRelink(config.Instances);
 
         ICharacterStore store;
         if (config.Store == StoreKind.Backend)
@@ -190,6 +198,8 @@ public partial class DungeonServer : Node
         _tick++;
         _link.Poll(OnLinkConnected, OnLinkPacket, OnLinkClosed);
         // A closed link can end the process (Exit closed the peer); polling a closed peer logs an engine error.
+        if (_exited) return;
+        StepRelink();
         if (_exited) return;
         _peer.Poll();
         while (_peer.GetAvailablePacketCount() > 0)
@@ -298,8 +308,59 @@ public partial class DungeonServer : Node
 
     private void OnLinkConnected(int id)
     {
+        if (_relink is { Active: true })
+        {
+            var held = _players!.Held;
+            _relinkHeld = [.. held];
+            GD.Print($"{Tag} control link open again; asking the town to relink instance {_args.Instance} holding {held.Count} character(s)");
+            if (!_link!.Send(id, new LinkRelink(_args.Instance, _args.Secret, held), out var relinkError)) GD.PushError($"{Tag} the relink couldn't be sent: {relinkError}");
+            return;
+        }
         GD.Print($"{Tag} control link open; sending the hello");
         if (!_link!.Send(id, new LinkHello(_args.Instance, _args.Secret), out var error)) GD.PushError($"{Tag} the link hello couldn't be sent: {error}");
+    }
+
+    /// <summary>
+    /// The relink window (<see cref="DungeonRelink"/>): the town's exit (this process's parent) counts as the link dropping at once, since
+    /// the transport would notice only at its timeout; while the window is open a new link is opened whenever none is; once it passed, the
+    /// dungeon closes as it did before relinking existed.
+    /// </summary>
+    private void StepRelink()
+    {
+        if (_relink is null || _players is null || _link is null) return;
+        if (!_parentGoneSeen && _console!.ParentExited)
+        {
+            _parentGoneSeen = true;
+            GD.Print($"{Tag} the town's process exited");
+            if (_link.IsConnected(ControlLinkPeer.ServerPeer) || _linked) DropLink();
+            else if (_players.Roster is null) Exit(1, "the town exited before it sent the roster");
+            if (_exited) return;
+        }
+        if (!_relink.Active) return;
+        if (_relink.Expired(_tick))
+        {
+            _relink.End();
+            Close($"no town took the relink within {_relink.WindowTicks} ticks");
+            if (_linkStore is not null) Exit(1, "the town's store can't be reached any more");
+            return;
+        }
+        if (!_relink.AttemptDue(_tick, _link.IsConnected(ControlLinkPeer.ServerPeer))) return;
+        _relink.Attempted(_tick);
+        var next = ControlLinkPeer.Connect(_args.LinkHost, _args.LinkPort, out var error);
+        if (next is null)
+        {
+            GD.Print($"{Tag} relink attempt failed: {error}");
+            return;
+        }
+        _link.Dispose();
+        _link = next;
+    }
+
+    // The town is gone though the transport hasn't noticed: the old link is closed here and handled as dropped.
+    private void DropLink()
+    {
+        _link!.Dispose();
+        OnLinkClosed(ControlLinkPeer.ServerPeer);
     }
 
     private void OnLinkPacket(int id, byte[] packet)
@@ -317,6 +378,12 @@ public partial class DungeonServer : Node
                 if (!_players!.Linked(roster)) break;
                 _linked = true;
                 _linkStore?.SetUp(true);
+                break;
+            case LinkRelinked relinked when relinked.InstanceId == _args.Instance && _relink is { Active: true }:
+                _relink.End();
+                _linked = true;
+                _linkStore?.SetUp(true);
+                GD.Print($"{Tag} relinked to the town; the run goes on");
                 break;
             case IdRange range:
                 _players!.IdsGranted(range);
@@ -360,8 +427,9 @@ public partial class DungeonServer : Node
 
     private void OnLinkClosed(int id)
     {
+        var relinking = _relink is { Active: true };
         if (!_linked && _players!.Roster is null) GD.Print($"{Tag} the control link closed before the town sent the roster (refused or unreachable)");
-        else if (!_players!.Done) GD.Print($"{Tag} the control link closed");
+        else if (!_players!.Done && !relinking) GD.Print($"{Tag} the control link closed");
         _linked = false;
         _linkStore?.SetUp(false);
         if (_players.Roster is null)
@@ -369,7 +437,14 @@ public partial class DungeonServer : Node
             Exit(1, "no roster");
             return;
         }
-        if (_players.Done) return;
+        if (_players.Done || relinking) return;
+        // Closing already (the town's shutdown, a quit): the link isn't needed back.
+        if (_closeTick is null && _relink is not null)
+        {
+            _relink.Lost(_tick);
+            GD.Print($"{Tag} the run goes on; relinking to the town for up to {_relink.WindowTicks} ticks");
+            return;
+        }
         Close("the control link to the town closed");
         // The town's store was reached only through the link: nothing more can be saved or reported, so waiting helps no one.
         if (_linkStore is not null) Exit(1, "the town's store can't be reached any more");
@@ -381,11 +456,18 @@ public partial class DungeonServer : Node
         var lines = _chat?.TakeLinkSends() ?? [];
         if (!_link!.IsConnected(ControlLinkPeer.ServerPeer)) return;
         // Store calls first: a report after a save follows that save's call in the link's order anyway.
-        if (_linkStore is not null && _linked)
+        // Until the town took the hello or the relink nothing else may go: the town ends a link whose first message is anything else.
+        if (!_linked) return;
+        if (_linkStore is not null)
             foreach (var part in _linkStore.TakeOutgoing()) SendToTown(part);
-        foreach (var message in _players!.TakeLinkSends()) SendToTown(message);
-        if (_linked)
-            foreach (var line in lines) SendToTown(line);
+        foreach (var message in _players!.TakeLinkSends())
+        {
+            // A let-go queued while unlinked for a character the relink didn't name: the relink told the town already.
+            if (message is PlayerSaved saved && _relinkHeld is { } named && !named.Contains(saved.CharacterId)) continue;
+            SendToTown(message);
+        }
+        _relinkHeld = null;
+        foreach (var line in lines) SendToTown(line);
     }
 
     private void SendToTown(IMessage message)

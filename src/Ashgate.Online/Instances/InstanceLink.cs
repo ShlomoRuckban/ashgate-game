@@ -23,7 +23,8 @@ public readonly record struct LinkOutcome(IMessage? Message, IMessage? Reply, bo
 }
 
 /// <summary>
-/// The town's end of one control link. Until a valid hello it accepts nothing and closes on anything else; after it,
+/// The town's end of one control link. Until a valid hello (or an adopted instance's <see cref="LinkRelink"/>, answered with
+/// <see cref="LinkRelinked"/> instead of the roster) it accepts nothing and closes on anything else; after it,
 /// the dungeon's reports move its instance through <see cref="InstanceManager"/>, and a report that doesn't fit the
 /// instance (a save for a character it doesn't hold, a ready from a failed one) is refused and changes nothing.
 /// </summary>
@@ -46,6 +47,17 @@ public sealed class InstanceLink(InstanceManager manager, RefusedPacketLog log, 
 
         if (State == LinkState.AwaitingHello)
         {
+            if (message is LinkRelink relink)
+            {
+                // Only an adopted instance waiting for its process relinks; the same refusal as a bad hello otherwise.
+                if (manager.Find(relink.InstanceId) is not { Adopted: true, RelinkBy: not null, Linked: false, SecretHash: { } hash } adopted
+                    || !Secrets.Match(hash, Secrets.Hash(relink.Secret)) || !manager.Relinked(adopted.Id, [.. relink.Held], tick))
+                    return Refuse(RefusalReason.BadLinkHello, tick);
+                adopted.Linked = true;
+                _instance = adopted;
+                State = LinkState.Linked;
+                return new LinkOutcome(null, new LinkRelinked(adopted.Id), false, null);
+            }
             if (message is not LinkHello hello) return Refuse(RefusalReason.UnexpectedMessage, tick);
             // Every refusal of a hello looks the same to the sender, so a guess learns nothing about which part was wrong.
             if (manager.Find(hello.InstanceId) is not { State: InstanceState.Starting, Linked: false } i || !Secrets.Match(i.Secret, hello.Secret))
@@ -91,7 +103,7 @@ public sealed class InstanceLink(InstanceManager manager, RefusedPacketLog log, 
             case TokenIssued { Token: null }:
             // Before ready no player is in the dungeon, so no token, leave, drop, line, command or id use (for a refill) can come from it yet.
             case TokenIssued or PlayerLeft or PlayerConnection or PartyChatLine or DungeonPartyCommand or IdRangeRequest when instance.State == InstanceState.Starting:
-            case LinkHello:
+            case LinkHello or LinkRelink:
                 return Refuse(RefusalReason.UnexpectedMessage, tick);
         }
         return new LinkOutcome(message, null, false, null);

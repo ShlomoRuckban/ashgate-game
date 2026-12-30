@@ -15,6 +15,13 @@ public sealed record InstanceLimits
     /// </summary>
     public const int DefaultMaxInstances = 16;
     public const int MaxMaxInstances = 64;
+    /// <summary>
+    /// 30 s (estimate): how long a dungeon whose link dropped without the town's shutdown keeps its run and tries to link again (a
+    /// town restarted on the same PC is back within it).
+    /// </summary>
+    public const int DefaultRelinkTicks = 30 * 60;
+    /// <summary>1 s (estimate): the wait between a dungeon's relink attempts.</summary>
+    public const int DefaultRelinkRetryTicks = 60;
     /// <summary>30 s (estimate): a headless Godot boot plus loading the dungeon scene.</summary>
     public const int DefaultStartTimeoutTicks = 30 * 60;
     /// <summary>60 s (estimate).</summary>
@@ -60,6 +67,18 @@ public sealed record InstanceLimits
     /// <summary>Ticks a town join waits for a dungeon's token or release (<see cref="Town.TownJoins.RouteWaitTicks"/>).</summary>
     public int RouteWaitTicks { get; init; } = DefaultRouteWaitTicks;
 
+    /// <summary>Ticks a dungeon whose link dropped keeps its run and tries to link again before it saves everyone and exits.</summary>
+    public int RelinkTicks { get; init; } = DefaultRelinkTicks;
+
+    /// <summary>Ticks between a dungeon's relink attempts.</summary>
+    public int RelinkRetryTicks { get; init; } = DefaultRelinkRetryTicks;
+
+    /// <summary>
+    /// Ticks a restarted town waits for an adopted instance to relink: the dungeon's own relink window, then the exit timeout for the
+    /// saves it makes once it gives up. After it the town stops the process and waits for it to be gone.
+    /// </summary>
+    public int AdoptedRelinkWaitTicks => RelinkTicks + ExitTimeoutTicks;
+
     /// <summary>Item ids the town hands a dungeon in one range.</summary>
     public int IdRangeSize { get; init; } = DefaultIdRangeSize;
 
@@ -83,6 +102,8 @@ public sealed record InstanceLimits
             TokenExpiryTicks = Clamp(TokenExpiryTicks, DefaultTokenExpiryTicks, MaxTicks),
             ExitTimeoutTicks = Clamp(ExitTimeoutTicks, DefaultExitTimeoutTicks, MaxTicks),
             RouteWaitTicks = Clamp(RouteWaitTicks, DefaultRouteWaitTicks, MaxTicks),
+            RelinkTicks = Clamp(RelinkTicks, DefaultRelinkTicks, MaxTicks),
+            RelinkRetryTicks = Clamp(RelinkRetryTicks, DefaultRelinkRetryTicks, MaxTicks),
             IdRangeSize = Clamp(IdRangeSize, DefaultIdRangeSize, MaxIdRangeSize),
             IdRefillPercent = Clamp(IdRefillPercent, DefaultIdRefillPercent, MaxIdRefillPercent),
         };

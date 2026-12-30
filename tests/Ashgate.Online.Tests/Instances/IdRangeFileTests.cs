@@ -77,7 +77,11 @@ public sealed class IdRangeFileTests : IDisposable
     [Theory]
     [InlineData("not json")]
     [InlineData("{}")]
-    [InlineData("""{ "version": 2, "instances": [] }""")]
+    [InlineData("""{ "version": 3, "instances": [] }""")]
+    [InlineData("""{ "version": 2, "instances": [ { "instance": 1, "party": 9, "port": 1, "ranges": [[10, 10]], "held": [], "secret_hash": "abc" } ] }""")]
+    [InlineData("""{ "version": 2, "instances": [ { "instance": 1, "party": 9, "port": 1, "ranges": [[10, 10]], "held": [], "pid": 5 } ] }""")]
+    [InlineData("""{ "version": 2, "instances": [ { "instance": 1, "party": 9, "port": 1, "ranges": [[10, 10]], "held": [], "pid": 0, "started_ms": 5 } ] }""")]
+    [InlineData("""{ "version": 2, "instances": [ { "instance": 1, "party": 9, "port": 1, "ranges": [[10, 10]], "held": [], "accounts": [["nope", "nope"]] } ] }""")]
     [InlineData("""{ "version": 1, "instances": [ { "instance": 1, "party": 9, "port": 1, "ranges": [[0, 10]], "held": [] } ] }""")]
     [InlineData("""{ "version": 1, "instances": [ { "instance": 1, "party": 9, "port": 1, "ranges": [[9007199254740991, 2]], "held": [] } ] }""")]
     [InlineData("""{ "version": 1, "instances": [ { "instance": 1, "party": 9, "port": 1, "ranges": [[10, 10]], "held": ["nope"] } ] }""")]
@@ -105,6 +109,85 @@ public sealed class IdRangeFileTests : IDisposable
         {
             Directory.Delete(_path, recursive: true);
         }
+    }
+
+    [Fact]
+    public void An_entrys_secret_hash_process_and_accounts_survive_a_restart()
+    {
+        var character = Guid.NewGuid();
+        var entry = Entry(3, new IdSpan(100, 10)) with
+        {
+            Held = [character],
+            SecretHash = Secrets.Hash("s"),
+            Process = new ProcessIdentity(4242, 1_767_000_000_000),
+            Accounts = [new HeldAccount(character, Guid.NewGuid())],
+        };
+        Assert.True(new IdRangeFile(_path).TryPut(entry, out _));
+
+        var after = new IdRangeFile(_path);
+        Assert.True(after.TryLoad(out var error), error);
+        var read = Assert.Single(after.Inherited);
+        Assert.Equal(entry.SecretHash, read.SecretHash);
+        Assert.Equal(entry.Process, read.Process);
+        Assert.Equal(entry.Accounts, read.Accounts);
+        Assert.Equal(entry.Held, read.Held);
+        Assert.DoesNotContain("\"s\"", File.ReadAllText(_path));
+    }
+
+    [Fact]
+    public void A_file_written_before_relinking_existed_is_still_read_without_a_secret_or_process()
+    {
+        File.WriteAllText(_path, """{ "version": 1, "instances": [ { "instance": 4, "party": 9, "port": 24651, "ranges": [[10, 10]], "held": [] } ] }""");
+        var file = new IdRangeFile(_path);
+        Assert.True(file.TryLoad(out var error), error);
+        var read = Assert.Single(file.Inherited);
+        Assert.Null(read.SecretHash);
+        Assert.Null(read.Process);
+        Assert.Empty(read.Accounts);
+        Assert.Equal(20, file.Above);
+    }
+
+    [Fact]
+    public void An_adopted_entry_is_the_towns_own_and_goes_once_its_dungeon_is_gone_so_later_restarts_never_see_it()
+    {
+        Assert.True(new IdRangeFile(_path).TryPut(Entry(1, new IdSpan(100, 10)), out _));
+        var restarted = new IdRangeFile(_path);
+        Assert.True(restarted.TryLoad(out _));
+        var inherited = Assert.Single(restarted.Inherited);
+
+        Assert.True(restarted.TryAdopt(inherited, inherited with { InstanceId = 7 }, out _));
+        Assert.Empty(restarted.Inherited);
+        Assert.Equal(7, Assert.Single(restarted.Live).InstanceId);
+        Assert.Equal(110, restarted.Above);
+        Assert.True(restarted.TryPut(Entry(8, new IdSpan(200, 10)), out _));
+        Assert.True(restarted.TryRemove(7, out _));
+
+        var again = new IdRangeFile(_path);
+        Assert.True(again.TryLoad(out _));
+        Assert.Equal(8, Assert.Single(again.Inherited).InstanceId);
+    }
+
+    [Fact]
+    public void A_removal_whose_write_failed_isnt_written_back_by_the_next_write()
+    {
+        var file = new IdRangeFile(_path);
+        Assert.True(file.TryPut(Entry(1, new IdSpan(100, 10)), out _));
+        // A folder at the temporary path makes the next write fail.
+        Directory.CreateDirectory(_path + ".tmp");
+        try
+        {
+            Assert.False(file.TryRemove(1, out var error));
+            Assert.NotNull(error);
+        }
+        finally
+        {
+            Directory.Delete(_path + ".tmp");
+        }
+        Assert.True(file.TryPut(Entry(2, new IdSpan(200, 10)), out _));
+
+        var next = new IdRangeFile(_path);
+        Assert.True(next.TryLoad(out _));
+        Assert.Equal(2, Assert.Single(next.Inherited).InstanceId);
     }
 
     [Fact]

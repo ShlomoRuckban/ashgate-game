@@ -43,6 +43,9 @@ public class ControlLinkCodecTests
         new IdRangeRequest(9_000),
         new PlayerConnection(C, false),
         new PlayerConnection(C, true),
+        new LinkRelink(2, Token, [C]),
+        new LinkRelink(3, Token, []),
+        new LinkRelinked(2),
     ];
 
     public static TheoryData<IMessage> EveryMessage() => new(Messages);
@@ -69,6 +72,8 @@ public class ControlLinkCodecTests
         new DungeonSystemLine(C, new string('t', DungeonSystemLine.MaxTextBytes)),
         new IdRangeRequest(long.MaxValue),
         new PlayerConnection(C, true),
+        new LinkRelink(long.MaxValue, Token, [.. Enumerable.Range(0, InstanceLimits.MaxRoster).Select(_ => Guid.NewGuid())]),
+        new LinkRelinked(long.MaxValue),
     ];
 
     private static byte[] Encode(IMessage m)
@@ -163,6 +168,10 @@ public class ControlLinkCodecTests
         new StoreAnswerMessage(1, 0, 1, (BackendFailure)99, 0, ""),
         new StoreAnswerMessage(1, 0, 1, BackendFailure.None, 1000, ""),
         new StoreAnswerMessage(1, -1, 1, BackendFailure.None, 200, ""),
+        new LinkRelink(0, Token, []),
+        new LinkRelink(1, "short", []),
+        new LinkRelink(1, Token, [.. Enumerable.Range(0, InstanceLimits.MaxRoster + 1).Select(_ => Guid.NewGuid())]),
+        new LinkRelinked(0),
     ];
 
     [Theory]
@@ -191,6 +200,7 @@ public class ControlLinkCodecTests
         object[] holders =
         [
             new LinkHello(4, secret),
+            new LinkRelink(4, secret, [C]),
             new JoinTokenEntry(C, secret),
             new InstanceReady([new JoinTokenEntry(C, secret)]),
             new TokenIssued(C, secret),

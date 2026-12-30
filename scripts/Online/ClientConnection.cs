@@ -282,6 +282,7 @@ public partial class ClientConnection : Node
 
     private void Open(string address, int port, bool hop)
     {
+        SendHeldGoodbye();
         Close();
         _tick = 0;
         _log = new RefusedPacketLog(line => GD.Print($"{Tag} {line}"));
@@ -437,7 +438,7 @@ public partial class ClientConnection : Node
     /// </summary>
     public void Hop(string address, int port)
     {
-        Quit();
+        Quit(drain: false);
         _peer?.Host?.Flush();
         HopTo(address, port);
     }
@@ -553,23 +554,62 @@ public partial class ClientConnection : Node
         return sequence;
     }
 
-    /// <summary>Says goodbye and closes.</summary>
-    public void Quit()
+    /// <summary>
+    /// Says goodbye and closes once it is out. Under test conditions the disconnect waits until the out-link sent everything it
+    /// holds, so the goodbye arrives as late as the link delays it; the node keeps polling until then.
+    /// </summary>
+    public void Quit() => Quit(drain: true);
+
+    /// <summary>As <see cref="Quit()"/>; with <paramref name="drain"/> false the test link lets everything go at once (a hop or an exit can't wait).</summary>
+    private void Quit(bool drain)
     {
         if (_session?.Quit() is not { } bye) return;
         if (_transportUp)
         {
             Send(bye);
+            if (drain) CloseAfterSent();
+            else
+            {
 #if DEBUG
-            // The connection closes right after the goodbye, so nothing held back by the test conditions waits longer.
-            ReleaseOut(all: true);
+                ReleaseOut(all: true);
 #endif
-            DisconnectLater();
+                DisconnectLater();
+            }
         }
         // Before ENet connects there is no one to say goodbye to; closing now keeps a late connect from joining.
         else Close();
         SetStatus(ConnectionStatus.Closed, ConnectionText.Goodbye(bye));
     }
+
+    // Set while a disconnect waits for the test link to send what it holds (see CloseAfterSent).
+    private bool _disconnectWhenSent;
+
+    /// <summary>Disconnects after the queued packets; under test conditions, once the out-link holds nothing more.</summary>
+    private void CloseAfterSent()
+    {
+#if DEBUG
+        if (_outLink is { Held: > 0 })
+        {
+            _disconnectWhenSent = true;
+            return;
+        }
+#endif
+        DisconnectLater();
+    }
+
+    /// <summary>A quit's goodbye the test link still holds goes out at once (the connection is about to close or be replaced).</summary>
+    private void SendHeldGoodbye()
+    {
+        if (!_disconnectWhenSent) return;
+        _disconnectWhenSent = false;
+#if DEBUG
+        ReleaseOut(all: true);
+#endif
+        DisconnectLater();
+    }
+
+    /// <summary>The ENet peer is still open (a quit's goodbye may still be on its way out); false once it closed.</summary>
+    public bool TransportOpen => _peer is not null;
 
 #if DEBUG
     /// <summary>
@@ -655,7 +695,7 @@ public partial class ClientConnection : Node
             if (_session.Quit() is { } bye && _transportUp)
             {
                 Send(bye);
-                DisconnectLater();
+                CloseAfterSent();
             }
             else Close();
             SetStatus(ConnectionStatus.Failed, ConnectionText.JoinNoAnswer);
@@ -668,6 +708,11 @@ public partial class ClientConnection : Node
 #if DEBUG
         // What the test link now releases goes out at once: every send flushes ENet.
         ReleaseOut(all: false);
+        if (_disconnectWhenSent && _outLink is not { Held: > 0 })
+        {
+            _disconnectWhenSent = false;
+            DisconnectLater();
+        }
 #endif
         // ENet closes the peer on a drop or a failed connect, and polling a closed peer logs an engine error; a bot's
         // Service can poll again before the next tick handles the close.
@@ -702,7 +747,8 @@ public partial class ClientConnection : Node
 
     public override void _ExitTree()
     {
-        Quit();
+        Quit(drain: false);
+        SendHeldGoodbye();
         // The goodbye goes out now; the peer is closed right after.
         _peer?.Host?.Flush();
         Close();
@@ -870,6 +916,7 @@ public partial class ClientConnection : Node
 
     private void Close()
     {
+        _disconnectWhenSent = false;
         SetPhysicsProcess(false);
         if (_resolveId >= 0)
         {

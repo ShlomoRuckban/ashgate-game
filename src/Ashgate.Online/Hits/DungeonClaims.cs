@@ -167,6 +167,7 @@ public sealed class DungeonClaims
 
     private readonly HitTuning _tuning;
     private readonly DungeonMotion _motion;
+    private readonly Func<long, long, long, bool>? _hitPending;
     private readonly TargetHistory _targets;
     private readonly Func<long, StartKind, string, ActionHits?> _actions;
     private readonly Action<string> _log;
@@ -186,8 +187,12 @@ public sealed class DungeonClaims
     /// What a taken start of a player opens, from the server's own data and its record of that player; null for a start that opens
     /// nothing (an unknown id, or a skill the player can't use).
     /// </param>
-    public DungeonClaims(HitTuning tuning, DungeonMotion motion, TargetHistory targets, Func<long, StartKind, string, ActionHits?> actions, Action<string> log)
+    /// <param name="hitPending">Whether a held enemy hit on the player may come before its claim at (own tick, view tick)
+    /// (<see cref="HeldHits.HitPendingBefore"/>): the claim waits for it. Null: none.</param>
+    public DungeonClaims(HitTuning tuning, DungeonMotion motion, TargetHistory targets, Func<long, StartKind, string, ActionHits?> actions, Action<string> log,
+        Func<long, long, long, bool>? hitPending = null)
     {
+        _hitPending = hitPending;
         _tuning = tuning.Sanitized(out _);
         _motion = motion;
         _targets = targets;
@@ -383,6 +388,7 @@ public sealed class DungeonClaims
                 else if (gate == RequestGate.Hold) verdict = expired ? ClaimVerdict.ForcedWindow : null;
                 else if (w.Activation!.EndedAt is { } endedAt && w.OwnTick >= endedAt) verdict = ClaimVerdict.ForcedWindow;
                 else if (w.Activation.StunnedAt is { } stunnedAt && w.OwnTick >= stunnedAt) verdict = ClaimVerdict.Hitstun;
+                else if (_hitPending?.Invoke(player, w.Claim.OwnTick, w.Claim.ViewTick) == true) continue;
                 else if (_motion.HistoryOf(player) is { ForgottenThrough: { } forgotten } && w.OwnTick <= forgotten) verdict = ClaimVerdict.PastHistory;
                 else if ((pose = _motion.HistoryOf(player)?.At(w.OwnTick)) is null) verdict = expired ? ClaimVerdict.NoPose : null;
                 if (verdict is null && pose is null) continue;

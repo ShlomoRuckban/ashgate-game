@@ -58,7 +58,8 @@ public readonly record struct PlayerAtHit(BodyPose Pose, bool Dodging, GuardSnap
 /// <para>
 /// <b>The hold.</b> A hit found at impact tick S (<see cref="Hold"/>) is judged at the player's own tick T when it saw the impact:
 /// S plus its lag (own tick minus view tick) on the first report whose view tick reached S, at most the view-lag cap. It resolves
-/// once the player's reports reached own tick T (its frames up to T are in), or at the latest on server tick S plus the cap plus the
+/// once the player's reports reached own tick T (its frames up to T are in) and every other connected player that is up and has
+/// reported since its join has a view at or past S (so a claim seen before the impact, an interrupt, is in first), or at the latest on server tick S plus the cap plus the
 /// player's round trip (by then such a report would have arrived), then judged at S plus its last measured lag. At a drop the
 /// player's held hits resolve at once (<see cref="Dropped"/>), judged with what its reports showed; a hit on a dropped player resolves
 /// against the pose it left, with no dodge or guard (no input). A player past <see cref="PlayerHitTuning.MaxHeldHits"/> has the hit
@@ -68,7 +69,8 @@ public readonly record struct PlayerAtHit(BodyPose Pose, bool Dodging, GuardSnap
 /// <b>The judge</b> (<see cref="At"/>, called right before resolving, after the hits before it applied): the player's accepted report
 /// at T (<see cref="ReportHistory.At"/>: a lost one reads the next). Invulnerable when a taken dodge started at or before T has T in
 /// its invulnerable ticks, by the phase counted from T (not from the report's own tick). Guarding when that report has the guard
-/// raised in a walk state (a guard is slow ground movement: sprinting, dodging or attacking never guards), facing the camera yaw of
+/// raised in a walk state no faster than the guard's move speed (a guard is slow ground movement: sprinting, dodging or attacking
+/// never guards), facing the camera yaw of
 /// its input frame at or before T, with the latest fresh Q press at or before T from the player's <see cref="FreshPressBudget"/>. A
 /// reaction the server holds over T voids both, and a knockdown floors the player.
 /// </para>
@@ -207,9 +209,10 @@ public sealed class HeldHits
     {
         var cap = _motion.Tuning.ViewLagCapTicks;
         var ready = new List<ReadyHeldHit>();
+        // A dropped or down player, or one with no report since its join, sends no claims to wait for.
         var everyoneSaw = long.MaxValue;
-        foreach (var p in _players.Values)
-            if (!p.Dropped) everyoneSaw = Math.Min(everyoneSaw, p.NewestView);
+        foreach (var (id, p) in _players)
+            if (!p.Dropped && p.NewestView != long.MinValue && !_motion.IsDown(id)) everyoneSaw = Math.Min(everyoneSaw, p.NewestView);
         for (var i = 0; i < _held.Count; i++)
         {
             var h = _held[i];
@@ -262,7 +265,7 @@ public sealed class HeldHits
         var dodging = DodgingAt(e, t) || before is { } b && DodgingAt(b, t);
         GuardSnapshot? guard = null;
         var yaw = e.Pose.Yaw;
-        if (e.Guarding && e.Motor == MotorKind.Walk)
+        if (e.Guarding && e.Motor == MotorKind.Walk && AtGuardSpeed(history, e))
         {
             yaw = FrameYaw(State(player), t) ?? yaw;
             var fresh = _presses(player)?.FreshPressAtOrBefore(t) ?? -1;
@@ -309,6 +312,22 @@ public sealed class HeldHits
             if (s.Stuns[i].Until == long.MaxValue) s.Stuns[i] = (s.Stuns[i].From, Math.Max(ownTick, s.Stuns[i].From));
     }
 
+    /// <summary>
+    /// Whether a held hit on the player may still come before its claim stamped own tick <paramref name="ownTick"/> and view tick
+    /// <paramref name="viewTick"/>: one placed at or before the own tick, or not placed yet with its impact at or before the view tick.
+    /// <see cref="DungeonClaims"/> holds the claim meanwhile (a hit's reaction or death voids the claims after it).
+    /// </summary>
+    public bool HitPendingBefore(long playerId, long ownTick, long viewTick)
+    {
+        if (!_players.TryGetValue(playerId, out var s)) return false;
+        foreach (var h in _held)
+        {
+            if (h.Hit.PlayerId != playerId || VoidedBy(h.Hit)) continue;
+            if ((h.OwnTick ?? Placed(s, h.Hit.ImpactTick)) is { } own ? own <= ownTick : h.Hit.ImpactTick <= viewTick) return true;
+        }
+        return false;
+    }
+
     /// <summary>Whether a ready claim's player was in a reaction or dead at its own tick (an enemy's hit landed on it before, in the order).</summary>
     public bool Voids(ReadyClaim claim) =>
         _players.TryGetValue(claim.PlayerId, out var s) && s.Stuns.Exists(x => claim.OwnTick >= x.From && claim.OwnTick < x.Until);
@@ -346,6 +365,18 @@ public sealed class HeldHits
             if (ticks.Count == 0) (empty ??= []).Add(enemy);
         }
         if (empty is not null) foreach (var e in empty) _interrupts.Remove(e);
+    }
+
+    // Moving no faster than the guard allows since the entry before it (with the usual slack); the first entry passes.
+    private bool AtGuardSpeed(ReportHistory history, HistoryEntry e)
+    {
+        if (history.Before(e.OwnTick - 1) is not { } before) return true;
+        var ticks = Math.Max(e.OwnTick - before.OwnTick, 1);
+        var dx = e.Pose.X - before.Pose.X;
+        var dz = e.Pose.Z - before.Pose.Z;
+        var t = _motion.Tuning;
+        var allowed = t.WalkSpeedCap * _guard.MoveSpeedFactor * t.SpeedSlack * ticks / MotionRules.TicksPerSecond + t.SlackDistance;
+        return dx * dx + dz * dz <= allowed * allowed;
     }
 
     // A taken dodge started at or before the tick, with the tick in its invulnerable ticks (phase from the queried tick).

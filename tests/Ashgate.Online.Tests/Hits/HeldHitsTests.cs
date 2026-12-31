@@ -164,6 +164,19 @@ public class HeldHitsTests
     }
 
     [Fact]
+    public void A_guard_counts_only_at_the_guards_move_speed()
+    {
+        var bot = Walked();
+        Report(bot, 0, 0.1f, flags: MotionFlags.Guarding, guardHeld: true);
+        _held.Hold(Hit(bot.Own), bot.Server);
+        Assert.Null(_held.At(Assert.Single(_held.Step(bot.Server))).Guard);
+
+        Report(bot, 0, 0.03f, flags: MotionFlags.Guarding, guardHeld: true);
+        _held.Hold(Hit(bot.Own), bot.Server);
+        Assert.NotNull(_held.At(Assert.Single(_held.Step(bot.Server))).Guard);
+    }
+
+    [Fact]
     public void A_guard_flag_on_a_sprint_dodge_or_attack_state_never_guards()
     {
         var bot = Walked();
@@ -279,6 +292,27 @@ public class HeldHitsTests
         Report(b, 6);
         Assert.Empty(_held.Step(a.Server));
         Assert.Equal(1, _held.VoidedHits);
+    }
+
+    [Fact]
+    public void A_down_player_or_one_with_no_report_yet_doesnt_hold_the_others_hits()
+    {
+        var a = Walked();
+        var b = Walked(lag: 6, id: 2);
+        _motion.SetDown(b.Id, true);
+        var c = new MotionBot(_motion, 3);
+        c.Join();
+        _held.Joined(c.Id);
+        var impact = a.Server + 3;
+        _held.Hold(Hit(impact), a.Server);
+        while (a.Own < impact - 1)
+        {
+            Report(a, 0);
+            Assert.Empty(_held.Step(a.Server));
+        }
+        Report(a, 0);
+        Assert.Equal(impact, Assert.Single(_held.Step(a.Server)).OwnTick);
+        Assert.Equal(0, _held.ExpiredHits);
     }
 
     [Fact]

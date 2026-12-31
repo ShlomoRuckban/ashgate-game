@@ -846,4 +846,50 @@ public class DungeonClaimsTests
         Assert.Empty(step.Dropped);
         Assert.Equal(start, Assert.Single(step.Ready).StartTick);
     }
+
+    /// <summary>One report from the bot with its view tick <paramref name="lag"/> behind its own, handed to the claims and the hold.</summary>
+    private MotionResult Lagged(MotionBot bot, int lag, HeldHits held, MotorKind motor = MotorKind.Walk, StartKind? start = null, string action = "")
+    {
+        var result = bot.Send(bot.Build(0, motor, start: start, actionId: action) with { ViewTick = bot.Own - lag });
+        Assert.True(result.Outcome is MotionOutcome.Taken or MotionOutcome.Hitstun, $"report {result.Outcome} {result.Broken}");
+        _claims.Reported(bot.Id, result, bot.Server);
+        held.Reported(bot.Id, result);
+        return result;
+    }
+
+    [Fact]
+    public void A_claim_waits_for_a_held_hit_on_its_player_from_before_it_and_its_reaction_then_drops_it()
+    {
+        var held = new HeldHits(new PlayerHitTuning(), _motion, new GuardTuning(), new DodgeTuning(), _ => null);
+        _claims = new DungeonClaims(Hits, _motion, _targets, Actions, _log.Add, held.HitPendingBefore);
+        var a = Walked();
+        var b = Walked(2);
+        held.Joined(a.Id);
+        held.Joined(b.Id);
+        _motion.SetRoundTrip(a.Id, 6);
+        Lagged(a, 6, held);
+        Lagged(b, 14, held);
+
+        var impact = a.Server + 2;
+        held.Hold(new EnemyHitOnPlayer(a.Id, Grunt, "grunt.swing", impact, impact - 20, System.Numerics.Vector2.Zero), a.Server);
+        Lagged(a, 6, held, MotorKind.Attack, StartKind.Attack, "l1");
+        var start = a.Own;
+        var hitTick = impact + 6;
+        // Walk states after the start: the hit undoes no action state, so no forced state holds the claim.
+        while (a.Own < hitTick + 2) Lagged(a, 6, held);
+        _claims.Submit(a.Id, Claim(start, hitTick + 2, view: hitTick + 2 - 6), a.Server);
+        Assert.Empty(held.Step(a.Server));
+        var waiting = _claims.Step(a.Server);
+        Assert.Empty(waiting.Ready);
+        Assert.Empty(waiting.Dropped);
+
+        while (b.Own - 14 < impact) Lagged(b, 14, held);
+        var hit = Assert.Single(held.Step(a.Server));
+        Assert.Equal(hitTick, hit.OwnTick);
+        var reaction = new ReactionState(ReactionKind.Flinch, hitTick, 0, 1, 0, 0.5f, 8, 30);
+        held.Landed(a.Id, hitTick, reaction.EndTick);
+        _claims.Stunned(a.Id, hitTick);
+        _motion.Hitstun(a.Id, reaction, a.Server);
+        Assert.Equal(ClaimVerdict.Hitstun, Only(_claims.Step(a.Server)));
+    }
 }

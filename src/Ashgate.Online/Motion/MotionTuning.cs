@@ -1,0 +1,231 @@
+using Ashgate.Online.Protocol;
+
+namespace Ashgate.Online.Motion;
+
+/// <summary>
+/// The numbers of players' movement in a dungeon (question 1, answer (B)): the one view-lag cap, the client's tick estimate,
+/// the report limits and the forced-state rules. Ticks are 60 per second, speeds m/s, distances metres. Every default is an
+/// estimate from the data named on it. <see cref="Sanitized"/> puts a value out of range back at its default, with one line per fix.
+/// </summary>
+public sealed record MotionTuning
+{
+    /// <summary>
+    /// How far behind the server an own or view tick may be judged (plan Decisions, "One view-lag number"): the supported 100 ms
+    /// round trip (6), the interpolation delay (6), one snapshot interval (3) and a jitter margin (2).
+    /// </summary>
+    public int ViewLagCapTicks { get; init; } = 17;
+
+    /// <summary>How far the client's estimate of the server's tick may stray from it under the supported lag.</summary>
+    public int OwnTickToleranceTicks { get; init; } = 2;
+
+    /// <summary>Input frames each report repeats, so a lost unreliable report loses none (at most <see cref="PlayerReportMessage.MaxFrames"/>).</summary>
+    public int RedundantInputFrames { get; init; } = 4;
+
+    /// <summary>The share of a new ping sample the client's tick estimate takes (above 0, at most 1).</summary>
+    public float ClockSmoothing { get; init; } = 0.1f;
+
+    /// <summary>A ping sample further than this from the estimate replaces it outright (a stall or a server restart), instead of easing in.</summary>
+    public int ClockSnapTicks { get; init; } = 6;
+
+    /// <summary>
+    /// The client's own tick moves 1 per local tick; at most once per this many local ticks it moves 2 or holds, to slew toward
+    /// the estimate. It never goes back, and jumps forward only outside a dodge or an attack.
+    /// </summary>
+    public int ClockSlewIntervalTicks { get; init; } = 4;
+
+    /// <summary>Own ticks a player gains per server tick (1 to 2): its own tick may run this much faster than the server's, no more.</summary>
+    public float ClockRateLimit { get; init; } = 1.05f;
+
+    /// <summary>
+    /// The most own ticks a player can have banked: a report may move its own tick this far at once (reports held back by a
+    /// stall arrive together), and a client clock running fast drains the bank by its excess until a report breaks the limit.
+    /// </summary>
+    public int ClockBankTicks { get; init; } = 60;
+
+    /// <summary>The own ticks a player's first report after a join or a forced state is judged over (the town's first report has 30).</summary>
+    public int FirstReportTicks { get; init; } = 30;
+
+    /// <summary>Walking or running on the ground: <c>MovementTuning.RunSpeed</c>.</summary>
+    public float WalkSpeedCap { get; init; } = 6f;
+
+    /// <summary><c>MovementTuning.SprintSpeed</c>.</summary>
+    public float SprintSpeedCap { get; init; } = 12f;
+
+    /// <summary>A jump carries at most the sprint.</summary>
+    public float AirSpeedCap { get; init; } = 12f;
+
+    /// <summary><c>config/dodge.tres</c>: 4 m in 12 ticks.</summary>
+    public float DodgeSpeedCap { get; init; } = 20f;
+
+    /// <summary>The longest lunge: Lunge's 3 m plus a 1 m modifier in its 12 active ticks.</summary>
+    public float AttackSpeedCap { get; init; } = 20f;
+
+    /// <summary>The shield charge's run: 5 m in 19 ticks.</summary>
+    public float ChargeRunSpeedCap { get; init; } = 16f;
+
+    /// <summary>The launcher's rise carries at most the sprint sideways.</summary>
+    public float LaunchSpeedCap { get; init; } = 12f;
+
+    /// <summary>A hovering skill moves at most at a run.</summary>
+    public float HoverSpeedCap { get; init; } = 6f;
+
+    /// <summary>
+    /// The longest knockback: 1.4 m in 10 ticks (the boss, the mid-boss). Unused until M8.6e sends hit events: a knockback
+    /// state is held to the walk cap until then.
+    /// </summary>
+    public float KnockbackSpeedCap { get; init; } = 10f;
+
+    /// <summary>Knocked down, getting up or dead: the boss's knockdown push is 1.5 m in 12 ticks (7.5 m/s).</summary>
+    public float OtherSpeedCap { get; init; } = 8f;
+
+    /// <summary>Downward speed in any state: the 30 m/s fall cap.</summary>
+    public float VerticalSpeedCap { get; init; } = 30f;
+
+    /// <summary>Upward speed in any state: a full jump's take-off, <c>MoveMath.JumpSpeed</c> of gravity 28 and 1.3 m (8.5 m/s).</summary>
+    public float UpwardSpeedCap { get; init; } = 9f;
+
+    /// <summary>
+    /// How fast a cap falls when the motor state changes to a slower one (m/s²): the ground's slower rate,
+    /// <c>MovementTuning.GroundAcceleration</c> (drawing the weapon mid-sprint eases 12 to 6 m/s at it).
+    /// </summary>
+    public float CapFallRate { get; init; } = 45f;
+
+    /// <summary>Own ticks a fast move carried into the air keeps its speed after the first take-off: a full jump's 33 with room for a drop.</summary>
+    public int MaxAirCarryTicks { get; init; } = 60;
+
+    /// <summary>The caps are multiplied by this before a report is judged.</summary>
+    public float SpeedSlack { get; init; } = 1.25f;
+
+    /// <summary>Metres a player may move past its capped distance (float rounding, a slide off a wall), refilled over a second.</summary>
+    public float SlackDistance { get; init; } = 0.05f;
+
+    /// <summary>
+    /// Own ticks, counting the landing's, during which a fast move carried into the air (a dodge or a charge off a ledge) still
+    /// holds its speed on the ground, and a jump in them carries it on: the ground brakes it in about 5 ticks.
+    /// </summary>
+    public int LandingCarryTicks { get; init; } = 10;
+
+    /// <summary>No one report may move a player further than this, whatever its ticks allow: twice and a half a dodge.</summary>
+    public float TeleportDistance { get; init; } = 10f;
+
+    /// <summary>Ticks of rounding a dodge's length and spacing get: a dodge may last its data's ticks plus this, and start this much early.</summary>
+    public int DodgeSlackTicks { get; init; } = 1;
+
+    /// <summary>The fewest own ticks between two attack or skill starts when the attack data doesn't name the earlier one.</summary>
+    public int MinAttackSpacingTicks { get; init; } = 6;
+
+    /// <summary>Ticks of rounding an attack's or skill's spacing and duration get, like <see cref="DodgeSlackTicks"/> for the dodge.</summary>
+    public int AttackSlackTicks { get; init; } = 1;
+
+    /// <summary>
+    /// Metres an airborne span may rise above the last ground report, before the slack and the rise of its skills' data:
+    /// <c>MovementTuning.JumpHeight</c>.
+    /// </summary>
+    public float JumpRise { get; init; } = 1.3f;
+
+    /// <summary>Server ticks a forced state waits for its acknowledgement before it is sent again: the view-lag cap plus 2.</summary>
+    public int ForcedAckLimitTicks { get; init; } = 19;
+
+    /// <summary>Re-sends of one forced state before the player is dropped as a dead connection.</summary>
+    public int ForcedResendCap { get; init; } = 5;
+
+    /// <summary>The fewest ticks a forced state takes to reach its client; the acknowledging own tick is never earlier than its send tick plus this.</summary>
+    public int MinOneWayDelayTicks { get; init; } = 0;
+
+    /// <summary>Own ticks of accepted reports each player's history keeps: the hold (the view-lag cap) with room to spare.</summary>
+    public int HistoryTicks { get; init; } = 60;
+
+    /// <summary>At most one line per player and kind (limit, clamp) per this many server ticks; the line counts the rest.</summary>
+    public int LogIntervalTicks { get; init; } = 60;
+
+    public MotionTuning Sanitized(out List<string> problems)
+    {
+        var d = new MotionTuning();
+        var found = new List<string>();
+
+        int Ticks(int value, int min, int max, int fallback, string name)
+        {
+            if (value >= min && value <= max) return value;
+            found.Add($"{name} {value} must be {min} to {max}; using {fallback}");
+            return fallback;
+        }
+
+        float Between(float value, float min, float max, float fallback, string name)
+        {
+            if (float.IsFinite(value) && value >= min && value <= max) return value;
+            found.Add($"{name} {value} must be {min} to {max}; using {fallback}");
+            return fallback;
+        }
+
+        float Positive(float value, float fallback, string name)
+        {
+            if (float.IsFinite(value) && value > 0) return value;
+            found.Add($"{name} {value} must be above 0; using {fallback}");
+            return fallback;
+        }
+
+        var smoothing = ClockSmoothing;
+        if (!float.IsFinite(smoothing) || smoothing <= 0 || smoothing > 1)
+        {
+            found.Add($"{nameof(ClockSmoothing)} {smoothing} must be above 0 and at most 1; using {d.ClockSmoothing}");
+            smoothing = d.ClockSmoothing;
+        }
+
+        var result = new MotionTuning
+        {
+            ViewLagCapTicks = Ticks(ViewLagCapTicks, 1, 600, d.ViewLagCapTicks, nameof(ViewLagCapTicks)),
+            OwnTickToleranceTicks = Ticks(OwnTickToleranceTicks, 0, 60, d.OwnTickToleranceTicks, nameof(OwnTickToleranceTicks)),
+            RedundantInputFrames = Ticks(RedundantInputFrames, 1, PlayerReportMessage.MaxFrames, d.RedundantInputFrames, nameof(RedundantInputFrames)),
+            ClockSmoothing = smoothing,
+            ClockSnapTicks = Ticks(ClockSnapTicks, 1, 600, d.ClockSnapTicks, nameof(ClockSnapTicks)),
+            ClockSlewIntervalTicks = Ticks(ClockSlewIntervalTicks, 1, 600, d.ClockSlewIntervalTicks, nameof(ClockSlewIntervalTicks)),
+            ClockRateLimit = Between(ClockRateLimit, 1, 2, d.ClockRateLimit, nameof(ClockRateLimit)),
+            ClockBankTicks = Ticks(ClockBankTicks, 1, 600, d.ClockBankTicks, nameof(ClockBankTicks)),
+            FirstReportTicks = Ticks(FirstReportTicks, 1, 600, d.FirstReportTicks, nameof(FirstReportTicks)),
+            WalkSpeedCap = Positive(WalkSpeedCap, d.WalkSpeedCap, nameof(WalkSpeedCap)),
+            SprintSpeedCap = Positive(SprintSpeedCap, d.SprintSpeedCap, nameof(SprintSpeedCap)),
+            AirSpeedCap = Positive(AirSpeedCap, d.AirSpeedCap, nameof(AirSpeedCap)),
+            DodgeSpeedCap = Positive(DodgeSpeedCap, d.DodgeSpeedCap, nameof(DodgeSpeedCap)),
+            AttackSpeedCap = Positive(AttackSpeedCap, d.AttackSpeedCap, nameof(AttackSpeedCap)),
+            ChargeRunSpeedCap = Positive(ChargeRunSpeedCap, d.ChargeRunSpeedCap, nameof(ChargeRunSpeedCap)),
+            LaunchSpeedCap = Positive(LaunchSpeedCap, d.LaunchSpeedCap, nameof(LaunchSpeedCap)),
+            HoverSpeedCap = Positive(HoverSpeedCap, d.HoverSpeedCap, nameof(HoverSpeedCap)),
+            KnockbackSpeedCap = Positive(KnockbackSpeedCap, d.KnockbackSpeedCap, nameof(KnockbackSpeedCap)),
+            OtherSpeedCap = Positive(OtherSpeedCap, d.OtherSpeedCap, nameof(OtherSpeedCap)),
+            VerticalSpeedCap = Positive(VerticalSpeedCap, d.VerticalSpeedCap, nameof(VerticalSpeedCap)),
+            UpwardSpeedCap = Positive(UpwardSpeedCap, d.UpwardSpeedCap, nameof(UpwardSpeedCap)),
+            CapFallRate = Positive(CapFallRate, d.CapFallRate, nameof(CapFallRate)),
+            MaxAirCarryTicks = Ticks(MaxAirCarryTicks, 0, 600, d.MaxAirCarryTicks, nameof(MaxAirCarryTicks)),
+            SpeedSlack = Between(SpeedSlack, 1, 4, d.SpeedSlack, nameof(SpeedSlack)),
+            SlackDistance = Between(SlackDistance, 0, 10, d.SlackDistance, nameof(SlackDistance)),
+            LandingCarryTicks = Ticks(LandingCarryTicks, 0, 600, d.LandingCarryTicks, nameof(LandingCarryTicks)),
+            TeleportDistance = Positive(TeleportDistance, d.TeleportDistance, nameof(TeleportDistance)),
+            DodgeSlackTicks = Ticks(DodgeSlackTicks, 0, 60, d.DodgeSlackTicks, nameof(DodgeSlackTicks)),
+            MinAttackSpacingTicks = Ticks(MinAttackSpacingTicks, 1, 600, d.MinAttackSpacingTicks, nameof(MinAttackSpacingTicks)),
+            AttackSlackTicks = Ticks(AttackSlackTicks, 0, 60, d.AttackSlackTicks, nameof(AttackSlackTicks)),
+            JumpRise = Positive(JumpRise, d.JumpRise, nameof(JumpRise)),
+            ForcedAckLimitTicks = Ticks(ForcedAckLimitTicks, 1, 600, d.ForcedAckLimitTicks, nameof(ForcedAckLimitTicks)),
+            ForcedResendCap = Ticks(ForcedResendCap, 0, 100, d.ForcedResendCap, nameof(ForcedResendCap)),
+            MinOneWayDelayTicks = Ticks(MinOneWayDelayTicks, 0, 60, d.MinOneWayDelayTicks, nameof(MinOneWayDelayTicks)),
+            HistoryTicks = Ticks(HistoryTicks, 1, 6000, d.HistoryTicks, nameof(HistoryTicks)),
+            LogIntervalTicks = Ticks(LogIntervalTicks, 1, 60 * 60, d.LogIntervalTicks, nameof(LogIntervalTicks)),
+        };
+        problems = found;
+        return result;
+    }
+
+    /// <summary>The horizontal cap of a motor state, before the slack.</summary>
+    public float CapOf(MotorKind kind) => kind switch
+    {
+        MotorKind.Sprint => SprintSpeedCap,
+        MotorKind.Air => AirSpeedCap,
+        MotorKind.Dodge => DodgeSpeedCap,
+        MotorKind.Attack => AttackSpeedCap,
+        MotorKind.ChargeRun => ChargeRunSpeedCap,
+        MotorKind.Launch => LaunchSpeedCap,
+        MotorKind.Hover => HoverSpeedCap,
+        MotorKind.Knockback => KnockbackSpeedCap,
+        MotorKind.Other => OtherSpeedCap,
+        _ => WalkSpeedCap,
+    };
+}

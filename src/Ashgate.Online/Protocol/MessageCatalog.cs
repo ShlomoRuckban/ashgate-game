@@ -73,6 +73,9 @@ public enum MessageKind : byte
     ConsoleSetup = 90,
     ConsoleSend = 91,
     ConsoleResult = 92,
+    // Players in a dungeon use 100 to 109.
+    PlayerReport = 100,
+    ForcedState = 101,
     // Rooms and enemies in a dungeon use 110 to 129.
     RoomState = 110,
     EnemySpawned = 111,
@@ -216,6 +219,10 @@ public sealed class MessageCatalog
         new MessageType(MessageKind.ConsoleSetup, ConsoleSetupMessage.MaxBytes, MessageDirection.ServerToClient, ConsoleSetupMessage.Read),
         new MessageType(MessageKind.ConsoleSend, ConsoleSendMessage.MaxBytes, MessageDirection.ClientToServer, ConsoleSendMessage.Read),
         new MessageType(MessageKind.ConsoleResult, ConsoleResultMessage.MaxBytes, MessageDirection.ServerToClient, ConsoleResultMessage.Read),
+        // A dungeon report replaces the last, like the town's; a forced state is reliable, since the owner must apply every one.
+        new MessageType(MessageKind.PlayerReport, PlayerReportMessage.MaxBytes, MessageDirection.ClientToServer, PlayerReportMessage.Read,
+            PacketDelivery.UnreliableOrdered, PresenceChannels.Reports),
+        new MessageType(MessageKind.ForcedState, ForcedStateMessage.MaxBytes, MessageDirection.ServerToClient, ForcedStateMessage.Read),
         // Every room and enemy event is reliable, as a client must see each spawn, telegraph and death; only snapshots replace each other.
         new MessageType(MessageKind.RoomState, RoomStateMessage.MaxBytes, MessageDirection.ServerToClient, RoomStateMessage.Read),
         new MessageType(MessageKind.EnemySpawned, EnemySpawnedMessage.MaxBytes, MessageDirection.ServerToClient, EnemySpawnedMessage.Read),

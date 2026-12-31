@@ -18,6 +18,7 @@ public class CodecFuzzTests
         .. TradeSamples.Ordinary,
         .. PresenceSamples.Ordinary,
         .. RoomSamples.Ordinary,
+        .. LootSamples.Ordinary,
     ];
 
     private static readonly MessageKind[] Kinds = Enum.GetValues<MessageKind>();

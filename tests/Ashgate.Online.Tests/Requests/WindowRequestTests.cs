@@ -103,7 +103,7 @@ public class WindowRequestTests
     {
         var w = new RequestWorld();
         var ore = w.Give(Ore, 3);
-        w.Player.FreezeItem(ore.Id, FreezeReason.ThrownDrop);
+        w.Player.FreezeItem(ore.Id, FreezeReason.Trade);
         w.AddChest(new LootDrop(Ore.Id, Ore.Rarity, 2));
         w.AddChest(new LootDrop(Gem.Id, Gem.Rarity, 1));
 
@@ -117,8 +117,24 @@ public class WindowRequestTests
         // With only the frozen one left, its own frozen refusal is the answer.
         var refused = w.Send(new OpenChestRequest(null));
         Assert.Equal(RequestRefusal.ItemFrozen, refused.Refusal);
-        Assert.Equal(FreezeReason.ThrownDrop, refused.Freeze);
+        Assert.Equal(FreezeReason.Trade, refused.Freeze);
         Assert.Single(w.Items.PendingChests.Chests);
+    }
+
+    [Fact]
+    public void A_chest_opens_into_a_free_slot_past_a_thrown_items_reserved_stack_of_its_kind()
+    {
+        var w = new RequestWorld();
+        var ore = w.Give(Ore, 5);
+        w.Player.FreezeItem(ore.Id, FreezeReason.ThrownDrop);
+        w.AddChest(new LootDrop(Ore.Id, Ore.Rarity, 2));
+
+        var opened = w.Send(new OpenChestRequest(null));
+
+        Assert.True(opened.Done);
+        Assert.Empty(w.Items.PendingChests.Chests);
+        Assert.Equal(ore, w.Bag.Slots[w.SlotOf(ore.Id)]);
+        Assert.Equal(7, w.Bag.CountOf(Ore.Id));
     }
 
     [Fact]

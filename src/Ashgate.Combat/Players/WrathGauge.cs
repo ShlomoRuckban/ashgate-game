@@ -34,6 +34,17 @@ public sealed class WrathGauge
     /// <summary>How full it is, 0 to 1.</summary>
     public float Fraction => Max > 0 ? (float)Current / Max : 0f;
 
+    /// <summary>The most <see cref="FillScale"/> may be.</summary>
+    public const double MaxFillScale = 10.0;
+
+    /// <summary>
+    /// What every fill is multiplied by (rounded to whole points): 1 in solo; online, the party-size multiplier. Set through <see cref="SetFillScale"/>.
+    /// </summary>
+    public double FillScale { get; private set; } = 1.0;
+
+    /// <summary>Sets <see cref="FillScale"/>, kept to 0 to <see cref="MaxFillScale"/>; a value that isn't finite is 1.</summary>
+    public void SetFillScale(double scale) => FillScale = double.IsFinite(scale) ? Math.Clamp(scale, 0.0, MaxFillScale) : 1.0;
+
     /// <summary>Unlocks the gauge (the advanced class), empty. A second call changes nothing.</summary>
     public void Unlock()
     {
@@ -96,6 +107,17 @@ public sealed class WrathGauge
     public void Empty() => Current = 0;
 
     /// <summary>
+    /// Back to <see cref="Max"/>: the authority undid the ultimate use that emptied it (a hit held for the player's lag landed
+    /// before the use could have fired). Refused (false) while locked.
+    /// </summary>
+    public bool Refill()
+    {
+        if (!IsUnlocked) return false;
+        Current = Max;
+        return true;
+    }
+
+    /// <summary>
     /// Dev console only (<c>wrath full|empty</c>): sets the gauge to <paramref name="points"/>, clamped to 0 to
     /// <see cref="Max"/>. Refused (false) while locked.
     /// </summary>
@@ -108,6 +130,7 @@ public sealed class WrathGauge
 
     private bool Fill(long points)
     {
+        if (FillScale != 1.0) points = (long)Math.Round(points * FillScale, MidpointRounding.AwayFromZero);
         if (!IsUnlocked || points <= 0 || Current >= Max) return false;
         Current = (int)Math.Min(Max, Current + points);
         return Current >= Max;

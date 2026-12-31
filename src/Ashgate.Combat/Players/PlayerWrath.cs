@@ -200,6 +200,20 @@ public sealed class PlayerWrath
         _fired = null;
     }
 
+    /// <summary>
+    /// The authority undid an ultimate use whose first active tick already fired (a hit held for the player's lag landed
+    /// before it, so it never ran): the gauge is full again and its buff ends. The gauge emptied at the fire, so whatever
+    /// filled it since doesn't add up past full. The undone use doesn't fire again if it is still stepped. False (nothing changes)
+    /// while the gauge is locked.
+    /// </summary>
+    public bool UndoUltimate()
+    {
+        if (!Gauge.Refill()) return false;
+        EndBuff();
+        _startup = null;
+        return true;
+    }
+
     /// <summary>A run starts: the gauge starts empty and any buff ends.</summary>
     public void OnRunStart() => OnDeath();
 

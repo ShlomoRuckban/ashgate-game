@@ -251,17 +251,24 @@ public sealed class DungeonMotion
     private readonly MotionTuning _tuning;
     private readonly DodgeTuning _dodge;
     private readonly Func<string, ActionTiming?> _actions;
+    private readonly Func<long, ReportedStart, bool>? _canStartSkill;
     private readonly Action<string> _log;
 
     /// <param name="actions">
     /// The frame data of an attack or skill id; null for an id it doesn't know (spaced by <see cref="MotionTuning.MinAttackSpacingTicks"/>,
     /// raising no cap).
     /// </param>
-    public DungeonMotion(MotionTuning tuning, DodgeTuning dodge, Func<string, ActionTiming?> actions, Action<string> log)
+    /// <param name="canStartSkill">
+    /// Whether the player (first argument) may start the reported skill on the server's record (<c>ServerSkills.CanStart</c>: learned,
+    /// cooldown, Wrath, MP); a skill start it refuses goes to <see cref="MotionResult.RefusedStarts"/> and raises no cap. Null checks none.
+    /// </param>
+    public DungeonMotion(MotionTuning tuning, DodgeTuning dodge, Func<string, ActionTiming?> actions, Action<string> log,
+        Func<long, ReportedStart, bool>? canStartSkill = null)
     {
         _tuning = tuning.Sanitized(out _);
         _dodge = dodge.Sanitized(out _);
         _actions = actions;
+        _canStartSkill = canStartSkill;
         _log = log;
     }
 
@@ -434,6 +441,8 @@ public sealed class DungeonMotion
             }
             else
             {
+                // A skill the server's record refuses is no start at all: no cap, budget or spacing.
+                if (start.Kind == StartKind.Skill && _canStartSkill is { } canStart && !canStart(p.Id, start)) { refusedStarts.Add(start); continue; }
                 var timing = _actions(start.ActionId);
                 var tooSoon = space.Action is { } previous && at - previous < space.ActionSpacing - _tuning.AttackSlackTicks;
                 // Only the movement skill's long press (a run) starts out of a dodge (CharacterMotor: CanAttack needs the ground).

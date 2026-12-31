@@ -84,6 +84,9 @@ public enum MessageKind : byte
     TelegraphEnded = 114,
     EnemyProjectile = 115,
     EnemyDied = 116,
+    // Skills, MP and Wrath in a dungeon use 150 to 159.
+    SkillRefused = 150,
+    SkillResources = 151,
     // Loot in a dungeon uses 160 to 169.
     PickUp = 160,
     PickUpResult = 161,
@@ -232,6 +235,9 @@ public sealed class MessageCatalog
         new MessageType(MessageKind.TelegraphEnded, TelegraphEndedMessage.MaxBytes, MessageDirection.ServerToClient, TelegraphEndedMessage.Read),
         new MessageType(MessageKind.EnemyProjectile, EnemyProjectileMessage.MaxBytes, MessageDirection.ServerToClient, EnemyProjectileMessage.Read),
         new MessageType(MessageKind.EnemyDied, EnemyDiedMessage.MaxBytes, MessageDirection.ServerToClient, EnemyDiedMessage.Read),
+        // Channel 0, so the resources sent after a refusal arrive after it, in order with the item and skill state.
+        new MessageType(MessageKind.SkillRefused, SkillRefusedMessage.MaxBytes, MessageDirection.ServerToClient, SkillRefusedMessage.Read),
+        new MessageType(MessageKind.SkillResources, SkillResourcesMessage.MaxBytes, MessageDirection.ServerToClient, SkillResourcesMessage.Read),
         // Channel 0, so a pick-up's answer and the drops' changes come after the item state they changed.
         new MessageType(MessageKind.PickUp, PickUpMessage.MaxBytes, MessageDirection.ClientToServer, PickUpMessage.Read),
         new MessageType(MessageKind.PickUpResult, PickUpResultMessage.MaxBytes, MessageDirection.ServerToClient, PickUpResultMessage.Read),

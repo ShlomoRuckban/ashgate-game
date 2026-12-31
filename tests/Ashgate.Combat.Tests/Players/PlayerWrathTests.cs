@@ -203,6 +203,30 @@ public class PlayerWrathTests
     }
 
     [Fact]
+    public void Undoing_a_fired_ultimate_fills_the_gauge_ends_its_buff_and_the_use_does_not_fire_again()
+    {
+        var wrath = FullWrath();
+        var ult = Ultimate();
+        Assert.Equal(WrathEvents.UltimateFired | WrathEvents.BuffStarted, Run(wrath, ult, 10));
+        wrath.OnHitDealt(30, fills: true);
+        Assert.True(wrath.UndoUltimate());
+        Assert.True(wrath.Gauge.IsFull);
+        Assert.Equal((null, null, 0), (wrath.Buff, wrath.BuffSkillId, wrath.BuffTicksLeft));
+        Assert.Equal(WrathEvents.None, wrath.Step(ult, 11, ownAction: false));
+        Assert.True(wrath.Gauge.IsFull);
+        // A new use fires again.
+        Assert.Equal(WrathEvents.UltimateFired | WrathEvents.BuffStarted, wrath.Step(ult, 10, ownAction: false, started: true));
+    }
+
+    [Fact]
+    public void Undoing_an_ultimate_while_the_gauge_is_locked_changes_nothing()
+    {
+        var wrath = new PlayerWrath(Tuning, (min, _) => min);
+        Assert.False(wrath.UndoUltimate());
+        Assert.False(wrath.Gauge.IsFull);
+    }
+
+    [Fact]
     public void A_gauge_refilled_during_the_ultimate_is_not_spent_again_by_the_same_use()
     {
         var wrath = FullWrath();

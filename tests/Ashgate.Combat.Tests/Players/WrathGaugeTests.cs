@@ -41,6 +41,47 @@ public class WrathGaugeTests
     }
 
     [Fact]
+    public void The_fill_scale_multiplies_every_fill_rounded_to_whole_points()
+    {
+        var gauge = Unlocked();
+        Assert.Equal(1.0, gauge.FillScale);
+        gauge.SetFillScale(1.5);
+        gauge.OnHitDealt(3);
+        Assert.Equal(9, gauge.Current);
+        Taken(gauge, HitOutcome.Hit, 5);
+        Assert.Equal(9 + 38, gauge.Current);
+        Taken(gauge, HitOutcome.PerfectGuard, 0, roll: 60);
+        Assert.Equal(9 + 38 + 90, gauge.Current);
+        gauge.SetFillScale(0);
+        Assert.False(gauge.OnHitDealt(100));
+        Assert.Equal(137, gauge.Current);
+    }
+
+    [Theory]
+    [InlineData(double.NaN, 1.0)]
+    [InlineData(double.PositiveInfinity, 1.0)]
+    [InlineData(-2.0, 0.0)]
+    [InlineData(50.0, WrathGauge.MaxFillScale)]
+    public void A_fill_scale_out_of_range_is_kept_in_it(double scale, double kept)
+    {
+        var gauge = Unlocked();
+        gauge.SetFillScale(scale);
+        Assert.Equal(kept, gauge.FillScale);
+    }
+
+    [Fact]
+    public void Refill_fills_an_unlocked_gauge_and_is_refused_while_locked()
+    {
+        var locked = new WrathGauge(Tuning);
+        Assert.False(locked.Refill());
+        Assert.Equal(0, locked.Current);
+        var gauge = Unlocked();
+        gauge.OnHitDealt(10);
+        Assert.True(gauge.Refill());
+        Assert.True(gauge.IsFull);
+    }
+
+    [Fact]
     public void Locked_nothing_fills()
     {
         var gauge = new WrathGauge(Tuning);

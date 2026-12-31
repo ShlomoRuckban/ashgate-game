@@ -371,7 +371,7 @@ public sealed class PartyRegistry : IPartyLookup
 
     /// <summary>A reason only the server cancels a start for, caused by no player.</summary>
     public static bool IsServerReason(PartyReason reason) =>
-        reason is PartyReason.StartFailed or PartyReason.SavesNotSettled or PartyReason.DungeonUnavailable;
+        reason is PartyReason.StartFailed or PartyReason.SavesNotSettled or PartyReason.DungeonUnavailable or PartyReason.DungeonsFull;
 
     /// <summary>
     /// <paramref name="player"/>'s connection ended. Their invites go. A player in town leaves their party (cancelling a start

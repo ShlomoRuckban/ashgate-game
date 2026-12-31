@@ -529,6 +529,51 @@ public static class ScenarioChildren
     /// <summary>Another child process (started with <c>OS.CreateProcess</c>) to stop with the scenario.</summary>
     public static void AddOther(int pid, string what) => Others.Add((pid, what));
 
+    private static readonly List<(int Pid, DateTime Started, string What)> Foreign = [];
+
+    /// <summary>
+    /// A process this run didn't start itself (a server's own child, such as a dungeon process) to kill with the scenario if it
+    /// still runs, so a scenario that hangs one leaves nothing behind even when it fails. Matched by its id and start time (an id
+    /// taken over by another process is left alone) and killed through the OS, since Godot only knows its own children. False
+    /// when no such process runs.
+    /// </summary>
+    public static bool AddForeign(int pid, string what)
+    {
+        try
+        {
+            using var p = System.Diagnostics.Process.GetProcessById(pid);
+            Foreign.Add((pid, p.StartTime, what));
+            return true;
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Kills a process given to <see cref="AddForeign"/> now (a scenario's crash); true once it is gone.</summary>
+    public static bool KillForeign(int pid)
+    {
+        foreach (var (id, started, _) in Foreign)
+            if (id == pid) return StopForeign(id, started);
+        return false;
+    }
+
+    private static bool StopForeign(int pid, DateTime started)
+    {
+        try
+        {
+            using var p = System.Diagnostics.Process.GetProcessById(pid);
+            if (p.StartTime != started) return true;
+            if (!p.HasExited) p.Kill();
+            return p.WaitForExit(5000);
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
+        {
+            return true;
+        }
+    }
+
     public static void PumpAll()
     {
         foreach (var p in Processes) p.Pump();
@@ -628,6 +673,12 @@ public static class ScenarioChildren
             else left.Add(pid);
         }
         Others.Clear();
+        foreach (var (pid, started, what) in Foreign)
+        {
+            if (StopForeign(pid, started)) GD.Print($"[scenario] {what} pid {pid} is gone");
+            else left.Add(pid);
+        }
+        Foreign.Clear();
         Killed.Clear();
         return (left, engineError, failedBot);
     }

@@ -121,7 +121,8 @@ public sealed record JoinRouted(int PeerId, Guid CharacterId, DungeonHandoffMess
 /// server restarts, and one whose writes stop while online is removed with a notice. A join for a character a dungeon holds
 /// is routed back to that dungeon (<see cref="RouteToDungeon"/>, then <see cref="TokenIssued"/>: <see cref="JoinRouted"/>), never
 /// read in town; a join for another character of an account whose character a dungeon holds waits until the dungeon saved and
-/// let that one go (<see cref="DropFromDungeon"/>), so one character per account is online across the town and its dungeons.
+/// let that one go (<see cref="DropFromDungeon"/>), so one character per account is online across the town and its dungeons. A join
+/// for a character whose dungeon is going away (<see cref="DungeonLettingGo"/>) waits for its release instead and reads it in town.
 /// Either wait ends after <see cref="RouteWaitTicks"/> with <see cref="JoinRefusal.InDungeon"/>, or reads in town at once when the
 /// dungeon let the character go meanwhile. Item ids start from the store's next id, or above the live dungeons' ranges when
 /// those end higher (<see cref="IdFloor"/>), before the first join is taken; a join before that is refused (<see cref="JoinRefusal.ServerStarting"/>). Driven by <see cref="Update"/>
@@ -225,7 +226,10 @@ public sealed class TownJoins : IDisposable
     /// </summary>
     public long IdFloor { get; set; } = 1;
 
-    /// <summary>Whether a dungeon holds the character (the instance manager's holders); a join for one is refused <see cref="JoinRefusal.InDungeon"/>.</summary>
+    /// <summary>
+    /// Whether a dungeon holds the character (the instance manager's holders, or a let-go character whose dungeon's store calls
+    /// haven't ended yet); a join for one is refused <see cref="JoinRefusal.InDungeon"/>, routed, or waits.
+    /// </summary>
     public Func<Guid, bool>? HeldByDungeon { get; set; }
 
     /// <summary>
@@ -240,6 +244,13 @@ public sealed class TownJoins : IDisposable
     /// refused <see cref="JoinRefusal.InDungeon"/>, which the client tries again.
     /// </summary>
     public Func<Guid, bool>? RouteToDungeon { get; set; }
+
+    /// <summary>
+    /// Whether the dungeon holding a character is going away (it failed and its process is being stopped, or it announced its
+    /// shutdown, or it let the character go with store calls not ended yet): a join for the character then waits for its release
+    /// and reads in town, instead of being routed to it.
+    /// </summary>
+    public Func<Guid, bool>? DungeonLettingGo { get; set; }
 
     /// <summary>A character of the account (the first argument) other than the second that a dungeon holds, or null.</summary>
     public Func<Guid, Guid, Guid?>? DungeonCharacterOf { get; set; }
@@ -544,7 +555,9 @@ public sealed class TownJoins : IDisposable
         _leases.TryGetValue(pending.CharacterId, out var held);
         // A moved lease's connection hasn't left yet (or lost its handoff): the dungeon holds the character either way.
         var routed = held is { State: LeaseState.Moved } || (held is null && HeldByDungeon?.Invoke(pending.CharacterId) == true);
-        if (held is { State: LeaseState.Moving } || (routed && RouteToDungeon?.Invoke(pending.CharacterId) != true))
+        // A dungeon going away gives the character back without a token: the join waits for that and reads in town.
+        var lettingGo = routed && held is null && DungeonLettingGo?.Invoke(pending.CharacterId) == true;
+        if (held is { State: LeaseState.Moving } || (routed && !lettingGo && RouteToDungeon?.Invoke(pending.CharacterId) != true))
         {
             Drop(pending);
             Refuse(pending.PeerId, JoinRefusal.InDungeon, $"character {pending.CharacterId} is held by a dungeon that can't take it back now");
@@ -580,6 +593,12 @@ public sealed class TownJoins : IDisposable
             }
         }
 
+        if (lettingGo)
+        {
+            Wait(pending, DungeonWait.Release, pending.CharacterId);
+            Log($"peer {pending.PeerId}: character {pending.CharacterId} is held by a dungeon that is going away; waiting for it to let go before reading it in town");
+            return;
+        }
         if (routed)
         {
             Wait(pending, DungeonWait.Token, pending.CharacterId);

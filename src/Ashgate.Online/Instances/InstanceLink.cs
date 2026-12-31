@@ -37,9 +37,26 @@ public sealed class InstanceLink(InstanceManager manager, RefusedPacketLog log, 
     /// <summary>The instance this link proved to be, once linked.</summary>
     public DungeonInstance? Instance => _instance;
 
+    /// <summary>The tick of the last packet the dungeon sent since the link proved itself (its hello or relink included).</summary>
+    public long LastHeardTick { get; private set; }
+
+    /// <summary>The tick the town last pinged the dungeon over this link (<see cref="NextPing"/>).</summary>
+    public long LastPingTick { get; private set; }
+
+    private uint _pingSequence;
+
+    /// <summary>The town's next ping over this link, sent at <paramref name="tick"/>.</summary>
+    public Ping NextPing(long tick)
+    {
+        LastPingTick = tick;
+        return new Ping(++_pingSequence, Math.Max(tick, 0));
+    }
+
     public LinkOutcome Receive(ReadOnlyMemory<byte> packet, long tick)
     {
         if (State == LinkState.Closed) return LinkOutcome.None;
+        // Any packet from a proved dungeon shows its process still runs its loop; a refused one too.
+        if (State == LinkState.Linked) LastHeardTick = tick;
         if (packet.Length > 0 && ControlLink.Catalog.Find(packet.Span[0]) is { ClientMaySend: false })
             return Refuse(RefusalReason.UnexpectedMessage, tick);
         var decoded = MessageCodec.Decode(packet, ControlLink.Catalog);
@@ -56,6 +73,7 @@ public sealed class InstanceLink(InstanceManager manager, RefusedPacketLog log, 
                 adopted.Linked = true;
                 _instance = adopted;
                 State = LinkState.Linked;
+                LastHeardTick = LastPingTick = tick;
                 return new LinkOutcome(null, new LinkRelinked(adopted.Id), false, null);
             }
             if (message is not LinkHello hello) return Refuse(RefusalReason.UnexpectedMessage, tick);
@@ -65,6 +83,7 @@ public sealed class InstanceLink(InstanceManager manager, RefusedPacketLog log, 
             i.Linked = true;
             _instance = i;
             State = LinkState.Linked;
+            LastHeardTick = LastPingTick = tick;
             return new LinkOutcome(null, new RosterMessage(i.Id, i.PartyId, i.Roster), false, null);
         }
 
@@ -73,6 +92,9 @@ public sealed class InstanceLink(InstanceManager manager, RefusedPacketLog log, 
         {
             case Ping ping:
                 return new LinkOutcome(null, new Pong(ping.Sequence, ping.SentTick, Math.Max(tick, 0)), false, null);
+            // The answer to the town's ping: hearing it is all it is for (LastHeardTick).
+            case Pong:
+                return LinkOutcome.None;
             case Disconnect:
                 Closed();
                 return new LinkOutcome(message, null, true, null);

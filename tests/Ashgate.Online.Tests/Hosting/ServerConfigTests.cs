@@ -62,6 +62,7 @@ public class ServerConfigTests
                      "dungeon_start_timeout_ticks", "dungeon_token_expiry_ticks", "dungeon_route_wait_ticks", "dungeon_exit_timeout_ticks", "dungeon_end_timeout_ticks",
                      "dungeon_idle_return_ticks", "dungeon_address", "dungeon_id_range_size", "dungeon_id_refill_percent", "id_range_file",
                      "dungeon_relink_ticks", "dungeon_relink_retry_ticks", "dungeon_reconnect_window_ticks", "dead_connection_timeout_ms", "dungeon_floor_check_m",
+                     "dungeon_link_ping_ticks", "dungeon_link_silence_ticks",
                      "mute_max_minutes", "server_log_file", "server_log_max_bytes" })
             Assert.Contains(result.Notes, n => n.Contains($"no {name}"));
         // The defaults' save timeout is longer than their close wait; that is only told when the file set one of them.
@@ -101,7 +102,7 @@ public class ServerConfigTests
               "dungeon_idle_return_ticks": 460, "dungeon_address": "d.example.org", "dungeon_id_range_size": 5000, "dungeon_id_refill_percent": 20,
               "id_range_file": "user://ranges.json", "dungeon_relink_ticks": 470, "dungeon_relink_retry_ticks": 30,
               "dungeon_reconnect_window_ticks": 480, "dead_connection_timeout_ms": 4000, "dungeon_floor_check_m": 7,
-              "mute_max_minutes": 90, "server_log_file": "user://chat.log", "server_log_max_bytes": 20000 }
+              "mute_max_minutes": 90, "server_log_file": "user://chat.log", "server_log_max_bytes": 20000, "dungeon_link_ping_ticks": 40, "dungeon_link_silence_ticks": 490 }
             """);
         Assert.Null(result.Error);
         var c = result.Config!;
@@ -142,7 +143,7 @@ public class ServerConfigTests
         Assert.Equal(new Ashgate.Online.Instances.InstanceLimits
         {
             FirstPort = 25101, LastPort = 25104, MaxInstances = 2, StartTimeoutTicks = 600, TokenExpiryTicks = 700, RouteWaitTicks = 450, ExitTimeoutTicks = 800,
-            IdRangeSize = 5000, IdRefillPercent = 20, RelinkTicks = 470, RelinkRetryTicks = 30,
+            IdRangeSize = 5000, IdRefillPercent = 20, RelinkTicks = 470, RelinkRetryTicks = 30, LinkPingTicks = 40, LinkSilenceTicks = 490,
         }, c.Instances);
         Assert.Equal("user://ranges.json", c.IdRangeFile);
         Assert.Equal(new Ashgate.Online.Town.ModerationLimits { MaxMuteMinutes = 90 }, c.Moderation);
@@ -245,7 +246,7 @@ public class ServerConfigTests
         var result = Parse("""
             { "max_dungeons": 0, "dungeon_start_timeout_ticks": -1, "dungeon_end_timeout_ticks": 99999999, "dungeon_idle_return_ticks": 0, "party_start_handoff_ticks": 0,
               "dungeon_route_wait_ticks": 0, "dungeon_relink_ticks": 0, "dungeon_relink_retry_ticks": 99999999,
-              "dungeon_reconnect_window_ticks": 0, "dead_connection_timeout_ms": 999, "dungeon_floor_check_m": 0 }
+              "dungeon_reconnect_window_ticks": 0, "dead_connection_timeout_ms": 999, "dungeon_floor_check_m": 0, "dungeon_link_ping_ticks": 0, "dungeon_link_silence_ticks": 99999999 }
             """);
         Assert.Null(result.Error);
         var config = result.Config!;
@@ -260,12 +261,28 @@ public class ServerConfigTests
         Assert.Equal(Ashgate.Online.Dungeon.DungeonPlayers.DefaultReconnectWindowTicks, config.DungeonReconnectWindowTicks);
         Assert.Equal(ServerConfig.DefaultDeadConnectionTimeoutMs, config.DeadConnectionTimeoutMs);
         Assert.Equal(ServerConfig.MaxDeadConnectionTimeoutMs, Parse("{ \"dead_connection_timeout_ms\": 999999 }").Config!.DeadConnectionTimeoutMs);
+        Assert.Equal(Ashgate.Online.Instances.InstanceLimits.DefaultLinkPingTicks, config.Instances.LinkPingTicks);
+        Assert.Equal(Ashgate.Online.Instances.InstanceLimits.MaxTicks, config.Instances.LinkSilenceTicks);
         Assert.Equal(ServerConfig.DefaultDungeonFloorCheckM, config.DungeonFloorCheckM);
         Assert.Equal(ServerConfig.MaxDungeonFloorCheckM, Parse("{ \"dungeon_floor_check_m\": 1000 }").Config!.DungeonFloorCheckM);
         foreach (var name in new[] { "max_dungeons", "dungeon_start_timeout_ticks", "dungeon_end_timeout_ticks", "dungeon_idle_return_ticks", "party_start_handoff_ticks",
                      "dungeon_route_wait_ticks", "dungeon_relink_ticks", "dungeon_relink_retry_ticks", "dungeon_reconnect_window_ticks", "dead_connection_timeout_ms",
-                     "dungeon_floor_check_m" })
+                     "dungeon_floor_check_m", "dungeon_link_ping_ticks", "dungeon_link_silence_ticks" })
             Assert.Contains(result.Notes, n => n.Contains($"{name} ") && n.Contains("is out of range"));
+    }
+
+    [Fact]
+    public void A_link_silence_limit_under_two_pings_is_raised_with_a_note()
+    {
+        var result = Parse("""{ "dungeon_link_ping_ticks": 600, "dungeon_link_silence_ticks": 60 }""");
+        Assert.Null(result.Error);
+        Assert.Equal(600, result.Config!.Instances.LinkPingTicks);
+        Assert.Equal(1200, result.Config.Instances.LinkSilenceTicks);
+        Assert.Contains(result.Notes, n => n.Contains("dungeon_link_silence_ticks 60 ") && n.Contains("using 1200"));
+        Assert.DoesNotContain(result.Notes, n => n.Contains("dungeon_link_ping_ticks "));
+        var fine = Parse("""{ "dungeon_link_ping_ticks": 600, "dungeon_link_silence_ticks": 1200 }""");
+        Assert.Equal(1200, fine.Config!.Instances.LinkSilenceTicks);
+        Assert.DoesNotContain(fine.Notes, n => n.Contains("dungeon_link_"));
     }
 
     [Fact]
@@ -641,7 +658,7 @@ public class ClientConfigTests
 {
     private const string Source = "user://online.json";
 
-    private const string Timeouts = """ "answer_timeout_ms": 3000, "join_timeout_ms": 45000, "enter_world_budget_ms": 20000, "backend_url": "https://backend.example:5277/" """;
+    private const string Timeouts = """ "answer_timeout_ms": 3000, "join_timeout_ms": 45000, "enter_world_budget_ms": 20000, "travel_settle_ms": 30000, "backend_url": "https://backend.example:5277/" """;
 
     [Fact]
     public void No_file_lists_one_server_on_localhost_on_the_default_port()
@@ -658,7 +675,8 @@ public class ClientConfigTests
             $$"""{ "servers": [ { "name": "Home", "address": "192.0.2.10", "port": 25000 }, { "name": "Away", "address": "town.example", "port": 25001 } ], {{Timeouts}} }""",
             Source, out var notes);
         Assert.Equal([new ServerEntry("Home", "192.0.2.10", 25000), new ServerEntry("Away", "town.example", 25001)], config.Servers);
-        Assert.Equal((3000, 45000, 20000, new Uri("https://backend.example:5277/")), (config.AnswerTimeoutMs, config.JoinTimeoutMs, config.EnterWorldBudgetMs, config.BackendUrl));
+        Assert.Equal((3000, 45000, 20000, 30000, new Uri("https://backend.example:5277/")),
+            (config.AnswerTimeoutMs, config.JoinTimeoutMs, config.EnterWorldBudgetMs, config.TravelSettleMs, config.BackendUrl));
         Assert.Empty(notes);
     }
 
@@ -787,6 +805,27 @@ public class ClientConfigTests
         var config = ClientConfigReader.Parse("""{ "enter_world_budget_ms": 1000 }""", Source, out var notes);
         Assert.Equal(1000, config.EnterWorldBudgetMs);
         Assert.DoesNotContain(notes, n => n.Contains("enter_world_budget_ms"));
+    }
+
+    [Theory]
+    [InlineData("""{ }""", 60000, "no travel_settle_ms; using 60000")]
+    [InlineData("""{ "travel_settle_ms": null }""", 60000, "no travel_settle_ms; using 60000")]
+    [InlineData("""{ "travel_settle_ms": "soon" }""", 60000, "travel_settle_ms is not 1000 to 600000 ms; using 60000")]
+    [InlineData("""{ "travel_settle_ms": 999 }""", 60000, "travel_settle_ms is not 1000 to 600000 ms; using 60000")]
+    [InlineData("""{ "travel_settle_ms": 600001 }""", 60000, "travel_settle_ms is not 1000 to 600000 ms; using 60000")]
+    public void The_travel_settle_time_falls_back_with_a_note(string json, int expected, string note)
+    {
+        var config = ClientConfigReader.Parse(json, Source, out var notes);
+        Assert.Equal(expected, config.TravelSettleMs);
+        Assert.Contains(notes, n => n.Contains(note));
+    }
+
+    [Fact]
+    public void A_travel_settle_time_in_range_is_taken_without_a_note()
+    {
+        var config = ClientConfigReader.Parse("""{ "travel_settle_ms": 1000 }""", Source, out var notes);
+        Assert.Equal(1000, config.TravelSettleMs);
+        Assert.DoesNotContain(notes, n => n.Contains("travel_settle_ms"));
     }
 
     [Theory]

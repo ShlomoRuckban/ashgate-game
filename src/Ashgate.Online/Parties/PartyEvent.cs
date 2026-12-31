@@ -115,6 +115,8 @@ public enum PartyReason : byte
     SavesNotSettled = 9,
     /// <summary>The server cancelled the start: no dungeon could be started for it.</summary>
     DungeonUnavailable = 10,
+    /// <summary>The server cancelled the start: every dungeon slot is in use.</summary>
+    DungeonsFull = 11,
 }
 
 /// <summary>

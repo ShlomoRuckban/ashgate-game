@@ -59,7 +59,7 @@ public partial class TownDungeonsTests
             Town.Run();
             Registry = new PartyRegistry(new PartyLimits { ReadyCheckCooldownTicks = 1, StartCountdownTicks = Countdown, StartSettleTicks = Settle });
             Parties = new TownParties(Town.Joins, Registry, log: Log.Add);
-            Dungeons = new TownDungeons(Town.Joins, Parties, Launcher, limits ?? new InstanceLimits { StartTimeoutTicks = StartTimeout }, new StoreLinkServer(Town.Store),
+            Dungeons = new TownDungeons(Town.Joins, Parties, Launcher, limits ?? new InstanceLimits { StartTimeoutTicks = StartTimeout }, StoreLink = new StoreLinkServer(Town.Store),
                 "", Log.Add, new SeededSecrets(), Errors.Add, ranges);
             foreach (var joined in Town.Events.OfType<PlayerJoined>()) Parties.Joined(joined.Lease, joined.Resumed, Town.Tick);
             _observed = Town.Events.Count;
@@ -101,6 +101,8 @@ public partial class TownDungeonsTests
         public TownParties Parties { get; }
 
         public TownDungeons Dungeons { get; }
+
+        public StoreLinkServer StoreLink { get; }
 
         public Launcher Launcher { get; } = new();
 
@@ -172,9 +174,25 @@ public partial class TownDungeonsTests
         /// <summary>The party states sent to <paramref name="peer"/>, oldest first.</summary>
         public List<PartyStateMessage> StatesTo(int peer) => [.. Sends.Where(s => s.PeerId == peer).Select(s => s.Message).OfType<PartyStateMessage>()];
 
+        /// <summary>The town's link pings, kept out of <see cref="LinkSends"/>; answered at once while <see cref="AnswerPings"/> (a dungeon that runs).</summary>
+        public List<(int Link, Ping Ping)> Pings { get; } = [];
+
+        public bool AnswerPings { get; set; } = true;
+
         public void Take()
         {
-            LinkSends.AddRange(Dungeons.TakeLinkSends());
+            foreach (var send in Dungeons.TakeLinkSends())
+            {
+                if (send.Message is not Ping ping)
+                {
+                    LinkSends.Add(send);
+                    continue;
+                }
+                Pings.Add((send.Link, ping));
+                if (!AnswerPings) continue;
+                Assert.True(MessageCodec.TryEncode(new Pong(ping.Sequence, ping.SentTick, Town.Tick), out var pong, out _, ControlLink.Catalog));
+                Dungeons.LinkPacket(send.Link, pong, Town.Tick);
+            }
             Sends.AddRange(Dungeons.TakeSends());
             Sends.AddRange(Parties.TakeSends());
             Kicks.AddRange(Dungeons.TakeKicks());
@@ -484,7 +502,7 @@ public partial class TownDungeonsTests
     }
 
     [Fact]
-    public void A_start_past_the_instance_limit_is_refused_and_nobody_leaves_the_town()
+    public void A_start_past_the_instance_limit_is_refused_with_its_own_reason_and_nobody_leaves_the_town()
     {
         using var w = new World(players: 2, limits: new InstanceLimits { StartTimeoutTicks = StartTimeout, MaxInstances = 1 });
         // Two solo starts: the first takes the only instance.
@@ -497,8 +515,11 @@ public partial class TownDungeonsTests
         w.StepUntil(() => Cancels(w).Count > 0);
 
         Assert.Single(w.Launcher.Started);
-        Assert.Equal(PartyReason.DungeonUnavailable, Assert.Single(Cancels(w)).Reason);
-        Assert.Contains(w.Log, l => l.Contains("no instance", StringComparison.Ordinal));
+        var cancel = Assert.Single(Cancels(w));
+        Assert.Equal(PartyReason.DungeonsFull, cancel.Reason);
+        Assert.Contains(w.Sends, s => s.PeerId == World.Peer(1) && s.Message is PartyNoticeMessage { Event: PartyEventKind.StartCancelled, Reason: PartyReason.DungeonsFull });
+        Assert.Equal("The dungeon start is cancelled: every dungeon is in use. Try again in a few minutes.", PartyText.StartCancelled(cancel.Reason, false, ""));
+        Assert.Contains(w.Log, l => l.Contains("no instance (AtMaximum)", StringComparison.Ordinal));
         Assert.Equal(LeaseState.Online, w.Lease(1)!.State);
         Assert.Equal(FreezeReason.None, w.Lease(1)!.Player.PlayerFreeze);
         Assert.Null(w.Dungeons.InstanceOf(w.Heroes[1]));
@@ -1644,5 +1665,229 @@ public partial class TownDungeonsTests
         {
             File.Delete(path);
         }
+    }
+
+    private static InstanceLimits Silence(int ping, int silence) => new() { StartTimeoutTicks = StartTimeout, LinkPingTicks = ping, LinkSilenceTicks = silence };
+
+    private static bool NoticeTo(World w, int peer) => w.Sends.Any(s => s.PeerId == peer && s.Message is ChatLineMessage { Channel: Ashgate.Online.Chat.ChatChannel.System } line
+        && line.Text == TownDungeons.FailedNotice);
+
+    [Fact]
+    public void A_running_dungeon_is_pinged_every_interval_and_one_that_answers_stays_up_past_the_silence_limit()
+    {
+        using var w = new World(limits: Silence(ping: 20, silence: 50));
+        w.InDungeon();
+        w.Pings.Clear();
+
+        w.Step(200);
+
+        Assert.InRange(w.Pings.Count, 9, 11);
+        Assert.All(w.Pings, p => Assert.Equal(Link, p.Link));
+        Assert.Equal(w.Pings.Select(p => p.Ping.Sequence).Distinct().Count(), w.Pings.Count);
+        Assert.Equal(InstanceState.Running, w.Instance.State);
+        Assert.Empty(w.Launcher.Stopped);
+        Assert.Empty(w.Errors);
+    }
+
+    [Fact]
+    public void A_dungeon_that_stops_answering_fails_is_stopped_and_its_characters_stay_held_until_its_process_is_gone()
+    {
+        using var w = new World(players: 2, limits: Silence(ping: 20, silence: 50));
+        w.InDungeon();
+        w.Town.Leave(World.Peer(1));
+        w.Observe();
+        w.AnswerPings = false;
+        var instance = w.Instance;
+        var heardAt = w.Town.Tick;
+
+        w.StepUntil(() => instance.State == InstanceState.Failed, 100);
+
+        // Last heard on the tick before (its pong), so the limit runs out 49 to 50 ticks after.
+        Assert.InRange(w.Town.Tick - heardAt, 48, 51);
+        Assert.Equal(InstanceFailure.NotAnswering, instance.Failure);
+        Assert.Equal([instance.Id], w.Launcher.Stopped);
+        Assert.Contains(w.Log, l => l.Contains("sent nothing on its link for", StringComparison.Ordinal) && l.Contains("it isn't answering", StringComparison.Ordinal));
+        // Killed but not confirmed gone: both characters stay the dungeon's.
+        w.Step(30);
+        Assert.All(w.Heroes, h => Assert.Same(instance, w.Dungeons.InstanceOf(h)));
+
+        w.Dungeons.ProcessExited(instance.Id, w.Town.Tick);
+        w.Step(TownDungeons.DrainTicks);
+        Assert.True(instance.ProcessGone);
+        Assert.All(w.Heroes, h => Assert.Null(w.Dungeons.InstanceOf(h)));
+        Assert.Empty(w.Errors);
+    }
+
+    [Fact]
+    public void A_starting_dungeon_is_neither_pinged_nor_failed_for_silence()
+    {
+        using var w = new World(limits: Silence(ping: 20, silence: 50));
+        w.Launch();
+        w.Dungeons.LinkConnected(Link);
+        w.Packet(new LinkHello(w.Instance.Id, w.Instance.Secret));
+        w.Pings.Clear();
+
+        w.Step(StartTimeout - 10);
+
+        Assert.Empty(w.Pings);
+        Assert.Equal(InstanceState.Starting, w.Instance.State);
+    }
+
+    [Fact]
+    public void A_stopped_process_not_confirmed_gone_is_stopped_again_with_an_error_line()
+    {
+        using var w = new World(limits: Silence(ping: 20, silence: 50));
+        w.InDungeon();
+        w.AnswerPings = false;
+        w.StepUntil(() => w.Instance.State == InstanceState.Failed, 100);
+        Assert.Single(w.Launcher.Stopped);
+
+        w.Step(TownDungeons.StopRetryTicks - 1);
+        Assert.Single(w.Launcher.Stopped);
+        w.Step(1);
+
+        Assert.Equal(2, w.Launcher.Stopped.Count);
+        Assert.Contains(w.Errors, e => e.Contains("isn't confirmed gone", StringComparison.Ordinal));
+        w.Dungeons.ProcessExited(w.Instance.Id, w.Town.Tick);
+        w.Step(TownDungeons.DrainTicks + TownDungeons.StopRetryTicks);
+        Assert.Equal(2, w.Launcher.Stopped.Count);
+    }
+
+    [Fact]
+    public void A_stopped_process_that_exited_is_not_stopped_again_while_its_link_drains()
+    {
+        using var w = new World(limits: Silence(ping: 20, silence: 50));
+        w.InDungeon();
+        w.AnswerPings = false;
+        w.StepUntil(() => w.Instance.State == InstanceState.Failed, 100);
+        Assert.Single(w.Launcher.Stopped);
+
+        w.Step(TownDungeons.StopRetryTicks - TownDungeons.DrainTicks / 2);
+        w.Dungeons.ProcessExited(w.Instance.Id, w.Town.Tick);
+        w.Step(TownDungeons.DrainTicks);
+
+        Assert.Single(w.Launcher.Stopped);
+        Assert.DoesNotContain(w.Errors, e => e.Contains("isn't confirmed gone", StringComparison.Ordinal));
+        Assert.True(w.Instance.ProcessGone);
+    }
+
+    [Fact]
+    public void A_join_for_a_character_of_a_failed_dungeon_waits_for_its_process_to_be_gone_then_reads_it_in_town_with_the_notice()
+    {
+        using var w = new World(limits: Silence(ping: 20, silence: 50));
+        w.InDungeon();
+        w.AnswerPings = false;
+        w.StepUntil(() => w.Instance.State == InstanceState.Failed, 100);
+        var reads = w.Town.ReadsOf(w.Heroes[0]);
+        var from = w.Town.Events.Count;
+
+        w.Town.Join(9, w.Tokens[0], w.Heroes[0]);
+        w.Step(20);
+        Assert.DoesNotContain(w.Town.Events.Skip(from), e => e is JoinRefused or PlayerJoined or JoinRouted);
+        Assert.DoesNotContain(w.LinkSends, s => s.Message is TokenRequest);
+        Assert.Equal(reads, w.Town.ReadsOf(w.Heroes[0]));
+
+        w.Dungeons.ProcessExited(w.Instance.Id, w.Town.Tick);
+        w.StepUntil(() => w.Town.Events.Skip(from).Any(e => e is PlayerJoined { PeerId: 9 }));
+
+        Assert.True(w.Town.ReadsOf(w.Heroes[0]) > reads);
+        Assert.True(NoticeTo(w, 9));
+        Assert.Empty(w.Errors);
+    }
+
+    [Fact]
+    public void A_dungeon_process_gone_mid_run_gives_its_party_back_and_each_members_next_join_hears_the_notice_once()
+    {
+        using var w = new World(players: 2);
+        w.InDungeon();
+        w.Town.Leave(World.Peer(1));
+        w.Observe();
+        var instance = w.Instance;
+
+        w.Dungeons.ProcessExited(instance.Id, w.Town.Tick);
+        w.Step(TownDungeons.DrainTicks);
+        Assert.Equal((InstanceState.Failed, InstanceFailure.ProcessGone), (instance.State, instance.Failure));
+
+        foreach (var (index, peer) in new[] { (0, 9), (1, 10) })
+        {
+            Assert.True(w.JoinAgain(index, peer) is { Joined: true });
+            Assert.Single(w.Sends, s => s.PeerId == peer && s.Message is ChatLineMessage line && line.Text == TownDungeons.FailedNotice);
+        }
+        // Once heard, the next join is a plain one.
+        w.Town.Leave(9);
+        w.StepUntil(() => w.Lease(0) is null);
+        Assert.True(w.JoinAgain(0, 11) is { Joined: true });
+        Assert.False(NoticeTo(w, 11));
+        Assert.Empty(w.Errors);
+    }
+
+    [Fact]
+    public void A_character_its_dungeon_saved_and_let_go_gets_no_notice()
+    {
+        using var w = new World();
+        w.InDungeon();
+        w.Packet(new PlayerSaved(w.Heroes[0]));
+
+        Assert.True(w.JoinAgain(0, 9) is { Joined: true });
+
+        Assert.False(NoticeTo(w, 9));
+    }
+
+    [Fact]
+    public void A_join_for_a_character_of_a_dungeon_shutting_down_waits_for_its_save_instead_of_being_refused()
+    {
+        using var w = new World();
+        w.InDungeon();
+        w.Packet(new ShuttingDown(ShutdownReason.RunOver));
+        var from = w.Town.Events.Count;
+
+        w.Town.Join(9, w.Tokens[0], w.Heroes[0]);
+        w.Step(10);
+        Assert.DoesNotContain(w.Town.Events.Skip(from), e => e is JoinRefused or PlayerJoined);
+        w.Packet(new PlayerSaved(w.Heroes[0]));
+        w.StepUntil(() => w.Town.Events.Skip(from).Any(e => e is PlayerJoined { PeerId: 9 }));
+
+        Assert.False(NoticeTo(w, 9));
+        Assert.Empty(w.Errors);
+    }
+
+    [Fact]
+    public void A_failed_dungeons_store_write_still_running_is_read_before_its_character_and_the_next_town_save_is_no_conflict()
+    {
+        using var w = new World(limits: Silence(ping: 20, silence: 50));
+        w.InDungeon();
+        var hero = w.Heroes[0];
+        var version = w.Town.Store.Stored(hero)!.Value.Character.Version;
+        w.Town.Store.HoldWrites();
+        var body = System.Text.Json.JsonSerializer.Serialize(new Ashgate.BackendClient.ProgressRequest(3, 7, 0, version),
+            new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+        w.Packet(new StoreCallMessage(1, 0, 1, StoreCall.SetProgress, hero, body));
+        w.AnswerPings = false;
+        w.StepUntil(() => w.Instance.State == InstanceState.Failed, 100);
+        w.Dungeons.ProcessExited(w.Instance.Id, w.Town.Tick);
+        w.Step(TownDungeons.DrainTicks);
+        Assert.True(w.Instance.ProcessGone);
+        var from = w.Town.Events.Count;
+
+        w.Town.Join(9, w.Tokens[0], hero);
+        w.Step(20);
+        Assert.DoesNotContain(w.Town.Events.Skip(from), e => e is JoinRefused or PlayerJoined);
+
+        Assert.Equal(1, w.StoreLink.InFlight(hero));
+        w.Town.Store.ReleaseHeld();
+        // The write ends on a store thread: wait for it without ticking the town, so the join's route wait can't run out first.
+        Assert.True(SpinWait.SpinUntil(() => w.StoreLink.InFlight(hero) == 0, 5000), "the held write never ended");
+        w.StepUntil(() => w.Town.Events.Skip(from).Any(e => e is PlayerJoined { PeerId: 9 }), 20);
+
+        var log = w.Town.Store.Log.Where(e => e.Id == hero).ToList();
+        var written = log.FindIndex(e => e is { Call: StoreCall.SetProgress, Stored: true });
+        Assert.True(written >= 0, "the dungeon's write never landed");
+        Assert.Contains(log.Skip(written + 1), e => e.Call == StoreCall.GetCharacter);
+        Assert.Equal(7L, w.Lease(0)!.Player.Level.Exp);
+        w.Lease(0)!.Player.AddExp(1);
+        w.Town.Leave(9);
+        w.StepUntil(() => w.Lease(0) is null);
+        Assert.DoesNotContain(w.Town.Store.Log.Where(e => e.Id == hero), e => e.Outcome == Ashgate.BackendClient.BackendFailure.Conflict);
+        Assert.Equal(8L, w.Town.Store.Stored(hero)!.Value.Character.Xp);
     }
 }

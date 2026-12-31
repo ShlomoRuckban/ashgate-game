@@ -204,9 +204,26 @@ public partial class DungeonServer : Node
         return null;
     }
 
+#if DEBUG
+    /// <summary>Test only (the <c>hang</c> routine): from the next tick the main loop blocks for good, as a stuck process's does.</summary>
+    public bool HangForTest { get; set; }
+
+    private static void Hang()
+    {
+        while (true) System.Threading.Thread.Sleep(1000);
+    }
+#endif
+
     public override void _PhysicsProcess(double delta)
     {
         if (_exited || _peer is null || _registry is null || _players is null || _link is null) return;
+#if DEBUG
+        if (HangForTest)
+        {
+            GD.Print($"{Tag} hanging now (test): nothing is polled or answered any more");
+            Hang();
+        }
+#endif
         _tick++;
         _link.Poll(OnLinkConnected, OnLinkPacket, OnLinkClosed);
         // A closed link can end the process (Exit closed the peer); polling a closed peer logs an engine error.

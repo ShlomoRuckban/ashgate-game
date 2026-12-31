@@ -331,4 +331,21 @@ public class InstanceManagerTests
         Assert.Equal(new InstanceLimits { FirstPort = 5, LastPort = 5, MaxInstances = 1 }, one);
         Assert.Equal(one, one.Sanitized());
     }
+
+    [Fact]
+    public void The_link_silence_limit_spans_at_least_two_pings()
+    {
+        var defaults = new InstanceLimits().Sanitized();
+        Assert.Equal(InstanceLimits.DefaultLinkPingTicks, defaults.LinkPingTicks);
+        Assert.Equal(InstanceLimits.DefaultLinkSilenceTicks, defaults.LinkSilenceTicks);
+        var shortSilence = new InstanceLimits { LinkPingTicks = 600, LinkSilenceTicks = 60 }.Sanitized();
+        Assert.Equal(600, shortSilence.LinkPingTicks);
+        Assert.Equal(1200, shortSilence.LinkSilenceTicks);
+        Assert.Equal(1200, new InstanceLimits { LinkPingTicks = 600, LinkSilenceTicks = 600 }.Sanitized().LinkSilenceTicks);
+        Assert.Equal(1300, new InstanceLimits { LinkPingTicks = 600, LinkSilenceTicks = 1300 }.Sanitized().LinkSilenceTicks);
+        var longPing = new InstanceLimits { LinkPingTicks = int.MaxValue, LinkSilenceTicks = 60 }.Sanitized();
+        Assert.Equal(InstanceLimits.MaxTicks / 2, longPing.LinkPingTicks);
+        Assert.Equal(InstanceLimits.MaxTicks, longPing.LinkSilenceTicks);
+        Assert.Equal(shortSilence, shortSilence.Sanitized());
+    }
 }

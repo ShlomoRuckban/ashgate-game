@@ -25,6 +25,9 @@ public sealed class ReportHistory
 
     public HistoryEntry? Newest => _entries.Count > 0 ? _entries[^1] : null;
 
+    /// <summary>The newest own tick dropped for age (null while none was): <see cref="At"/> can't answer for it or anything older.</summary>
+    public long? ForgottenThrough { get; private set; }
+
     /// <summary>
     /// Adds an accepted report; one older than the newest entry is ignored (false). Entries older than the newest own tick
     /// minus the capacity are dropped.
@@ -37,7 +40,11 @@ public sealed class ReportHistory
         var oldest = entry.OwnTick - _capacity;
         var drop = 0;
         while (drop < _entries.Count && _entries[drop].OwnTick <= oldest) drop++;
-        if (drop > 0) _entries.RemoveRange(0, drop);
+        if (drop > 0)
+        {
+            ForgottenThrough = _entries[drop - 1].OwnTick;
+            _entries.RemoveRange(0, drop);
+        }
         return true;
     }
 

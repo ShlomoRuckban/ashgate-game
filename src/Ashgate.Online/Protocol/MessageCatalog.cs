@@ -84,6 +84,11 @@ public enum MessageKind : byte
     TelegraphEnded = 114,
     EnemyProjectile = 115,
     EnemyDied = 116,
+    // Hits on enemies in a dungeon use 130 to 139.
+    HitClaim = 130,
+    ActivationClosed = 131,
+    HitEvents = 132,
+    ClaimsRefused = 133,
     // Skills, MP and Wrath in a dungeon use 150 to 159.
     SkillRefused = 150,
     SkillResources = 151,
@@ -235,6 +240,15 @@ public sealed class MessageCatalog
         new MessageType(MessageKind.TelegraphEnded, TelegraphEndedMessage.MaxBytes, MessageDirection.ServerToClient, TelegraphEndedMessage.Read),
         new MessageType(MessageKind.EnemyProjectile, EnemyProjectileMessage.MaxBytes, MessageDirection.ServerToClient, EnemyProjectileMessage.Read),
         new MessageType(MessageKind.EnemyDied, EnemyDiedMessage.MaxBytes, MessageDirection.ServerToClient, EnemyDiedMessage.Read),
+        // Claims and closes share one reliable ordered channel, so a close comes after its activation's claims; the answers ride it too.
+        new MessageType(MessageKind.HitClaim, HitClaimMessage.MaxBytes, MessageDirection.ClientToServer, HitClaimMessage.Read,
+            PacketDelivery.Reliable, HitWire.Channel),
+        new MessageType(MessageKind.ActivationClosed, ActivationClosedMessage.MaxBytes, MessageDirection.ClientToServer, ActivationClosedMessage.Read,
+            PacketDelivery.Reliable, HitWire.Channel),
+        new MessageType(MessageKind.HitEvents, HitEventsMessage.MaxBytes, MessageDirection.ServerToClient, HitEventsMessage.Read,
+            PacketDelivery.Reliable, HitWire.Channel),
+        new MessageType(MessageKind.ClaimsRefused, ClaimsRefusedMessage.MaxBytes, MessageDirection.ServerToClient, ClaimsRefusedMessage.Read,
+            PacketDelivery.Reliable, HitWire.Channel),
         // Channel 0, so the resources sent after a refusal arrive after it, in order with the item and skill state.
         new MessageType(MessageKind.SkillRefused, SkillRefusedMessage.MaxBytes, MessageDirection.ServerToClient, SkillRefusedMessage.Read),
         new MessageType(MessageKind.SkillResources, SkillResourcesMessage.MaxBytes, MessageDirection.ServerToClient, SkillResourcesMessage.Read),

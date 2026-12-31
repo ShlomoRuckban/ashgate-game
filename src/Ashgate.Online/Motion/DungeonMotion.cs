@@ -78,7 +78,10 @@ public enum ActionMotors : byte
 /// A report's result: the outcome, the limit it broke and the forced state sent for it, the starts taken and refused, the new
 /// input frames taken (presses refused by a forced state's window removed, counted in <see cref="RefusedPresses"/>), its
 /// own and view ticks after the clamp, and the gap tick of each taken start (<see cref="JudgedStart.GapTick"/>, one per entry of
-/// <see cref="Starts"/>).
+/// <see cref="Starts"/>). <see cref="SentStarts"/> are the taken starts as their client sent them, in the same order
+/// (<see cref="Starts"/> carry the clamped ticks, which a stall can bunch onto one tick; the client names an activation by its tick as sent).
+/// <see cref="JudgedSentTick"/> is the report's own tick as sent when its starts were judged (taken or forced), else null: every start
+/// it carried, up to that tick, has been taken or refused.
 /// </summary>
 public sealed record MotionResult(
     MotionOutcome Outcome,
@@ -90,9 +93,11 @@ public sealed record MotionResult(
     int RefusedPresses,
     ClampedTick OwnTick,
     ClampedTick ViewTick,
-    IReadOnlyList<long> StartGapTicks)
+    IReadOnlyList<long> StartGapTicks,
+    IReadOnlyList<ReportedStart> SentStarts,
+    long? JudgedSentTick)
 {
-    internal static MotionResult Of(MotionOutcome outcome) => new(outcome, MotionLimit.None, null, [], [], [], 0, default, default, []);
+    internal static MotionResult Of(MotionOutcome outcome) => new(outcome, MotionLimit.None, null, [], [], [], 0, default, default, [], [], null);
 
     /// <summary>The taken starts with their gap ticks.</summary>
     public IEnumerable<JudgedStart> JudgedStarts => Starts.Select((s, i) => new JudgedStart(s, StartGapTicks[i]));
@@ -421,6 +426,7 @@ public sealed class DungeonMotion
 
         var starts = new List<ReportedStart>();
         var startGaps = new List<long>();
+        var sentStarts = new List<ReportedStart>();
         List<JudgedStart>? takenSkills = null;
         var refusedStarts = new List<ReportedStart>();
         var broken = MotionLimit.None;
@@ -486,6 +492,7 @@ public sealed class DungeonMotion
             if (broken != MotionLimit.None) break;
             starts.Add(start);
             startGaps.Add(gap);
+            sentStarts.Add(sent);
             if (start.Kind == StartKind.Skill) (takenSkills ??= []).Add(new JudgedStart(start, gap));
         }
         // Every start this report carries is judged now: a start in a breaking report isn't judged again after the forced state.
@@ -570,7 +577,7 @@ public sealed class DungeonMotion
             p.Breaks++;
             var forced = SendForced(p, serverTick, keepSpacing: true);
             LogBreak(p, broken, move, serverTick, forced.Id);
-            return new MotionResult(MotionOutcome.Forced, broken, forced, [], refusedStarts, [], refusedPresses, own, view, []);
+            return new MotionResult(MotionOutcome.Forced, broken, forced, [], refusedStarts, [], refusedPresses, own, view, [], [], report.OwnTick);
         }
 
         if (report.Frames.Count > 0) p.LastFrameTick = Math.Max(p.LastFrameTick, report.Frames[^1].Tick);
@@ -604,7 +611,7 @@ public sealed class DungeonMotion
         p.SlackBank = slackBank - move.SlackUsed;
         var dodging = report.Motor == MotorKind.Dodge && !act.DodgeRefused ? act.DodgeStart : null;
         p.History.Add(new HistoryEntry(tick, report.Pose, report.Motor, dodging, (report.Flags & MotionFlags.Guarding) != 0, p.GuardPressTick));
-        return new MotionResult(MotionOutcome.Taken, MotionLimit.None, null, starts, refusedStarts, frames, refusedPresses, own, view, startGaps);
+        return new MotionResult(MotionOutcome.Taken, MotionLimit.None, null, starts, refusedStarts, frames, refusedPresses, own, view, startGaps, sentStarts, report.OwnTick);
     }
 
     /// <summary>The re-sends and drops due on server tick <paramref name="serverTick"/>.</summary>

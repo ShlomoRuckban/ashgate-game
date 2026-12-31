@@ -29,9 +29,9 @@ public class HeldHitsTests
         _held = new HeldHits(new PlayerHitTuning(), _motion, Guard, Dodge, _ => _presses);
     }
 
-    private MotionBot Walked(int lag = 0)
+    private MotionBot Walked(int lag = 0, long id = 1)
     {
-        var bot = new MotionBot(_motion);
+        var bot = new MotionBot(_motion, id);
         bot.Join();
         _held.Joined(bot.Id);
         _motion.SetRoundTrip(bot.Id, RoundTrip);
@@ -258,6 +258,40 @@ public class HeldHitsTests
         Assert.True(_held.Voided(ready.Single(r => r.Hit.ImpactTick == now + 8)));
         _held.Interrupted(new EnemyRef(0, 2), now + 5);
         Assert.False(_held.Voided(ready.Single(r => r.Hit.Attacker == new EnemyRef(0, 2))));
+    }
+
+    [Fact]
+    public void A_hit_waits_for_every_connected_players_view_so_a_laggier_players_earlier_interrupt_voids_it()
+    {
+        var a = Walked();
+        var b = Walked(lag: 6, id: 2);
+        var impact = a.Server + 3;
+        _held.Hold(Hit(impact), a.Server);
+        while (a.Own < impact + 2) Report(a, 0);
+        while (b.Own - 6 < impact - 1)
+        {
+            Report(b, 6);
+            Assert.Empty(_held.Step(a.Server));
+        }
+
+        // B's claim seen at view impact - 3 interrupts the grunt; it arrives after A's reports covered the hit.
+        _held.Interrupted(Grunt, impact - 3);
+        Report(b, 6);
+        Assert.Empty(_held.Step(a.Server));
+        Assert.Equal(1, _held.VoidedHits);
+    }
+
+    [Fact]
+    public void A_dropped_player_doesnt_hold_the_others_hits()
+    {
+        var a = Walked();
+        var b = Walked(lag: 6, id: 2);
+        var impact = a.Server + 3;
+        _held.Hold(Hit(impact), a.Server);
+        while (a.Own < impact + 2) Report(a, 0);
+        Assert.Empty(_held.Step(a.Server));
+        _held.Dropped(b.Id);
+        Assert.Single(_held.Step(a.Server));
     }
 
     [Fact]

@@ -202,6 +202,48 @@ public class HitstunTests
         Assert.Single(bot.Step(0.3f, MotorKind.Dodge, start: StartKind.Dodge).Starts);
     }
 
+    /// <summary>A client that ignores the reaction and keeps walking <paramref name="dx"/> a tick, applying the forced state it gets, then moves <paramref name="lastDx"/> on the first tick after it.</summary>
+    private (ReactionState Reaction, List<MotionResult> During, MotionResult After) WalkedThroughAReaction(float dx, float lastDx)
+    {
+        var bot = Walked();
+        var reaction = Flinch(bot.Own + 1, ticks: 20);
+        _motion.Hitstun(bot.Id, reaction, bot.Server);
+        var during = new List<MotionResult>();
+        while (bot.Own + 1 < reaction.EndTick)
+        {
+            var r = bot.Step(dx);
+            during.Add(r);
+            if (r.Forced is { } f) bot.Apply(f);
+        }
+        return (reaction, during, bot.Step(lastDx));
+    }
+
+    [Fact]
+    public void After_the_reaction_a_walker_that_applied_its_forced_state_resyncs_without_a_second_one()
+    {
+        var (reaction, during, after) = WalkedThroughAReaction(0.05f, 0.05f);
+        var forced = Assert.Single(during, r => r.Forced is not null).Forced!;
+        Assert.Equal(reaction, forced.Reaction);
+        Assert.Equal(MotionOutcome.Taken, after.Outcome);
+        Assert.Null(after.Forced);
+        Assert.Equal(0, _motion.BreaksOf(1));
+        Assert.Equal(1, _motion.HitstunCorrectionsOf(1));
+        Assert.DoesNotContain(_log, l => l.Contains(DungeonMotion.ForcedLine));
+    }
+
+    [Fact]
+    public void After_the_reaction_moving_past_the_limits_is_an_ordinary_limit_break()
+    {
+        var (_, during, after) = WalkedThroughAReaction(0.05f, 3f);
+        Assert.Single(during, r => r.Forced is not null);
+        Assert.Equal(MotionOutcome.Forced, after.Outcome);
+        Assert.NotEqual(MotionLimit.None, after.Broken);
+        Assert.Null(after.Forced!.Reaction);
+        Assert.Equal(1, _motion.BreaksOf(1));
+        Assert.Equal(1, _motion.HitstunCorrectionsOf(1));
+        Assert.Single(_log, l => l.Contains(DungeonMotion.ForcedLine));
+    }
+
     [Fact]
     public void A_hit_resolved_late_anchors_the_window_to_its_event_so_reports_in_flight_still_count()
     {

@@ -26,6 +26,19 @@ public class ForcedStateTests
         Assert.Equal(reaction, forced.Force(pose, 100, 6, reaction: reaction).Reaction);
     }
 
+    [Fact]
+    public void A_reactions_forced_state_cancels_from_exactly_its_tick_within_the_cap_and_the_send_tick()
+    {
+        var forced = new ForcedStates(Tuning);
+        var pose = MotionBot.Pose(0);
+        ReactionState At(long from) => new(ReactionKind.Flinch, from, 0, 1, 0, 1, 8, 20);
+        Assert.Equal(98, forced.Force(pose, 100, 6, reaction: At(98)).CancelFromTick);
+        Assert.Equal(98, forced.Force(pose, 100, 6, cancelFrom: 98, reaction: At(98)).CancelFromTick);
+        Assert.Equal(90, forced.Force(pose, 100, 6, reaction: At(90)).CancelFromTick);
+        Assert.Equal(100, forced.Force(pose, 100, 6, reaction: At(103)).CancelFromTick);
+        Assert.Equal(100 - Tuning.ViewLagCapTicks, forced.Force(pose, 100, 6, reaction: At(10)).CancelFromTick);
+    }
+
     /// <summary>
     /// A bot with a 6-tick round trip that walked a second, then broke the speed cap once: forced state 1 is out, unacknowledged.
     /// </summary>

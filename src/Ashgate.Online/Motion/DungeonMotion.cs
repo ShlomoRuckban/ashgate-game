@@ -806,7 +806,7 @@ public sealed class DungeonMotion
         {
             p.Pose = r.Start;
             r.ForcedSent = true;
-            cancelFrom ??= r.State.FromTick;
+            cancelFrom = r.State.FromTick;
         }
         var message = p.Forced.Force(p.Pose, serverTick, p.RoundTripTicks, cancelFrom, r?.State);
         // Its next accepted report is the acknowledging one, from the forced pose: judged over the ticks since this one went out.

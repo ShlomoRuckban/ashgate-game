@@ -100,6 +100,7 @@ public sealed class HeldHits
         public List<(long Own, long View)> Lags { get; } = [];
         public List<(long Tick, float Yaw)> Frames { get; } = [];
         public long NewestOwn { get; set; } = long.MinValue;
+        public long NewestView { get; set; } = long.MinValue;
         public bool Dropped { get; set; }
 
         /// <summary>Own tick spans in which an enemy's hit held the player in a reaction or dead: its claims in them are void.</summary>
@@ -135,7 +136,7 @@ public sealed class HeldHits
     /// <summary>Held hits an interrupt of their enemy voided.</summary>
     public long VoidedHits { get; private set; }
 
-    /// <summary>Held hits that resolved at the hold's end without a report reaching their own tick.</summary>
+    /// <summary>Held hits that resolved at the hold's end without the reports they waited for (their own tick, every connected player's view).</summary>
     public long ExpiredHits { get; private set; }
 
     /// <summary>Hits that resolved at once because their player had <see cref="PlayerHitTuning.MaxHeldHits"/> held.</summary>
@@ -148,6 +149,7 @@ public sealed class HeldHits
         s.Lags.Clear();
         s.Frames.Clear();
         s.NewestOwn = long.MinValue;
+        s.NewestView = long.MinValue;
         s.Dropped = false;
     }
 
@@ -172,6 +174,7 @@ public sealed class HeldHits
         s.Lags.Add((result.OwnTick.Tick, result.ViewTick.Tick));
         if (s.Lags.Count > _tuning.LagSamples) s.Lags.RemoveAt(0);
         s.NewestOwn = Math.Max(s.NewestOwn, result.OwnTick.Tick);
+        s.NewestView = Math.Max(s.NewestView, result.ViewTick.Tick);
         foreach (var f in result.Frames)
         {
             if (s.Frames.Count > 0 && f.Tick <= s.Frames[^1].Tick) continue;
@@ -195,14 +198,18 @@ public sealed class HeldHits
     }
 
     /// <summary>
-    /// Server tick <paramref name="serverTick"/>'s work: the held hits whose player saw them (or whose hold ran out, or whose player
-    /// dropped), in view-tick order; held hits an interrupt voided are forgotten. Pass them with the step's ready claims to
+    /// Server tick <paramref name="serverTick"/>'s work: the held hits whose player saw them and every connected player's view reached
+    /// their impact, so a claim seen before the impact (an interrupt) is in first (or whose hold ran out, or whose player dropped), in
+    /// view-tick order; held hits an interrupt voided are forgotten. Pass them with the step's ready claims to
     /// <see cref="HitOrder.Of"/>.
     /// </summary>
     public IReadOnlyList<ReadyHeldHit> Step(long serverTick)
     {
         var cap = _motion.Tuning.ViewLagCapTicks;
         var ready = new List<ReadyHeldHit>();
+        var everyoneSaw = long.MaxValue;
+        foreach (var p in _players.Values)
+            if (!p.Dropped) everyoneSaw = Math.Min(everyoneSaw, p.NewestView);
         for (var i = 0; i < _held.Count; i++)
         {
             var h = _held[i];
@@ -215,7 +222,7 @@ public sealed class HeldHits
             var s = State(h.Hit.PlayerId);
             var dropped = s.Dropped || h.AfterDrop;
             var placed = h.OwnTick ??= Placed(s, h.Hit.ImpactTick);
-            var covered = placed is { } own && s.NewestOwn >= own;
+            var covered = placed is { } own && s.NewestOwn >= own && everyoneSaw >= h.Hit.ImpactTick;
             var expired = serverTick >= h.Hit.ImpactTick + cap + RoundTrip(h.Hit.PlayerId);
             if (!dropped && !h.Now && !covered && !expired) continue;
             if (!dropped && !h.Now && !covered) ExpiredHits++;

@@ -825,4 +825,25 @@ public class DungeonClaimsTests
         _claims.Submit(bot.Id, Claim(start, hitTick), judgedOn);
         Assert.Equal(ClaimVerdict.Hitstun, Only(_claims.Step(judgedOn)));
     }
+
+    [Fact]
+    public void A_reactions_forced_state_keeps_a_start_from_before_the_hit_and_its_requests()
+    {
+        var bot = Walked();
+        _motion.SetRoundTrip(bot.Id, 6);
+        var start = Attack(bot, "s", expectedOpened: 3);
+        for (var i = 0; i < 3; i++) _claims.Reported(bot.Id, bot.Step(0, MotorKind.Attack), bot.Server);
+        var hitTick = start + 2;
+        var result = _motion.Hitstun(bot.Id, new ReactionState(ReactionKind.Flinch, hitTick, 0, 1, 0, 0.5f, 8, 30), bot.Server)!;
+        var forced = Assert.IsType<ForcedStateMessage>(result.Forced);
+        Assert.Equal(hitTick, forced.CancelFromTick);
+        _claims.Stunned(bot.Id, hitTick);
+        _claims.Forced(bot.Id, forced);
+
+        Assert.Equal(RequestGate.Accept, _motion.ForcedOf(bot.Id)!.Judge(hitTick - 1, bot.Server));
+        _claims.Submit(bot.Id, Claim(start, hitTick - 1, attack: "s.h1"), bot.Server);
+        var step = _claims.Step(bot.Server);
+        Assert.Empty(step.Dropped);
+        Assert.Equal(start, Assert.Single(step.Ready).StartTick);
+    }
 }

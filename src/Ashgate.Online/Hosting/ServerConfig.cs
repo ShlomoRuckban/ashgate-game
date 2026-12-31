@@ -473,7 +473,9 @@ public static class ServerConfigReader
             Note(DungeonRelinkTicks, rawInstances.RelinkTicks, instances.RelinkTicks);
             Note(DungeonRelinkRetryTicks, rawInstances.RelinkRetryTicks, instances.RelinkRetryTicks);
             Note(DungeonLinkPingTicks, rawInstances.LinkPingTicks, instances.LinkPingTicks);
-            Note(DungeonLinkSilenceTicks, rawInstances.LinkSilenceTicks, instances.LinkSilenceTicks);
+            if (rawInstances.LinkSilenceTicks is >= 1 and <= Instances.InstanceLimits.MaxTicks && rawInstances.LinkSilenceTicks != instances.LinkSilenceTicks)
+                notes.Add($"{source}: {DungeonLinkSilenceTicks} {rawInstances.LinkSilenceTicks} is under {Instances.InstanceLimits.MinSilencePings} x {DungeonLinkPingTicks}; using {instances.LinkSilenceTicks}");
+            else Note(DungeonLinkSilenceTicks, rawInstances.LinkSilenceTicks, instances.LinkSilenceTicks);
             // Checked whether or not dungeons are on, so turning them on later can't meet a clash the file always had.
             if (linkPort == port) return Fail($"{source}: {LinkPort} {linkPort} is the game port; give the control link its own port");
             if (port >= instances.FirstPort && port <= instances.LastPort)

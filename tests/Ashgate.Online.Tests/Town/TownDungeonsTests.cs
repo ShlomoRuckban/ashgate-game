@@ -1752,6 +1752,24 @@ public class TownDungeonsTests
     }
 
     [Fact]
+    public void A_stopped_process_that_exited_is_not_stopped_again_while_its_link_drains()
+    {
+        using var w = new World(limits: Silence(ping: 20, silence: 50));
+        w.InDungeon();
+        w.AnswerPings = false;
+        w.StepUntil(() => w.Instance.State == InstanceState.Failed, 100);
+        Assert.Single(w.Launcher.Stopped);
+
+        w.Step(TownDungeons.StopRetryTicks - TownDungeons.DrainTicks / 2);
+        w.Dungeons.ProcessExited(w.Instance.Id, w.Town.Tick);
+        w.Step(TownDungeons.DrainTicks);
+
+        Assert.Single(w.Launcher.Stopped);
+        Assert.DoesNotContain(w.Errors, e => e.Contains("isn't confirmed gone", StringComparison.Ordinal));
+        Assert.True(w.Instance.ProcessGone);
+    }
+
+    [Fact]
     public void A_join_for_a_character_of_a_failed_dungeon_waits_for_its_process_to_be_gone_then_reads_it_in_town_with_the_notice()
     {
         using var w = new World(limits: Silence(ping: 20, silence: 50));

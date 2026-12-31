@@ -44,6 +44,11 @@ public sealed record InstanceLimits
     /// </summary>
     public const int DefaultLinkSilenceTicks = 10 * 60;
     public const int MaxTicks = 10 * 60 * 60;
+    /// <summary>
+    /// The silence limit spans at least this many ping intervals: a quiet dungeon sends nothing between pongs, so a shorter limit
+    /// would fail healthy dungeons.
+    /// </summary>
+    public const int MinSilencePings = 2;
     /// <summary>The most characters one instance may hold (a full party is 4; room for a larger party size in data).</summary>
     public const int MaxRoster = 16;
     /// <summary>Item ids handed to a dungeon at a time (plan Decisions: estimate, far more than one run makes).</summary>
@@ -80,10 +85,13 @@ public sealed record InstanceLimits
     /// <summary>Ticks between a dungeon's relink attempts.</summary>
     public int RelinkRetryTicks { get; init; } = DefaultRelinkRetryTicks;
 
-    /// <summary>Ticks between the town's pings to each linked dungeon past its start.</summary>
+    /// <summary>Ticks between the town's pings to each linked dungeon past its start (at most <see cref="MaxTicks"/> / <see cref="MinSilencePings"/>).</summary>
     public int LinkPingTicks { get; init; } = DefaultLinkPingTicks;
 
-    /// <summary>Ticks a linked dungeon past its start may send nothing before it fails as not answering (<see cref="InstanceFailure.NotAnswering"/>).</summary>
+    /// <summary>
+    /// Ticks a linked dungeon past its start may send nothing before it fails as not answering (<see cref="InstanceFailure.NotAnswering"/>);
+    /// sanitized to at least <see cref="MinSilencePings"/> times <see cref="LinkPingTicks"/>.
+    /// </summary>
     public int LinkSilenceTicks { get; init; } = DefaultLinkSilenceTicks;
 
     /// <summary>
@@ -106,6 +114,7 @@ public sealed record InstanceLimits
         var rangeOk = FirstPort is >= 1 and <= 65535 && LastPort is >= 1 and <= 65535 && FirstPort <= LastPort;
         var first = rangeOk ? FirstPort : DefaultFirstPort;
         var last = rangeOk ? LastPort : DefaultLastPort;
+        var ping = Clamp(LinkPingTicks, DefaultLinkPingTicks, MaxTicks / MinSilencePings);
         return new()
         {
             FirstPort = first,
@@ -117,8 +126,8 @@ public sealed record InstanceLimits
             RouteWaitTicks = Clamp(RouteWaitTicks, DefaultRouteWaitTicks, MaxTicks),
             RelinkTicks = Clamp(RelinkTicks, DefaultRelinkTicks, MaxTicks),
             RelinkRetryTicks = Clamp(RelinkRetryTicks, DefaultRelinkRetryTicks, MaxTicks),
-            LinkPingTicks = Clamp(LinkPingTicks, DefaultLinkPingTicks, MaxTicks),
-            LinkSilenceTicks = Clamp(LinkSilenceTicks, DefaultLinkSilenceTicks, MaxTicks),
+            LinkPingTicks = ping,
+            LinkSilenceTicks = Math.Max(Clamp(LinkSilenceTicks, DefaultLinkSilenceTicks, MaxTicks), MinSilencePings * ping),
             IdRangeSize = Clamp(IdRangeSize, DefaultIdRangeSize, MaxIdRangeSize),
             IdRefillPercent = Clamp(IdRefillPercent, DefaultIdRefillPercent, MaxIdRefillPercent),
         };

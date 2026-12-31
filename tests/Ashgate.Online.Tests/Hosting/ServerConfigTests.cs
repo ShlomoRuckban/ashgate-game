@@ -268,6 +268,20 @@ public class ServerConfigTests
     }
 
     [Fact]
+    public void A_link_silence_limit_under_two_pings_is_raised_with_a_note()
+    {
+        var result = Parse("""{ "dungeon_link_ping_ticks": 600, "dungeon_link_silence_ticks": 60 }""");
+        Assert.Null(result.Error);
+        Assert.Equal(600, result.Config!.Instances.LinkPingTicks);
+        Assert.Equal(1200, result.Config.Instances.LinkSilenceTicks);
+        Assert.Contains(result.Notes, n => n.Contains("dungeon_link_silence_ticks 60 ") && n.Contains("using 1200"));
+        Assert.DoesNotContain(result.Notes, n => n.Contains("dungeon_link_ping_ticks "));
+        var fine = Parse("""{ "dungeon_link_ping_ticks": 600, "dungeon_link_silence_ticks": 1200 }""");
+        Assert.Equal(1200, fine.Config!.Instances.LinkSilenceTicks);
+        Assert.DoesNotContain(fine.Notes, n => n.Contains("dungeon_link_"));
+    }
+
+    [Fact]
     public void Party_limits_out_of_range_are_sanitized_with_a_note()
     {
         var result = Parse("""

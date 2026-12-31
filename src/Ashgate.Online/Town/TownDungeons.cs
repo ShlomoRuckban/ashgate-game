@@ -426,7 +426,8 @@ public sealed class TownDungeons
                 _stopsAt.Remove(id);
                 continue;
             }
-            if (tick - at < StopRetryTicks) continue;
+            // An exited process whose link still drains is gone already; stopping it again would restart the drain.
+            if (tick - at < StopRetryTicks || _exitedAt.ContainsKey(id)) continue;
             _stopsAt[id] = tick;
             _error?.Invoke($"{instance}'s process isn't confirmed gone {StopRetryTicks} ticks after it was stopped; stopping it again (its characters stay held until it is gone)");
             _launcher.Stop(id);

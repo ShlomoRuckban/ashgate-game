@@ -441,6 +441,18 @@ public sealed class TownJoins : IDisposable
         return true;
     }
 
+    /// <summary>
+    /// Ends an online lease's connection with <paramref name="reason"/> (a Moderator's kick): <see cref="PeerKicked"/>, then the
+    /// player leaves as on any drop (frozen, saved, let go). False unless the lease is online with a connection.
+    /// </summary>
+    public bool KickOnline(Guid characterId, DisconnectReason reason)
+    {
+        if (!_leases.TryGetValue(characterId, out var lease) || lease is not { State: LeaseState.Online, PeerId: { } peer }) return false;
+        Kick(peer, reason);
+        Depart(lease);
+        return true;
+    }
+
     /// <summary>The server stops: joins being checked are refused, every lease's player is frozen and saved (<see cref="ShutdownDone"/> says when it settled).</summary>
     public void BeginShutdown(long tick)
     {

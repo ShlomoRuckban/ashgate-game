@@ -27,7 +27,8 @@ namespace Ashgate.Online;
 /// handshake through <see cref="PeerRegistry"/>, takes joins through <see cref="TownJoins"/> (the store and the join check
 /// from the configuration), the joined players' item and skill requests through <see cref="TownRequests"/>, their chat lines
 /// through <see cref="TownChat"/>, their party commands through <see cref="TownParties"/>, their trades through <see cref="TownTrades"/>
-/// and their console lines through <see cref="TownCommands"/> (role-gated, run here),
+/// and their console lines through <see cref="TownCommands"/> (role-gated, run here; the Moderator tools through <see cref="TownModeration"/>,
+/// which also keeps the log of chat and commands),
 /// prints <c>Ashgate server OK &lt;port&gt;</c> when ready, and stops cleanly on a <c>quit</c> line,
 /// a signal or its parent exiting (<see cref="ServerConsole"/>): the stop waits for every held character's save, and a
 /// second stop request forces it. It polls the <see cref="ENetMultiplayerPeer"/> itself, with no <c>SceneMultiplayer</c>
@@ -64,6 +65,8 @@ public partial class TownServer : Node
     private TownPresence? _presence;
     private TownRequests? _requests;
     private TownCommands? _commands;
+    private ServerLogFile? _serverLog;
+    private TownModeration? _moderation;
     // An Admin's stop command, begun after the tick's packets.
     private string? _commandStop;
     private TownChat? _chat;
@@ -272,10 +275,18 @@ public partial class TownServer : Node
         GD.Print($"{Tag} presence: snapshots every {presence.SnapshotIntervalTicks} ticks, view range {presence.ViewRange:0.#} m, spawn at "
             + $"({spawn.X:0.##}, {spawn.Y:0.##}, {spawn.Z:0.##})");
         _requests = new TownRequests(_joins, config.Requests);
-        _commands = new TownCommands(_joins, _requests, line => GD.Print($"{Tag} {line}"), reason => _commandStop ??= reason, config.Console);
+        var logPath = config.ServerLogFile is { } logFile && (logFile.StartsWith("user://") || logFile.StartsWith("res://")) ? ProjectSettings.GlobalizePath(logFile) : config.ServerLogFile;
+        _serverLog = new ServerLogFile(logPath, config.ServerLogMaxBytes, line => GD.PushWarning($"{Tag} {line}"));
+        _moderation = new TownModeration(_joins, config.Moderation, _serverLog, line => GD.Print($"{Tag} {line}"));
+        GD.Print($"{Tag} log of chat and commands: {(logPath is null ? "kept in memory only (no file)" : $"{logPath}, moved aside at {_serverLog.MaxBytes} bytes")}; "
+            + $"timed mutes up to {_moderation.Limits.MaxMuteMinutes} minutes");
+        _commands = new TownCommands(_joins, _requests, line => _moderation.Write(line, _tick), reason => _commandStop ??= reason, config.Console, _moderation);
         GD.Print($"{Tag} console: {string.Join(", ", _commands.Registry.Commands.Select(c => $"{c.Name} ({c.MinRole})"))}");
         var registry = new PartyRegistry(config.Parties);
-        _chat = new TownChat(_joins, _presence, registry, config.Chat, log: line => GD.PushError($"{Tag} {line}"));
+        _chat = new TownChat(_joins, _presence, registry, config.Chat, _moderation, log: line => GD.PushError($"{Tag} {line}"));
+        _chat.Heard = (lease, channel, text, refusal) => _moderation.WriteQuietly(
+            $"chat [{channel}] from player {lease.PlayerId} ({LogText.Clean(lease.Record.Name, 32)}, account {lease.Account.AccountId}): {LogText.Clean(text, 400)}"
+            + (refusal == Online.Chat.ChatRefusal.None ? "" : $" -> refused: {refusal}"), _tick);
         _trades = new TownTrades(_joins, _presence, LootSession.Current, config.Trade, line => GD.Print($"{Tag} {line}"));
         _trades.Register(_chat);
         var trade = _trades.Rules.Limits;
@@ -283,7 +294,7 @@ public partial class TownServer : Node
             + $"{trade.RequestTimeoutTicks} ticks, {trade.MaxActionsPerSecond} actions per second");
         GD.Print($"{Tag} chat: nearby range {_chat.Rules.Limits.NearbyRange:0.#} m, at most {_chat.Rules.Limits.MaxMessageChars} characters, "
             + $"{_chat.Rules.Limits.MaxPerWindow} lines per {_chat.Rules.Limits.RateWindowTicks} ticks");
-        _parties = new TownParties(_joins, registry, global::Ashgate.Characters.PlayerLifeData.Load(Tag), line => GD.PushError($"{Tag} {line}"));
+        _parties = new TownParties(_joins, registry, global::Ashgate.Characters.PlayerLifeData.Load(Tag), line => GD.PushError($"{Tag} {line}"), _moderation);
         _parties.Starts.Log = line => GD.Print($"{Tag} {line}");
         _parties.RegisterCommands(_chat);
         GD.Print($"{Tag} parties: up to {registry.Limits.MaxMembers} members, invites run out after {registry.Limits.InviteExpiryTicks} ticks");
@@ -302,6 +313,9 @@ public partial class TownServer : Node
             _dungeons = new TownDungeons(_joins, _parties, _processes, instances, served, config.DungeonAddress, line => GD.Print($"{Tag} {line}"),
                 error: line => GD.PushError($"{Tag} {line}"), ranges: ranges);
             _chat.PartyLineSent = _dungeons.RelayPartyLine;
+            _dungeons.AccountMuted = _moderation.IsAccountMuted;
+            _dungeons.ChatHeard = line => _moderation.WriteQuietly(line, _tick);
+            _moderation.Dungeons = _dungeons;
             if (ranges.Inherited.Count is var inherited and > 0)
                 GD.Print($"{Tag} adopted {_dungeons.AdoptInherited(_tick)} of {inherited} live instance(s) from the last town; "
                     + $"each has {instances.AdoptedRelinkWaitTicks} ticks to relink");
@@ -355,6 +369,7 @@ public partial class TownServer : Node
         PumpDungeons();
         _joins!.Update(_tick);
         ApplyJoinEvents();
+        _moderation!.Update(_tick);
         SendDungeons();
         _trades!.Update(_tick);
         SendTrades();
@@ -417,6 +432,7 @@ public partial class TownServer : Node
         _joins?.Dispose();
         _backend?.Dispose();
         _console?.Dispose();
+        _serverLog?.Dispose();
     }
 
     /// <summary>The level curve and the Warrior's skills as the game loads them, so characters load by the rules the client plays by.</summary>

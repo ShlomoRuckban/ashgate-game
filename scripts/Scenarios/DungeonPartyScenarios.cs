@@ -49,6 +49,11 @@ public abstract class DungeonPartyScenario : DungeonHandoffScenario
     /// Frames 0 to 16: Ana leads Bo, her chat on the party tab; both ready, and both are in the one dungeon process. With
     /// <paramref name="boJoins"/> false Bo's connection reaches the dungeon but holds its join, so the dungeon holds Ana alone.
     /// </summary>
+    /// <summary>Steps on <paramref name="frame"/>, after the seeds and before Ana enters the town (her account's role, for one).</summary>
+    protected virtual void BeforeEnter(ScenarioScript s, int frame)
+    {
+    }
+
     protected void SetUpPartyInDungeon(ScenarioScript s, bool boJoins = true)
     {
         var link = ServerProcess.FreeUdpPort();
@@ -59,6 +64,7 @@ public abstract class DungeonPartyScenario : DungeonHandoffScenario
             """);
         Seed(s, 3, "bo", _bo.Token, "Bo", 4, 0, id => _bo.Character = id, extra: BoExtra);
         s.At(3, _ => WorldTravel.FollowHandoffs = true, "Ana's game follows handoffs");
+        BeforeEnter(s, 3);
         EnterTown(s, 4);
         s.At(5, ctx => _bo.Connect(ctx, Server!.Port), "connect Bo")
             .WaitUntil(5, "Bo is welcomed", _ => _bo.Connection!.Status == ConnectionStatus.Connected, NetSeconds, setup: true);

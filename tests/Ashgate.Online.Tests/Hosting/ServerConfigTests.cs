@@ -61,7 +61,8 @@ public class ServerConfigTests
                      "party_start_handoff_ticks", "dungeons", "link_port", "dungeon_first_port", "dungeon_last_port", "max_dungeons",
                      "dungeon_start_timeout_ticks", "dungeon_token_expiry_ticks", "dungeon_route_wait_ticks", "dungeon_exit_timeout_ticks", "dungeon_end_timeout_ticks",
                      "dungeon_idle_return_ticks", "dungeon_address", "dungeon_id_range_size", "dungeon_id_refill_percent", "id_range_file",
-                     "dungeon_relink_ticks", "dungeon_relink_retry_ticks", "dungeon_reconnect_window_ticks", "dead_connection_timeout_ms", "dungeon_floor_check_m" })
+                     "dungeon_relink_ticks", "dungeon_relink_retry_ticks", "dungeon_reconnect_window_ticks", "dead_connection_timeout_ms", "dungeon_floor_check_m",
+                     "mute_max_minutes", "server_log_file", "server_log_max_bytes" })
             Assert.Contains(result.Notes, n => n.Contains($"no {name}"));
         // The defaults' save timeout is longer than their close wait; that is only told when the file set one of them.
         Assert.DoesNotContain(result.Notes, n => n.Contains("is longer than close_wait_ms"));
@@ -99,7 +100,8 @@ public class ServerConfigTests
               "dungeon_token_expiry_ticks": 700, "dungeon_route_wait_ticks": 450, "dungeon_exit_timeout_ticks": 800, "dungeon_end_timeout_ticks": 900,
               "dungeon_idle_return_ticks": 460, "dungeon_address": "d.example.org", "dungeon_id_range_size": 5000, "dungeon_id_refill_percent": 20,
               "id_range_file": "user://ranges.json", "dungeon_relink_ticks": 470, "dungeon_relink_retry_ticks": 30,
-              "dungeon_reconnect_window_ticks": 480, "dead_connection_timeout_ms": 4000, "dungeon_floor_check_m": 7 }
+              "dungeon_reconnect_window_ticks": 480, "dead_connection_timeout_ms": 4000, "dungeon_floor_check_m": 7,
+              "mute_max_minutes": 90, "server_log_file": "user://chat.log", "server_log_max_bytes": 20000 }
             """);
         Assert.Null(result.Error);
         var c = result.Config!;
@@ -143,6 +145,8 @@ public class ServerConfigTests
             IdRangeSize = 5000, IdRefillPercent = 20, RelinkTicks = 470, RelinkRetryTicks = 30,
         }, c.Instances);
         Assert.Equal("user://ranges.json", c.IdRangeFile);
+        Assert.Equal(new Ashgate.Online.Town.ModerationLimits { MaxMuteMinutes = 90 }, c.Moderation);
+        Assert.Equal(("user://chat.log", 20000L), (c.ServerLogFile, c.ServerLogMaxBytes));
         Assert.Empty(result.Notes);
     }
 
@@ -323,6 +327,42 @@ public class ServerConfigTests
         Assert.Equal(Path.Combine(folder, "state/ranges.json"), relative.IdRangeFile);
         Assert.Equal("user://other.json", Parse("""{ "id_range_file": "user://other.json" }""").Config!.IdRangeFile);
         Assert.Contains("id_range_file", Parse("""{ "id_range_file": "" }""").Error);
+    }
+
+    [Fact]
+    public void The_server_log_file_falls_back_to_the_user_folder_with_the_backend_and_to_none_with_the_memory_store()
+    {
+        Assert.Null(Parse("{}").Config!.ServerLogFile);
+        var backend = Parse("""{ "backend_url": "http://127.0.0.1:5290", "key_file": "k" }""").Config!;
+        Assert.Equal(ServerConfig.DefaultServerLogFile, backend.ServerLogFile);
+
+        var folder = Path.Combine(Path.GetTempPath(), "ashgate-config");
+        var relative = ServerConfigReader.Parse("""{ "server_log_file": "logs/town.log" }""", Path.Combine(folder, "town.json")).Config!;
+        Assert.Equal(Path.Combine(folder, "logs/town.log"), relative.ServerLogFile);
+        Assert.Contains("server_log_file", Parse("""{ "server_log_file": "" }""").Error);
+    }
+
+    [Theory]
+    [InlineData(0, Ashgate.Online.Diagnostics.ServerLogFile.DefaultMaxBytes)]
+    [InlineData(2_000_000_000, Ashgate.Online.Diagnostics.ServerLogFile.MaxMaxBytes)]
+    [InlineData(50_000, 50_000L)]
+    public void The_server_log_size_is_sanitized_with_a_note(int value, long expected)
+    {
+        var result = Parse($$"""{ "server_log_max_bytes": {{value}} }""");
+        Assert.Null(result.Error);
+        Assert.Equal(expected, result.Config!.ServerLogMaxBytes);
+        if (value != expected) Assert.Contains(result.Notes, n => n.Contains($"server_log_max_bytes {value} is out of range; using {expected}"));
+    }
+
+    [Theory]
+    [InlineData(0, Ashgate.Online.Town.ModerationLimits.DefaultMaxMuteMinutes)]
+    [InlineData(10_000_000, Ashgate.Online.Town.ModerationLimits.MaxMaxMuteMinutes)]
+    [InlineData(60, 60)]
+    public void The_longest_timed_mute_is_read_and_sanitized(int value, int expected)
+    {
+        var result = Parse($$"""{ "mute_max_minutes": {{value}} }""");
+        Assert.Null(result.Error);
+        Assert.Equal(expected, result.Config!.Moderation.MaxMuteMinutes);
     }
 
     [Fact]

@@ -24,6 +24,7 @@ public sealed class ForcedCloses(int graceTicks)
     /// <summary>
     /// True: force the close now. False: the peer heard a goodbye less than <see cref="GraceTicks"/> ago, so the glue closes it
     /// with disconnect-later instead, and <see cref="Due"/> hands it back once the goodbye had its time.
+    /// The leaving timeout's own forced close goes at once only because every goodbye is sent on the tick of the registry's leave.
     /// </summary>
     public bool CloseNow(int peerId, long tick)
     {

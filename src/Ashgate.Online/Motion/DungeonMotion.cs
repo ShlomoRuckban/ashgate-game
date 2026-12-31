@@ -159,6 +159,9 @@ public sealed class DungeonMotion
     private struct Spacing
     {
         public long? Dodge;
+
+        /// <summary>The last taken dodge's clamped start tick, as the history keeps it (its i-frames count from it).</summary>
+        public long? DodgeFrames;
         public bool DodgeCarried;
         public long? Action;
         public int ActionSpacing;
@@ -412,9 +415,12 @@ public sealed class DungeonMotion
             if (start.Kind == StartKind.Dodge)
             {
                 var refused = false;
-                if (!HasDodgePress(p, dodgePresses, start.OwnTick)) broken = MotionLimit.DodgeWithoutPress;
+                if (!TakeDodgePress(p, dodgePresses, start.OwnTick)) broken = MotionLimit.DodgeWithoutPress;
                 else if (inDodge && space.DodgeCarried) refused = true;
                 else if (inDodge) broken = MotionLimit.DodgeTooSoon;
+                // Starts the stall credit judged apart can clamp closer: the later one gets no i-frames, as a refused start.
+                else if (space.DodgeFrames is { } framesFrom && start.OwnTick - framesFrom < _dodge.TotalTicks - _tuning.DodgeSlackTicks) refused = true;
+                if (!refused) space.DodgeFrames = start.OwnTick;
                 // A refused start's motion still plays on the client (the forced state is already applied), so it keeps its movement.
                 act.DodgeStart = start.OwnTick;
                 act.DodgeAt = at;
@@ -694,11 +700,14 @@ public sealed class DungeonMotion
         p.InAir ? (tick - p.CarryFrom <= _tuning.MaxAirCarryTicks && y != p.TakeOffY ? p.CarryCap : 0)
         : tick < p.CarryUntil ? p.CarryCap : 0;
 
-    private bool HasDodgePress(Player p, List<long> fresh, long startTick)
+    // Uses up a dodge press within the buffer before the start: one press backs one start.
+    private bool TakeDodgePress(Player p, List<long> fresh, long startTick)
     {
         var earliest = startTick - _dodge.BufferTicks - _tuning.DodgeSlackTicks;
-        foreach (var t in p.DodgePresses) if (t >= earliest && t <= startTick) return true;
-        foreach (var t in fresh) if (t >= earliest && t <= startTick) return true;
+        var kept = p.DodgePresses.FindIndex(t => t >= earliest && t <= startTick);
+        if (kept >= 0) { p.DodgePresses.RemoveAt(kept); return true; }
+        var sent = fresh.FindIndex(t => t >= earliest && t <= startTick);
+        if (sent >= 0) { fresh.RemoveAt(sent); return true; }
         return false;
     }
 

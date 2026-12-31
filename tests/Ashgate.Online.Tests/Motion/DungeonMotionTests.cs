@@ -987,4 +987,76 @@ public class DungeonMotionTests
         var speed = (motion.PoseOf(bot.Id)!.Value.X - fromX) * 60f / (bot.Server - fromServer);
         Assert.InRange(speed, 0, 15);
     }
+
+    /// <summary>History ticks in [<paramref name="from"/>, <paramref name="to"/>] whose own entry is in a dodge's invulnerable ticks.</summary>
+    private static int InvulnerableTicks(DungeonMotion motion, long id, long from, long to)
+    {
+        var count = 0;
+        for (var t = from; t <= to; t++)
+        {
+            if (motion.HistoryOf(id)!.At(t) is not { } e || e.OwnTick != t || e.DodgeStartTick is not { } s) continue;
+            var d = t - s;
+            if (d >= Dodge.StartupTicks && d < Dodge.StartupTicks + Dodge.InvulnerableTicks) count++;
+        }
+        return count;
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Dodge_starts_bunched_by_stall_credit(bool secondPress)
+    {
+        // Walked to server tick w, then silent for 30 ticks; on w + 30: a press at w + 1 and a dodge start sent as w - 1 (judged
+        // there, clamped to w + 13), dodge reports, and a second start at w + 22: 23 judged ticks after the first, 9 clamped.
+        var motion = Motion();
+        var bot = Walked(motion);
+        var w = bot.Server;
+        var seq = bot.Sequence;
+        var server = w + 30;
+        MotionResult Send(long own, MotorKind motor, ReportedInput[] frames, ReportedStart[] starts) =>
+            motion.Report(bot.Id, new PlayerReportMessage(++seq, own, Math.Min(own, server), 0, MotionBot.Pose(bot.X), motor, MotionFlags.None,
+                new ValueList<ReportedInput>(frames), new ValueList<ReportedStart>(starts)), Math.Max(server, own));
+        var first = Send(w + 2, MotorKind.Dodge, [MotionBot.Frame(w + 1, CommandKind.Dodge)], [new ReportedStart(w - 1, StartKind.Dodge, "")]);
+        Assert.Single(first.Starts);
+        for (var own = w + 16; own <= w + 21; own++) Assert.Equal(MotionOutcome.Taken, Send(own, MotorKind.Dodge, [], []).Outcome);
+        ReportedInput[] press = secondPress ? [MotionBot.Frame(w + 21, CommandKind.Dodge)] : [];
+        var second = Send(w + 22, MotorKind.Dodge, press, [new ReportedStart(w + 22, StartKind.Dodge, "")]);
+        if (!secondPress)
+        {
+            // One press backs one start.
+            Assert.Equal(MotionLimit.DodgeWithoutPress, second.Broken);
+            return;
+        }
+        Assert.Equal(MotionOutcome.Taken, second.Outcome);
+        Assert.Empty(second.Starts);
+        Assert.Single(second.RefusedStarts);
+        for (var own = w + 23; own <= w + 45; own++) Assert.Equal(MotionOutcome.Taken, Send(own, MotorKind.Dodge, [], []).Outcome);
+        Assert.Equal(0, motion.BreaksOf(bot.Id));
+        Assert.InRange(InvulnerableTicks(motion, bot.Id, w + 13, w + 36), 0, Dodge.InvulnerableTicks);
+    }
+
+    [Fact]
+    public void An_honest_stall_with_two_dodges_loses_only_the_bunched_dodge_s_i_frames()
+    {
+        // Dodges sent on +2 and +26, a 30-tick stall at no delay: the first clamps to +13, so the second is 13 ticks after it.
+        var motion = Motion();
+        var bot = Walked(motion);
+        var w = bot.Server;
+        var held = new List<PlayerReportMessage>();
+        for (var i = 1; i <= 30; i++)
+        {
+            held.Add(i switch
+            {
+                1 or 25 => bot.Build(0, i == 1 ? MotorKind.Walk : MotorKind.Dodge, presses: [CommandKind.Dodge]),
+                2 or 26 => bot.Build(0, MotorKind.Dodge, start: StartKind.Dodge),
+                _ => bot.Build(0, MotorKind.Dodge),
+            });
+        }
+        foreach (var report in held) Assert.Equal(MotionOutcome.Taken, bot.Send(report).Outcome);
+        for (var i = 0; i < 30; i++) Assert.Equal(MotionOutcome.Taken, bot.Step(0, i < 20 ? MotorKind.Dodge : MotorKind.Walk).Outcome);
+        Assert.Equal(0, motion.BreaksOf(bot.Id));
+        // The second dodge's 12 i-frame ticks are lost; the first keeps the 10 the clamp left it (+16 to +25).
+        Assert.Equal(0, InvulnerableTicks(motion, bot.Id, w + 26, w + 60));
+        Assert.Equal(10, InvulnerableTicks(motion, bot.Id, w + 13, w + 25));
+    }
 }

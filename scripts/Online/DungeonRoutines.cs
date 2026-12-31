@@ -1,8 +1,10 @@
 #if DEBUG
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using Ashgate.Online.Diagnostics;
+using Ashgate.Online.Protocol;
 using Godot;
 
 namespace Ashgate.Online;
@@ -87,6 +89,36 @@ public static class DungeonRoutines
                 if (args.Length != 1 || !Guid.TryParse(args[0], out var id)) throw new ArgumentException("expected one character id");
                 var player = players.Players.FirstOrDefault(p => p.CharacterId == id) ?? throw new InvalidOperationException($"character {id} isn't in the dungeon");
                 return $"{players.WindowLeft(player, server.Tick)} {(player.Dropped ? 1 : 0)}";
+            },
+            // "place <character id> <x> <y> <z> <yaw>": puts the pose the dungeon holds for the player (and its node) there, as a dropped
+            // player's last pose would be. "placed".
+            ["place"] = (server, args) =>
+            {
+                var players = server.Players ?? throw new InvalidOperationException("the dungeon has no players yet");
+                var at = args.Skip(1).Select(a => float.TryParse(a, NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : float.NaN).ToArray();
+                if (args.Length != 5 || !Guid.TryParse(args[0], out var id) || at.Any(v => !float.IsFinite(v)))
+                    throw new ArgumentException("expected <character id> <x> <y> <z> <yaw>");
+                var player = players.Players.FirstOrDefault(p => p.CharacterId == id) ?? throw new InvalidOperationException($"character {id} isn't in the dungeon");
+                var pose = new PresencePose(at[0], at[1], at[2], at[3], PoseState.Idle, PoseFlags.None);
+                if (!pose.IsInRange) throw new ArgumentException("the pose is out of range");
+                return server.PlaceForTest(player.PlayerId, pose) ? "placed" : throw new InvalidOperationException($"player {player.PlayerId} has no pose");
+            },
+            // "life <character id> living|dead|out [<revives left>]": sets the life the dungeon holds for the player (until the server decides
+            // deaths), counted as StartLife counts it; no count means not counted. "<living|dead|out> <revives left or ->".
+            ["life"] = (server, args) =>
+            {
+                var players = server.Players ?? throw new InvalidOperationException("the dungeon has no players yet");
+                if (args.Length is < 2 or > 3 || !Guid.TryParse(args[0], out var id) || args[1] is not ("living" or "dead" or "out"))
+                    throw new ArgumentException("expected <character id> living|dead|out [<revives left>]");
+                int? revives = null;
+                if (args.Length == 3)
+                {
+                    if (!int.TryParse(args[2], NumberStyles.None, CultureInfo.InvariantCulture, out var count)) throw new ArgumentException("the revives left must be a whole number");
+                    revives = count;
+                }
+                var life = new Dungeon.DungeonLife(args[1] switch { "dead" => StartLife.Dead, "out" => StartLife.Out, _ => StartLife.Living }, revives);
+                if (!players.SetLife(id, life)) throw new InvalidOperationException($"refused: character {id} isn't in the dungeon, is leaving, or the count is out of range");
+                return $"{args[1]} {(revives is { } left ? left.ToString(CultureInfo.InvariantCulture) : "-")}";
             },
             // "<ready> <players> <leaving>": joins taken, players in, and those leaving.
             ["players"] = (server, _) =>

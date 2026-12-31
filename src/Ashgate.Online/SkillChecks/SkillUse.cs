@@ -32,7 +32,7 @@ public sealed class SkillUse
 
     public int MpPaid { get; }
 
-    /// <summary>The server tick its cooldown ends on, or null without one (an ultimate).</summary>
+    /// <summary>The gap tick its cooldown ends on (its start's gap tick plus the cooldown), or null without one (an ultimate).</summary>
     public long? CooldownReadyAt { get; }
 
     /// <summary>The own tick something ended it on before its length ran out (a later start, a forced state, a hit), or null.</summary>

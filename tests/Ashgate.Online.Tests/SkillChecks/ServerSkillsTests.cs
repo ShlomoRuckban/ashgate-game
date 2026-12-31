@@ -350,9 +350,9 @@ public class ServerSkillsTests
         world.Learn(Strike);
         world.Skills.Wrath.Gauge.DevSet(1000);
         var use = Take(world.Skills, UltA, 1000);
-        for (var t = 1000; t < 1008; t++) Assert.Equal(WrathEvents.None, world.Skills.Step(t));
+        for (var t = 1000; t < 1008; t++) Assert.Equal(WrathEvents.None, world.Skills.Advance(t));
         Assert.True(world.Skills.Wrath.Gauge.IsFull);
-        Assert.Equal(WrathEvents.UltimateFired | WrathEvents.BuffStarted, world.Skills.Step(1008));
+        Assert.Equal(WrathEvents.UltimateFired | WrathEvents.BuffStarted, world.Skills.Advance(1008));
         Assert.Equal(0, world.Skills.Wrath.Gauge.Current);
         Assert.True(use.FiredWrath);
         Assert.Equal(20, world.Player.Tree.BuffDamagePercent);
@@ -366,9 +366,9 @@ public class ServerSkillsTests
     {
         var world = WithUltimate();
         world.Skills.Wrath.Gauge.DevSet(1000);
-        world.Skills.Step(1009);
+        world.Skills.Advance(1009);
         Take(world.Skills, UltA, 1000);
-        Assert.Equal(WrathEvents.UltimateFired | WrathEvents.BuffStarted, world.Skills.Step(1010));
+        Assert.Equal(WrathEvents.UltimateFired | WrathEvents.BuffStarted, world.Skills.Advance(1010));
     }
 
     [Fact]
@@ -377,17 +377,17 @@ public class ServerSkillsTests
         var own = WithUltimate();
         own.Skills.Wrath.Gauge.DevSet(1000);
         Take(own.Skills, UltA, 1000);
-        own.Skills.Step(1002);
+        own.Skills.Advance(1002);
         own.Skills.Interrupt(1003, ownAction: true);
-        Assert.Equal(WrathEvents.StartupCancelled, own.Skills.Step(1003));
+        Assert.Equal(WrathEvents.StartupCancelled, own.Skills.Advance(1003));
         Assert.Equal(0, own.Skills.Wrath.Gauge.Current);
 
         var hit = WithUltimate();
         hit.Skills.Wrath.Gauge.DevSet(1000);
         Take(hit.Skills, UltA, 1000);
-        hit.Skills.Step(1002);
+        hit.Skills.Advance(1002);
         hit.Skills.Interrupt(1003, ownAction: false);
-        Assert.Equal(WrathEvents.None, hit.Skills.Step(1003));
+        Assert.Equal(WrathEvents.None, hit.Skills.Advance(1003));
         Assert.True(hit.Skills.Wrath.Gauge.IsFull);
         Assert.Null(hit.Skills.Running);
     }
@@ -397,11 +397,11 @@ public class ServerSkillsTests
     {
         var world = WithUltimate();
         world.Skills.Wrath.Gauge.DevSet(1000);
-        world.Skills.Step(999);
+        world.Skills.Advance(999);
         Take(world.Skills, UltA, 1000);
         world.Skills.Interrupt(1003, ownAction: true);
         var events = WrathEvents.None;
-        for (var t = 1000; t < 1020; t++) events |= world.Skills.Step(t);
+        for (var t = 1000; t < 1020; t++) events |= world.Skills.Advance(t);
         Assert.Equal(WrathEvents.StartupCancelled, events);
         Assert.Equal(0, world.Skills.Wrath.Gauge.Current);
     }
@@ -411,11 +411,11 @@ public class ServerSkillsTests
     {
         var world = WithUltimate();
         world.Skills.Wrath.Gauge.DevSet(1000);
-        world.Skills.Step(999);
+        world.Skills.Advance(999);
         Take(world.Skills, UltA, 1000);
         world.Skills.Interrupt(1003, ownAction: false);
         world.Skills.Interrupt(1004, ownAction: true);
-        for (var t = 1000; t < 1020; t++) Assert.Equal(WrathEvents.None, world.Skills.Step(t));
+        for (var t = 1000; t < 1020; t++) Assert.Equal(WrathEvents.None, world.Skills.Advance(t));
         Assert.True(world.Skills.Wrath.Gauge.IsFull);
     }
 
@@ -424,13 +424,128 @@ public class ServerSkillsTests
     {
         var world = WithUltimate();
         world.Skills.Wrath.Gauge.DevSet(1000);
-        world.Skills.Step(999);
+        world.Skills.Advance(999);
         var use = Take(world.Skills, UltA, 1000);
         world.Skills.Interrupt(1010, ownAction: true);
-        Assert.Equal(WrathEvents.UltimateFired | WrathEvents.BuffStarted, world.Skills.Step(1000));
+        Assert.Equal(WrathEvents.UltimateFired | WrathEvents.BuffStarted, world.Skills.Advance(1000));
         Assert.True(use.FiredWrath);
         Assert.Equal(0, world.Skills.Wrath.Gauge.Current);
         Assert.Equal(20, world.Player.Tree.BuffDamagePercent);
+    }
+
+    [Fact]
+    public void An_ultimate_fires_only_once_the_owners_reports_cover_its_first_active_tick_so_a_lagged_cancel_still_cancels()
+    {
+        var world = WithUltimate();
+        world.Skills.Wrath.Gauge.DevSet(1000);
+        world.Skills.Advance(999);
+        Take(world.Skills, UltA, 1000);
+        // The server is far ahead (the start arrived at server 1010): only the owner's covered ticks count.
+        world.Skills.Step(1013);
+        Assert.Equal(WrathEvents.None, world.Skills.Advance(1003));
+        Assert.True(world.Skills.Wrath.Gauge.IsFull);
+        world.Skills.Interrupt(1004, ownAction: true);
+        Assert.Equal(WrathEvents.StartupCancelled, world.Skills.Advance(1010));
+        Assert.Equal(0, world.Skills.Wrath.Gauge.Current);
+        Assert.Null(world.Skills.Wrath.Buff);
+    }
+
+    [Fact]
+    public void An_ultimate_cancel_in_startup_arriving_after_it_fired_undoes_the_fire_and_gives_no_buff()
+    {
+        var world = WithUltimate();
+        world.Skills.Wrath.Gauge.DevSet(1000);
+        world.Skills.Advance(999);
+        var use = Take(world.Skills, UltA, 1000);
+        Assert.Equal(WrathEvents.UltimateFired | WrathEvents.BuffStarted, world.Skills.Advance(1010));
+        world.Skills.Interrupt(1004, ownAction: true);
+        Assert.Equal(WrathEvents.StartupCancelled, world.Skills.Advance(1011));
+        Assert.False(use.FiredWrath);
+        Assert.Equal(0, world.Skills.Wrath.Gauge.Current);
+        Assert.Null(world.Skills.Wrath.Buff);
+        Assert.Equal(0, world.Player.Tree.BuffDamagePercent);
+    }
+
+    [Fact]
+    public void An_interrupt_stamped_before_the_running_start_leaves_it_running_and_it_still_fires()
+    {
+        var world = WithUltimate();
+        world.Skills.Wrath.Gauge.DevSet(1000);
+        world.Skills.Advance(999);
+        var use = Take(world.Skills, UltA, 1000);
+        world.Skills.Interrupt(998, ownAction: true);
+        Assert.Null(use.EndedTick);
+        Assert.Same(use, world.Skills.UseAt(1005));
+        var events = WrathEvents.None;
+        for (var t = 1000; t <= 1020; t++) events |= world.Skills.Advance(t);
+        Assert.Equal(WrathEvents.UltimateFired | WrathEvents.BuffStarted, events);
+        Assert.Equal(0, world.Skills.Wrath.Gauge.Current);
+        Assert.True(use.FiredWrath);
+    }
+
+    [Fact]
+    public void An_ultimate_whose_whole_length_one_catch_up_skipped_still_fires()
+    {
+        var world = WithUltimate();
+        world.Skills.Wrath.Gauge.DevSet(1000);
+        var use = Take(world.Skills, UltA, 1000);
+        Assert.Equal(WrathEvents.UltimateFired | WrathEvents.BuffStarted, world.Skills.Advance(1100));
+        Assert.True(use.FiredWrath);
+        world.Skills.Wrath.Gauge.DevSet(1000);
+        Assert.Null(Check(world.Skills, UltA, 1101));
+    }
+
+    [Fact]
+    public void A_second_ultimate_while_the_first_has_not_fired_is_refused_and_CanStart_agrees()
+    {
+        var world = WithUltimate();
+        world.Skills.Wrath.Gauge.DevSet(1000);
+        var first = Judged(Start(UltA, 1000));
+        Assert.True(world.Skills.CanStart(first));
+        Assert.False(world.Skills.CanStart(Judged(Start(UltA, 1010)), [first]));
+        Take(world.Skills, UltA, 1000);
+        Assert.Null(world.Skills.Start(Start(UltA, 1010), RequestGate.Accept, out var refusal));
+        Assert.Equal(SkillRefusalReason.WrathNotFull, refusal);
+    }
+
+    // The owner's hit-stop holds the use and buff clocks, as it holds solo's gameplay clock.
+
+    [Fact]
+    public void Hit_stop_in_an_ultimates_startup_puts_its_fire_later()
+    {
+        var world = WithUltimate();
+        world.Skills.Wrath.Gauge.DevSet(1000);
+        Take(world.Skills, UltA, 1000);
+        world.Skills.Advance(1000);
+        world.Skills.Advance(1004, frozenTicks: 2);
+        Assert.Equal(WrathEvents.None, world.Skills.Advance(1009));
+        Assert.Equal(WrathEvents.UltimateFired | WrathEvents.BuffStarted, world.Skills.Advance(1010));
+    }
+
+    [Fact]
+    public void Hit_stop_holds_the_buff_so_it_runs_as_long_in_gameplay_ticks_as_solos()
+    {
+        var world = WithUltimate();
+        world.Skills.Wrath.Gauge.DevSet(1000);
+        Take(world.Skills, UltA, 1000);
+        for (var t = 1000; t <= 1008; t++) world.Skills.Advance(t);
+        Assert.Equal(120, world.Skills.Wrath.BuffTicksLeft);
+        // 92 own ticks, the last 50 held: 42 gameplay ticks.
+        world.Skills.Advance(1100, frozenTicks: 50);
+        Assert.Equal(78, world.Skills.Wrath.BuffTicksLeft);
+    }
+
+    [Fact]
+    public void Hit_stop_lengthens_the_ultimate_for_a_hit_taken_while_it_runs()
+    {
+        var world = WithUltimate();
+        world.Skills.Wrath.Gauge.DevSet(1000);
+        Take(world.Skills, UltA, 1000);
+        for (var t = 1000; t <= 1008; t++) world.Skills.Advance(t);
+        world.Skills.Advance(1030, frozenTicks: 10);
+        // Own tick 1035 is the ultimate's tick 25 of 30.
+        Assert.False(world.Skills.OnHitTaken(HitOutcome.Hit, 50, killed: false, tick: 1035));
+        Assert.Equal(0, world.Skills.Wrath.Gauge.Current);
     }
 
     // Rollbacks.
@@ -468,13 +583,13 @@ public class ServerSkillsTests
         var world = WithUltimate();
         world.Skills.Wrath.Gauge.DevSet(1000);
         var use = Take(world.Skills, UltA, 1000);
-        for (var t = 1000; t <= 1008; t++) world.Skills.Step(t);
+        for (var t = 1000; t <= 1008; t++) world.Skills.Advance(t);
         Assert.NotNull(world.Skills.Wrath.Buff);
         Assert.True(world.Skills.Refund(use));
         Assert.True(world.Skills.Wrath.Gauge.IsFull);
         Assert.Null(world.Skills.Wrath.Buff);
         Assert.Equal(0, world.Player.Tree.BuffDamagePercent);
-        Assert.Equal(WrathEvents.None, world.Skills.Step(1009));
+        Assert.Equal(WrathEvents.None, world.Skills.Advance(1009));
         Assert.True(world.Skills.Wrath.Gauge.IsFull);
     }
 
@@ -484,9 +599,9 @@ public class ServerSkillsTests
         var world = WithUltimate();
         world.Skills.Wrath.Gauge.DevSet(1000);
         var use = Take(world.Skills, UltA, 1000);
-        world.Skills.Step(1003);
+        world.Skills.Advance(1003);
         Assert.True(world.Skills.Refund(use));
-        for (var t = 1004; t <= 1012; t++) Assert.Equal(WrathEvents.None, world.Skills.Step(t));
+        for (var t = 1004; t <= 1012; t++) Assert.Equal(WrathEvents.None, world.Skills.Advance(t));
         Assert.True(world.Skills.Wrath.Gauge.IsFull);
     }
 
@@ -496,11 +611,11 @@ public class ServerSkillsTests
         var world = WithUltimate();
         world.Skills.Wrath.Gauge.DevSet(1000);
         var use = Take(world.Skills, UltA, 1000);
-        world.Skills.Step(1000);
-        world.Skills.Step(1001);
+        world.Skills.Advance(1000);
+        world.Skills.Advance(1001);
         Assert.True(world.Skills.Refund(use));
         world.Skills.Interrupt(1002, ownAction: true);
-        Assert.Equal(WrathEvents.None, world.Skills.Step(1002));
+        Assert.Equal(WrathEvents.None, world.Skills.Advance(1002));
         Assert.True(world.Skills.Wrath.Gauge.IsFull);
     }
 
@@ -537,7 +652,9 @@ public class ServerSkillsTests
         Assert.NotNull(world.Skills.SkillGuardAt(1020));
         Assert.Null(world.Skills.SkillGuardAt(1021));
         // Two ticks of the owner's hit-stop hold the skill's clock: tick 1022 is its tick 20.
-        Assert.NotNull(world.Skills.SkillGuardAt(1022, frozenTicks: 2));
+        world.Skills.Advance(1000);
+        world.Skills.Advance(1012, frozenTicks: 2);
+        Assert.NotNull(world.Skills.SkillGuardAt(1022));
     }
 
     [Fact]
@@ -563,6 +680,21 @@ public class ServerSkillsTests
         world.Skills.Interrupt(1010, ownAction: true);
         Assert.NotNull(world.Skills.SkillGuardAt(1009));
         Assert.Null(world.Skills.SkillGuardAt(1010));
+    }
+
+    [Fact]
+    public void An_own_cancel_that_arrives_after_the_owners_reports_passed_the_use_still_closes_its_guard_window()
+    {
+        var world = new SkillWorld();
+        world.Learn(Ward);
+        Take(world.Skills, Ward, 1000);
+        world.Skills.Advance(1000);
+        world.Skills.Advance(1050);
+        Assert.Null(world.Skills.Running);
+        world.Skills.Interrupt(1010, ownAction: true);
+        Assert.NotNull(world.Skills.SkillGuardAt(1009));
+        Assert.Null(world.Skills.SkillGuardAt(1010));
+        Assert.Null(world.Skills.UseAt(1015));
     }
 
     // Party size, run start, hits.
@@ -609,7 +741,7 @@ public class ServerSkillsTests
         var world = WithUltimate();
         world.Skills.Wrath.Gauge.DevSet(1000);
         Take(world.Skills, UltA, 1000);
-        for (var t = 1000; t <= 1008; t++) world.Skills.Step(t);
+        for (var t = 1000; t <= 1008; t++) world.Skills.Advance(t);
         Assert.False(world.Skills.OnHitTaken(HitOutcome.Hit, 50, killed: false, tick: 1010));
         Assert.Equal(0, world.Skills.Wrath.Gauge.Current);
         Assert.False(world.Skills.OnHitTaken(HitOutcome.Hit, 50, killed: false, tick: 1040));
@@ -626,7 +758,7 @@ public class ServerSkillsTests
         Take(world.Skills, Strike, 1000);
         world.Skills.Wrath.Gauge.DevSet(1000);
         Take(world.Skills, UltA, 1010);
-        for (var t = 1010; t <= 1018; t++) world.Skills.Step(t);
+        for (var t = 1010; t <= 1018; t++) world.Skills.Advance(t);
         var message = world.Skills.Resources(1020);
         Assert.Equal(world.Skills.Mp.Current, message.Mp);
         Assert.Equal(world.Skills.Mp.Max, message.MaxMp);

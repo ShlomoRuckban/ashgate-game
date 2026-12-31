@@ -359,7 +359,7 @@ public sealed class DungeonClaims
     /// <summary>
     /// Server tick <paramref name="serverTick"/>'s work: activations past their cap close; each waiting claim is checked once its start's
     /// activation, its attacker's report and the forced-state gate allow (or dropped once the hold ran out); closed activations with
-    /// nothing waiting end.
+    /// nothing waiting end. Run it after <c>HeldHits.Step</c> in the same server tick: the held-hit wait reads the hits still held.
     /// </summary>
     public ClaimStep Step(long serverTick)
     {

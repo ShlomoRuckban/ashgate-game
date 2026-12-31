@@ -69,8 +69,7 @@ public readonly record struct PlayerAtHit(BodyPose Pose, bool Dodging, GuardSnap
 /// <b>The judge</b> (<see cref="At"/>, called right before resolving, after the hits before it applied): the player's accepted report
 /// at T (<see cref="ReportHistory.At"/>: a lost one reads the next). Invulnerable when a taken dodge started at or before T has T in
 /// its invulnerable ticks, by the phase counted from T (not from the report's own tick). Guarding when that report has the guard
-/// raised in a walk state no faster than the guard's move speed (a guard is slow ground movement: sprinting, dodging or attacking
-/// never guards), facing the camera yaw of
+/// raised in a walk state (a guard is slow ground movement: sprinting, dodging or attacking never guards), facing the camera yaw of
 /// its input frame at or before T, with the latest fresh Q press at or before T from the player's <see cref="FreshPressBudget"/>. A
 /// reaction the server holds over T voids both, and a knockdown floors the player.
 /// </para>
@@ -203,7 +202,8 @@ public sealed class HeldHits
     /// Server tick <paramref name="serverTick"/>'s work: the held hits whose player saw them and every connected player's view reached
     /// their impact, so a claim seen before the impact (an interrupt) is in first (or whose hold ran out, or whose player dropped), in
     /// view-tick order; held hits an interrupt voided are forgotten. Pass them with the step's ready claims to
-    /// <see cref="HitOrder.Of"/>.
+    /// <see cref="HitOrder.Of"/>. Run it before <see cref="DungeonClaims.Step"/> in the same server tick
+    /// (<see cref="HitPendingBefore"/> reads the hits still held).
     /// </summary>
     public IReadOnlyList<ReadyHeldHit> Step(long serverTick)
     {
@@ -265,7 +265,7 @@ public sealed class HeldHits
         var dodging = DodgingAt(e, t) || before is { } b && DodgingAt(b, t);
         GuardSnapshot? guard = null;
         var yaw = e.Pose.Yaw;
-        if (e.Guarding && e.Motor == MotorKind.Walk && AtGuardSpeed(history, e))
+        if (e.Guarding && e.Motor == MotorKind.Walk)
         {
             yaw = FrameYaw(State(player), t) ?? yaw;
             var fresh = _presses(player)?.FreshPressAtOrBefore(t) ?? -1;
@@ -365,18 +365,6 @@ public sealed class HeldHits
             if (ticks.Count == 0) (empty ??= []).Add(enemy);
         }
         if (empty is not null) foreach (var e in empty) _interrupts.Remove(e);
-    }
-
-    // Moving no faster than the guard allows since the entry before it (with the usual slack); the first entry passes.
-    private bool AtGuardSpeed(ReportHistory history, HistoryEntry e)
-    {
-        if (history.Before(e.OwnTick - 1) is not { } before) return true;
-        var ticks = Math.Max(e.OwnTick - before.OwnTick, 1);
-        var dx = e.Pose.X - before.Pose.X;
-        var dz = e.Pose.Z - before.Pose.Z;
-        var t = _motion.Tuning;
-        var allowed = t.WalkSpeedCap * _guard.MoveSpeedFactor * t.SpeedSlack * ticks / MotionRules.TicksPerSecond + t.SlackDistance;
-        return dx * dx + dz * dz <= allowed * allowed;
     }
 
     // A taken dodge started at or before the tick, with the tick in its invulnerable ticks (phase from the queried tick).

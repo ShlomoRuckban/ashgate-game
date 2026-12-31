@@ -364,10 +364,10 @@ public sealed class DungeonMotion
 
     public ForcedStates? ForcedOf(long playerId) => _players.TryGetValue(playerId, out var p) ? p.Forced : null;
 
-    /// <summary>Limit breaks (forced states sent for a report) of the player so far.</summary>
     /// <summary>Whether the server holds the player dead or out (<see cref="SetDown"/>).</summary>
     public bool IsDown(long playerId) => _players.TryGetValue(playerId, out var p) && p.Down;
 
+    /// <summary>Limit breaks (forced states sent for a report) of the player so far.</summary>
     public long BreaksOf(long playerId) => _players.TryGetValue(playerId, out var p) ? p.Breaks : 0;
 
     /// <summary>Own or view ticks of the player clamped so far.</summary>

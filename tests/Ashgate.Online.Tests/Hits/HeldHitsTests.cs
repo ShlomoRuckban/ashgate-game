@@ -164,19 +164,6 @@ public class HeldHitsTests
     }
 
     [Fact]
-    public void A_guard_counts_only_at_the_guards_move_speed()
-    {
-        var bot = Walked();
-        Report(bot, 0, 0.1f, flags: MotionFlags.Guarding, guardHeld: true);
-        _held.Hold(Hit(bot.Own), bot.Server);
-        Assert.Null(_held.At(Assert.Single(_held.Step(bot.Server))).Guard);
-
-        Report(bot, 0, 0.03f, flags: MotionFlags.Guarding, guardHeld: true);
-        _held.Hold(Hit(bot.Own), bot.Server);
-        Assert.NotNull(_held.At(Assert.Single(_held.Step(bot.Server))).Guard);
-    }
-
-    [Fact]
     public void A_guard_flag_on_a_sprint_dodge_or_attack_state_never_guards()
     {
         var bot = Walked();

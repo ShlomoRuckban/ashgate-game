@@ -671,9 +671,13 @@ public class DungeonMotionTests
     }
 
     [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
     [InlineData(3)]
     [InlineData(4)]
     [InlineData(5)]
+    [InlineData(6)]
     public void A_stall_over_the_cap_at_the_supported_lag_gets_no_forced_state(int delay)
     {
         // Reports stamped at their send tick arrive delay ticks late; a stall's worth of them, with attacks at their 12-tick spacing
@@ -697,6 +701,8 @@ public class DungeonMotionTests
     [Theory]
     [InlineData(0)]
     [InlineData(1)]
+    [InlineData(3)]
+    [InlineData(6)]
     public void A_server_hitch_handling_its_reports_on_one_tick_gets_no_forced_state(int delay)
     {
         // The server's tick stops for the hitch; every report that arrived meanwhile is handled on its first tick after, and the
@@ -851,5 +857,134 @@ public class DungeonMotionTests
         Assert.Equal(MotionOutcome.Taken, charge.Outcome);
         Assert.Single(charge.Starts);
         Assert.Equal(0, motion.BreaksOf(bot.Id));
+    }
+
+    /// <summary>A bot that has walked for a second with its reports arriving <paramref name="delay"/> ticks after they were stamped.</summary>
+    private static MotionBot Lagged(DungeonMotion motion, int delay)
+    {
+        var bot = new MotionBot(motion);
+        bot.Join();
+        bot.Own -= delay;
+        for (var i = 0; i < 60; i++) Assert.Equal(MotionOutcome.Taken, bot.Step(0.1f).Outcome);
+        return bot;
+    }
+
+    /// <summary>Sends <paramref name="build"/>'s report for k = 1 to <paramref name="last"/>, holding those from <paramref name="holdFrom"/> for <paramref name="stall"/> reports and delivering them on one server tick.</summary>
+    private static void PlayWithStall(MotionBot bot, int last, int holdFrom, int stall, Func<int, PlayerReportMessage> build)
+    {
+        var held = new List<PlayerReportMessage>();
+        for (var k = 1; k <= last; k++)
+        {
+            var report = build(k);
+            if (k >= holdFrom && k < holdFrom + stall) held.Add(report);
+            else
+            {
+                foreach (var h in held) Assert.Equal(MotionOutcome.Taken, bot.Send(h).Outcome);
+                held.Clear();
+                Assert.Equal(MotionOutcome.Taken, bot.Send(report).Outcome);
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(3)]
+    [InlineData(6)]
+    public void A_stall_starting_inside_a_dodge_gets_no_forced_state(int delay)
+    {
+        // The start arrives on time; the reports from the dodge's 15th tick on are held back by the stall.
+        foreach (var stall in new[] { 20, 30, 40 })
+        {
+            var motion = Motion();
+            var bot = Lagged(motion, delay);
+            var start = 11;
+            PlayWithStall(bot, 90, 26, stall, k =>
+            {
+                var d = k - start;
+                if (k == 10) return bot.Build(0.1f, presses: [CommandKind.Dodge]);
+                if (d < 0 || d >= Dodge.TotalTicks) return bot.Build(0.1f);
+                var dx = d > Dodge.StartupTicks && d <= Dodge.StartupTicks + Dodge.InvulnerableTicks ? 1f / 3 : 0;
+                return bot.Build(dx, MotorKind.Dodge, start: d == 0 ? StartKind.Dodge : null);
+            });
+            Assert.Equal(0, motion.BreaksOf(bot.Id));
+        }
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(3)]
+    [InlineData(6)]
+    public void A_stall_starting_inside_a_lunge_gets_no_forced_state(int delay)
+    {
+        // A 3 m lunge over its 12 ticks; the reports from its 4th tick on are held back by the stall.
+        foreach (var stall in new[] { 20, 30, 40 })
+        {
+            var motion = Motion(id => id == "lunge" ? new ActionTiming(24, 12, 3) : null);
+            var bot = Lagged(motion, delay);
+            PlayWithStall(bot, 90, 13, stall, k =>
+            {
+                var d = k - 10;
+                if (d < 0 || d >= 12) return bot.Build(0.1f);
+                return bot.Build(0.25f, MotorKind.Attack, start: d == 0 ? StartKind.Attack : null, actionId: "lunge");
+            });
+            Assert.Equal(0, motion.BreaksOf(bot.Id));
+        }
+    }
+
+    [Fact]
+    public void A_second_start_inside_a_refused_one_is_forced()
+    {
+        var motion = Motion();
+        var bot = Walked(motion);
+        motion.SetRoundTrip(bot.Id, 1);
+        bot.Step(0, presses: [CommandKind.Dodge]);
+        bot.Step(0, MotorKind.Dodge, start: StartKind.Dodge);
+        var broke = bot.Step(9f, MotorKind.Dodge);
+        bot.Apply(broke.Forced!);
+        bot.Step(0);
+        var refused = bot.Step(0.3f, MotorKind.Dodge, presses: [CommandKind.Dodge], start: StartKind.Dodge);
+        Assert.Equal(MotionOutcome.Taken, refused.Outcome);
+        Assert.Single(refused.RefusedStarts);
+        bot.Step(0.3f, MotorKind.Dodge);
+        var second = bot.Step(0.3f, MotorKind.Dodge, presses: [CommandKind.Dodge], start: StartKind.Dodge);
+        Assert.Equal(MotionLimit.DodgeTooSoon, second.Broken);
+
+        // The same with attacks.
+        var attacks = Motion(id => id == "a" ? new ActionTiming(30, 30, 3) : null);
+        var attacker = Walked(attacks);
+        attacks.SetRoundTrip(attacker.Id, 1);
+        attacker.Step(0, MotorKind.Attack, start: StartKind.Attack, actionId: "a");
+        var hit = attacker.Step(9f, MotorKind.Attack);
+        attacker.Apply(hit.Forced!);
+        attacker.Step(0);
+        Assert.Single(attacker.Step(0.25f, MotorKind.Attack, start: StartKind.Attack, actionId: "a").RefusedStarts);
+        attacker.Step(0.25f, MotorKind.Attack);
+        Assert.Equal(MotionLimit.AttackTooSoon, attacker.Step(0.25f, MotorKind.Attack, start: StartKind.Attack, actionId: "a").Broken);
+    }
+
+    [Theory]
+    [InlineData(StartKind.Dodge)]
+    [InlineData(StartKind.Attack)]
+    public void Refused_starts_cannot_chain_their_budgets(StartKind kind)
+    {
+        // A cheat: a start every tick at the state's cap with its slack, acknowledging each forced state at once.
+        var motion = Motion(id => id == "a" ? new ActionTiming(30, 30, 3) : null);
+        var bot = Walked(motion);
+        motion.SetRoundTrip(bot.Id, 1);
+        var motor = kind == StartKind.Dodge ? MotorKind.Dodge : MotorKind.Attack;
+        var fast = Distance(Tuning.CapOf(motor) * Tuning.SpeedSlack, 1);
+        var fromX = motion.PoseOf(bot.Id)!.Value.X;
+        var fromServer = bot.Server;
+        for (var i = 0; i < 1200; i++)
+        {
+            var result = bot.Step(fast, motor, presses: kind == StartKind.Dodge ? [CommandKind.Dodge] : null, start: kind, actionId: "a");
+            if (result.Forced is { } forced)
+            {
+                bot.Apply(forced);
+                bot.Step(0);
+            }
+        }
+        var speed = (motion.PoseOf(bot.Id)!.Value.X - fromX) * 60f / (bot.Server - fromServer);
+        Assert.InRange(speed, 0, 15);
     }
 }

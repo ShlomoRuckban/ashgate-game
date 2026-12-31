@@ -130,6 +130,10 @@ public sealed class DungeonMotion
     {
         public long? DodgeStart;
 
+        /// <summary>The dodge's and the action's start ticks as gaps are judged (<see cref="DungeonMotion.Judged"/>): their length and duration count from these.</summary>
+        public long DodgeAt;
+        public long StartAt;
+
         /// <summary>The running dodge's start was refused (inside a carried spacing): it moves as a dodge but has no i-frames.</summary>
         public bool DodgeRefused;
         public float DodgeBudget;
@@ -413,12 +417,14 @@ public sealed class DungeonMotion
                 else if (inDodge) broken = MotionLimit.DodgeTooSoon;
                 // A refused start's motion still plays on the client (the forced state is already applied), so it keeps its movement.
                 act.DodgeStart = start.OwnTick;
+                act.DodgeAt = at;
                 act.DodgeRefused = refused;
                 act.DodgeBudget = _dodge.Distance * _tuning.SpeedSlack;
                 act.DodgeY = p.Pose.Y;
-                if (refused) { refusedStarts.Add(start); continue; }
+                // Even refused, it is the spacing a next start is held to, so starts inside it can't refresh the budget.
                 space.Dodge = at;
                 space.DodgeCarried = false;
+                if (refused) { refusedStarts.Add(start); continue; }
             }
             else
             {
@@ -429,16 +435,17 @@ public sealed class DungeonMotion
                     && !(start.Kind == StartKind.Skill && timing is { } run && (run.Motors & ActionMotors.ChargeRun) != 0);
                 if (outOfDodge || (tooSoon && !space.ActionCarried)) broken = MotionLimit.AttackTooSoon;
                 act.Start = start.OwnTick;
+                act.StartAt = at;
                 act.Kind = start.Kind;
                 act.Timing = timing;
                 act.Budget = Metres(timing?.Distance) * _tuning.SpeedSlack;
                 act.RunArmed = start.Kind == StartKind.Skill && timing is { } t && (t.Motors & ActionMotors.ChargeRun) != 0;
                 act.RunSeen = false;
                 startRise += Metres(timing?.Rise) * _tuning.SpeedSlack;
-                if (broken == MotionLimit.None && tooSoon) { refusedStarts.Add(start); continue; }
                 space.Action = at;
                 space.ActionSpacing = timing?.SpacingTicks ?? _tuning.MinAttackSpacingTicks;
                 space.ActionCarried = false;
+                if (broken == MotionLimit.None && tooSoon) { refusedStarts.Add(start); continue; }
             }
             if (broken != MotionLimit.None) break;
             starts.Add(start);
@@ -493,7 +500,7 @@ public sealed class DungeonMotion
         var airDodge = report.Motor == MotorKind.Dodge && act.DodgeStart is not null && report.Pose.Y < act.DodgeY;
         var airborne = airDodge || report.Motor is MotorKind.Air or MotorKind.Launch or MotorKind.Hover;
         Carry(p, airborne, airDodge, report.Pose.Y, tick);
-        var motorCap = StateCap(report.Motor, tick, act, span);
+        var motorCap = StateCap(report.Motor, judgeTick, act, span);
         var falling = (FallingAt(p, from) + FallingAt(p, tick)) / 2;
         var rest = Math.Max(motorCap, Math.Max(CarriedAt(p, tick, report.Pose.Y), falling));
         // The last report's speed covers at most the first tick of this one.
@@ -512,8 +519,8 @@ public sealed class DungeonMotion
             else if (move.Broken) broken = repeatRefused ? MotionLimit.OwnTickRate : MotionLimit.Speed;
             else if (report.Motor == MotorKind.Dodge)
             {
-                if (act.DodgeStart is not { } s) broken = MotionLimit.DodgeWithoutStart;
-                else if (tick - s >= _dodge.TotalTicks + _tuning.DodgeSlackTicks) broken = MotionLimit.DodgeLength;
+                if (act.DodgeStart is null) broken = MotionLimit.DodgeWithoutStart;
+                else if (judgeTick - act.DodgeAt >= _dodge.TotalTicks + _tuning.DodgeSlackTicks) broken = MotionLimit.DodgeLength;
             }
             if (broken == MotionLimit.None && !grounded && report.Pose.Y - p.BaseY > riseBudget + _tuning.SlackDistance) broken = MotionLimit.Rise;
         }
@@ -541,7 +548,7 @@ public sealed class DungeonMotion
         p.Space = space;
         if (repeatAt is not null) p.LastRepeatTick = repeatAt;
         // An action's budget holds all of its movement, so only a speed outside one falls as the motor eases it.
-        var still = Math.Max(StateCap(report.Motor, tick, act, 1), CarriedAt(p, tick, report.Pose.Y));
+        var still = Math.Max(StateCap(report.Motor, judgeTick, act, 1), CarriedAt(p, tick, report.Pose.Y));
         if (!budgeted) still = Math.Max(still, FallingAt(p, tick));
         p.Momentum = ticks > 0 ? Math.Min(move.Distance * MotionRules.TicksPerSecond / ticks, still) : 0;
         p.FallCap = budgeted ? 0 : p.Momentum;
@@ -650,7 +657,7 @@ public sealed class DungeonMotion
         Math.Min(p.ClockBank + Math.Max(serverTick - p.LastServerTick, 0) * (double)_tuning.ClockRateLimit, _tuning.ClockBankTicks);
 
     /// <summary>
-    /// The cap of <paramref name="motor"/> at own tick <paramref name="tick"/> over <paramref name="ticks"/> own ticks: a raised one
+    /// The cap of <paramref name="motor"/> at judged own tick <paramref name="tick"/> over <paramref name="ticks"/> own ticks: a raised one
     /// needs a taken start the lookup knows (a skill's whose data has the state for the skill states) and holds within its action's
     /// duration, as far as its budget left allows on top of the walk's; a charge run's is held while its reports stay in it. Else
     /// the walk's. A knockback has the walk's until M8.6e's hit events say when one is due.
@@ -663,8 +670,8 @@ public sealed class DungeonMotion
             case MotorKind.Dodge:
                 return Budgeted(_tuning.DodgeSpeedCap, a.DodgeBudget, ticks);
             case MotorKind.Attack or MotorKind.ChargeRun or MotorKind.Launch or MotorKind.Hover:
-                if (a.Timing is not { } timing || a.Start is not { } at) return walk;
-                var within = tick - at <= timing.DurationTicks + _tuning.AttackSlackTicks;
+                if (a.Timing is not { } timing || a.Start is null) return walk;
+                var within = tick - a.StartAt <= timing.DurationTicks + _tuning.AttackSlackTicks;
                 if (motor == MotorKind.Attack) return within ? Budgeted(_tuning.AttackSpeedCap, a.Budget, ticks) : walk;
                 if (a.Kind != StartKind.Skill) return walk;
                 if (motor == MotorKind.ChargeRun) return a.RunArmed && (a.RunSeen || within) ? _tuning.ChargeRunSpeedCap : walk;

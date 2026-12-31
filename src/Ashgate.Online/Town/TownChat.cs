@@ -43,6 +43,12 @@ public sealed class TownChat
     public Action<long, Guid, ChatLineMessage>? PartyLineSent { get; set; }
 
     /// <summary>
+    /// Each line a player said (nearby or party, with <see cref="ChatRefusal.None"/>) and each line refused because the player is
+    /// muted (with <see cref="ChatRefusal.Muted"/>): the server's log of chat. Other refusals and command answers aren't told.
+    /// </summary>
+    public Action<TownLease, ChatChannel, string, ChatRefusal>? Heard { get; set; }
+
+    /// <summary>
     /// Registers a <c>/</c> command whose handler's exception is caught: logged, and answered with a system line to the sender,
     /// so a broken command never stops the server's tick.
     /// </summary>
@@ -84,7 +90,10 @@ public sealed class TownChat
         foreach (var id in peers.Keys)
             if (_presence.PoseOf(id) is { } pose) positions[id] = new Vector3(pose.X, pose.Y, pose.Z);
         var result = Rules.Send(sender, message.Channel, message.Text, new ChatContext(tick) { Positions = positions });
+        if (result.Refusal == ChatRefusal.Muted) Heard?.Invoke(lease, message.Channel, message.Text, ChatRefusal.Muted);
         if (!result.Ok) return [new TownChatSend(peerId, new ChatRefusedMessage(result.Refusal))];
+        foreach (var delivery in result.Deliveries)
+            if (delivery.Line.Channel != ChatChannel.System) Heard?.Invoke(lease, delivery.Line.Channel, delivery.Line.Text, ChatRefusal.None);
         if (result.Deliveries.FirstOrDefault(d => d.Line.Channel == ChatChannel.Party) is { } party)
             PartyLineSent?.Invoke(lease.PlayerId, lease.CharacterId, party.Line);
         return Route(result.Deliveries, peers);

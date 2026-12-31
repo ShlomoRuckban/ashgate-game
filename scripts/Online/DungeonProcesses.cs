@@ -15,7 +15,8 @@ namespace Ashgate.Online;
 /// window). Their output is read through pipes every tick and copied into the town's log with a <c>[dungeon N]</c> prefix; their
 /// engine errors are pushed as the town's own errors, so a scenario fails on them as on the town's. The secret is never logged. A
 /// restarted town also watches the processes of the instances it adopted (<see cref="Watch"/>: another town started them, so there
-/// are no pipes; each is matched by its id and start time) and stops them when asked. Keyed by instance id. Cost: one pipe read per
+/// are no pipes; each is matched by its id and start time) and stops them when asked. A stopped process is reported exited only once
+/// the OS no longer runs it (matched by its id and start time too), so a failed dungeon's characters wait for that. Keyed by instance id. Cost: one pipe read per
 /// process per tick, and one process lookup per watched process every 500 ms (estimates, unmeasured).
 /// </summary>
 public sealed class DungeonProcesses : IDungeonLauncher
@@ -34,17 +35,15 @@ public sealed class DungeonProcesses : IDungeonLauncher
         public ulong StartedMs { get; } = Time.GetTicksMsec();
         public bool ReadyLogged { get; set; }
         public ProcessIdentity? Identity { get; set; }
+        /// <summary>Killed by the town and not yet confirmed gone; Godot is never asked about it again.</summary>
+        public bool Stopping { get; set; }
     }
-
-    /// <summary>How often a watched process (another town's, adopted) is checked (estimate: one OS lookup each).</summary>
-    private const ulong WatchIntervalMs = 500;
 
     /// <summary>How far two reads of one process's start time may differ (Linux derives it from the boot time, read per process).</summary>
     private const long StartTimeToleranceMs = 2000;
 
     private readonly Dictionary<long, Child> _children = [];
-    private readonly Dictionary<long, ProcessIdentity> _watched = [];
-    private ulong _watchedCheckedMs;
+    private readonly WatchedProcesses _watched = new(Runs, KillByOs, line => GD.Print(line));
     private readonly List<long> _exited = [];
     private readonly List<string> _read = [];
     private readonly int _linkPort;
@@ -98,12 +97,7 @@ public sealed class DungeonProcesses : IDungeonLauncher
     public ProcessIdentity? IdentityOf(long instanceId) => _children.TryGetValue(instanceId, out var c) ? c.Identity : null;
 
     /// <summary>Watches an adopted instance's process (no pipes: another town started it); its exit is noted like a child's.</summary>
-    public void Watch(long instanceId, ProcessIdentity process)
-    {
-        _watched[instanceId] = process;
-        GD.Print($"[server] watching dungeon process {process.Pid} (instance {instanceId}, from the last town)");
-        _watchedCheckedMs = 0;
-    }
+    public void Watch(long instanceId, ProcessIdentity process) => _watched.Watch(instanceId, process);
 
     /// <summary>The process's identity now, or null when no process has that id (or it can't be read).</summary>
     private static ProcessIdentity? Identify(int pid)
@@ -123,52 +117,52 @@ public sealed class DungeonProcesses : IDungeonLauncher
     private static bool Runs(ProcessIdentity process) =>
         Identify(process.Pid) is { } now && Math.Abs(now.StartedUnixMs - process.StartedUnixMs) <= StartTimeToleranceMs;
 
-    private void PumpWatched()
-    {
-        if (_watched.Count == 0 || (_watchedCheckedMs != 0 && Time.GetTicksMsec() - _watchedCheckedMs < WatchIntervalMs)) return;
-        _watchedCheckedMs = Time.GetTicksMsec();
-        foreach (var (id, process) in new List<KeyValuePair<long, ProcessIdentity>>(_watched))
-        {
-            if (Runs(process)) continue;
-            _watched.Remove(id);
-            GD.Print($"[server] dungeon process {process.Pid} (instance {id}, from the last town) is gone");
-            _exited.Add(id);
-        }
-    }
-
     public void Stop(long instanceId)
     {
-        if (_watched.Remove(instanceId, out var watched))
-        {
-            if (Runs(watched))
-            {
-                GD.Print($"[server] stopping dungeon process {watched.Pid} (instance {instanceId}, from the last town)");
-                try
-                {
-                    using var p = System.Diagnostics.Process.GetProcessById(watched.Pid);
-                    p.Kill();
-                    p.WaitForExit(2000);
-                }
-                catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
-                {
-                    GD.Print($"[server] dungeon process {watched.Pid} couldn't be stopped ({e.GetType().Name}); counted as gone");
-                }
-            }
-            _exited.Add(instanceId);
-            return;
-        }
+        // Like a child's: killed, and reported exited only once the OS no longer runs it; the town asks again until then.
+        if (_watched.Stop(instanceId, (long)Time.GetTicksMsec(), _exited)) return;
         if (!_children.TryGetValue(instanceId, out var child))
         {
             if (!_exited.Contains(instanceId)) _exited.Add(instanceId);
+            return;
+        }
+        if (child.Stopping)
+        {
+            // Asked again: Godot's handle is gone, so the OS kills it by its identity.
+            GD.Print($"[server] stopping dungeon process {child.Pid} (instance {instanceId}) again");
+            if (child.Identity is { } id && Runs(id)) KillByOs(child.Pid);
+            ConfirmStopped(child);
             return;
         }
         if (!OS.IsProcessRunning(child.Pid)) return;
         GD.Print($"[server] stopping dungeon process {child.Pid} (instance {instanceId})");
         OS.Kill(child.Pid);
         // On Linux Godot still lists a killed child as running and logs an error when asked again: it is never asked again.
+        child.Stopping = true;
+        ConfirmStopped(child);
+    }
+
+    // A killed process is gone only once the OS no longer runs it (Windows ends it after the kill returns); until then the town
+    // keeps its port and characters. A child whose identity couldn't be read at start is taken as gone at once, as before.
+    private void ConfirmStopped(Child child)
+    {
         Drain(child, child.Stdio, child.Out);
         Drain(child, child.Stderr, child.Err);
-        Forget(child, "was stopped");
+        if (child.Identity is { } id && Runs(id)) return;
+        Forget(child, "was stopped and is gone");
+    }
+
+    private static void KillByOs(int pid)
+    {
+        try
+        {
+            using var p = System.Diagnostics.Process.GetProcessById(pid);
+            p.Kill();
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
+        {
+            GD.Print($"[server] dungeon process {pid} couldn't be stopped again ({e.GetType().Name})");
+        }
     }
 
     /// <summary>Writes a line to an instance's process (a command such as a test routine). False when it has no process.</summary>
@@ -183,9 +177,14 @@ public sealed class DungeonProcesses : IDungeonLauncher
     /// <summary>Reads each process's output since the last call and notes the processes that exited (after their last lines).</summary>
     public void Pump()
     {
-        PumpWatched();
+        _watched.Pump((long)Time.GetTicksMsec(), _exited);
         foreach (var child in new List<Child>(_children.Values))
         {
+            if (child.Stopping)
+            {
+                ConfirmStopped(child);
+                continue;
+            }
             var running = OS.IsProcessRunning(child.Pid);
             Drain(child, child.Stdio, child.Out);
             Drain(child, child.Stderr, child.Err);

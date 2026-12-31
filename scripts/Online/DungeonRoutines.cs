@@ -75,6 +75,12 @@ public static class DungeonRoutines
                 var ids = global::Ashgate.Items.LootSession.Current.Ids;
                 return $"{ids.Next} {ids.Remaining} {(players.RefillAsked ? 1 : 0)}";
             },
+            // "hang": from the next tick the process's main loop blocks for good (a stuck dungeon); only a kill ends it.
+            ["hang"] = (server, _) =>
+            {
+                server.HangForTest = true;
+                return "hanging from the next tick";
+            },
             // "<paused> <dropped> <outcome>": whether the run is paused (1) with no roster player connected, the players dropped and held
             // for their reconnect window, and how the run ended (Cleared, Failed, or none).
             ["run_state"] = (server, _) =>

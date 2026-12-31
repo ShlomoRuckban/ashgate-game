@@ -170,6 +170,9 @@ public partial class ClientConnection : Node
     /// <summary>How long one Enter world press may take, retries included (<see cref="ClientConfig.EnterWorldBudgetMs"/>); read by the login screen at the press.</summary>
     public int EnterWorldBudgetMs { get; set; } = ClientConfig.DefaultEnterWorldBudgetMs;
 
+    /// <summary>How long the player stays in one scene before the travels count their legs afresh (<see cref="ClientConfig.TravelSettleMs"/>).</summary>
+    public int TravelSettleMs { get; set; } = ClientConfig.DefaultTravelSettleMs;
+
 #if DEBUG
     /// <summary>
     /// Test only: the server list <see cref="ReadServers"/> gives instead of the file's (a scenario's servers); while it is
@@ -260,6 +263,7 @@ public partial class ClientConnection : Node
         AnswerTimeoutMs = config.AnswerTimeoutMs;
         JoinTimeoutMs = config.JoinTimeoutMs;
         EnterWorldBudgetMs = config.EnterWorldBudgetMs;
+        TravelSettleMs = config.TravelSettleMs;
         ConnectTo(server.Address, server.Port);
     }
 
@@ -272,7 +276,7 @@ public partial class ClientConnection : Node
 
     private static bool IsTimeoutNote(string note) =>
         note.Contains(ClientConfigReader.AnswerTimeoutMs, StringComparison.Ordinal) || note.Contains(ClientConfigReader.JoinTimeoutMs, StringComparison.Ordinal)
-        || note.Contains(ClientConfigReader.EnterWorldBudgetMs, StringComparison.Ordinal);
+        || note.Contains(ClientConfigReader.EnterWorldBudgetMs, StringComparison.Ordinal) || note.Contains(ClientConfigReader.TravelSettleMs, StringComparison.Ordinal);
 
     /// <summary>Connects to <paramref name="address"/>: an IP address at once, a host name once it is looked up off the main thread.</summary>
     public void ConnectTo(string address, int port) => Open(address, port, hop: false);

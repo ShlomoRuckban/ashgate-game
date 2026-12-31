@@ -169,7 +169,9 @@ public sealed class LinkCharacterStore(int partBytes = StoreLinkParts.MaxPartByt
 /// The town's end of the store link: makes each dungeon's <see cref="StoreCallMessage"/> on the town's own store and queues
 /// the answer for <see cref="TakeAnswers"/>. A call's parts are put together per link; at most <see cref="MaxCallsPerLink"/>
 /// calls per link are put together or in flight at once (the rest are answered <see cref="BackendFailure.Unreachable"/>), and
-/// a closed link's are dropped. Store calls complete on any thread; everything else runs on the town's main thread.
+/// a closed link's are dropped. A closed link's calls already made on the store still run to their end there, so
+/// <see cref="InFlight"/> counts them per character until they did. Store calls complete on any thread; everything else runs on
+/// the town's main thread.
 /// </summary>
 public sealed class StoreLinkServer(ICharacterStore store, int partBytes = StoreLinkParts.MaxPartBytes)
 {
@@ -179,12 +181,22 @@ public sealed class StoreLinkServer(ICharacterStore store, int partBytes = Store
     private readonly object _lock = new();
     private readonly Dictionary<(int Link, uint Id), (StoreCallMessage First, StringBuilder Body)> _assembling = [];
     private readonly Dictionary<int, int> _open = [];
+    private readonly Dictionary<Guid, int> _inFlight = [];
     private readonly List<(int Link, IMessage Answer)> _answers = [];
 
     /// <summary>Calls being put together or in flight, for all links.</summary>
     public int Open
     {
         get { lock (_lock) return _open.Values.Sum(); }
+    }
+
+    /// <summary>
+    /// Calls for <paramref name="characterId"/> made on the store and not ended there yet, whatever became of their link: the
+    /// town reads the character only once this is 0, so a dungeon's late write can't land after the town's read.
+    /// </summary>
+    public int InFlight(Guid characterId)
+    {
+        lock (_lock) return _inFlight.GetValueOrDefault(characterId);
     }
 
     /// <summary>One call part from <paramref name="link"/> (the link already checked the instance holds the character).</summary>
@@ -214,8 +226,26 @@ public sealed class StoreLinkServer(ICharacterStore store, int partBytes = Store
             _assembling.Remove(key);
             first = entry.First;
             body = entry.Body.ToString();
+            _inFlight[first.CharacterId] = _inFlight.GetValueOrDefault(first.CharacterId) + 1;
         }
-        _ = Make(link, first, body);
+        _ = MakeCounted(link, first, body);
+    }
+
+    private async Task MakeCounted(int link, StoreCallMessage call, string body)
+    {
+        try
+        {
+            await Make(link, call, body).ConfigureAwait(false);
+        }
+        finally
+        {
+            lock (_lock)
+            {
+                var left = _inFlight.GetValueOrDefault(call.CharacterId) - 1;
+                if (left > 0) _inFlight[call.CharacterId] = left;
+                else _inFlight.Remove(call.CharacterId);
+            }
+        }
     }
 
     /// <summary>The link closed: calls being put together are dropped, and answers still to come for it are not queued.</summary>

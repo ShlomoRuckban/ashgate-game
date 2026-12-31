@@ -49,6 +49,7 @@ internal sealed class HandReporter(ClientConnection connection)
 
     public List<ForcedStateMessage> Forced { get; } = [];
 
+
     public void Watch()
     {
         Pose = connection.StartPose!.Pose;
@@ -65,6 +66,7 @@ internal sealed class HandReporter(ClientConnection connection)
 
     public bool Send(PresencePose? pose = null, MotorKind motor = MotorKind.Walk, bool dodgePress = false, bool dodgeStart = false) =>
         connection.SendPlayerReport(BotReports.Report(connection, ++_sequence, pose ?? Pose, motor, Applied, dodgePress, dodgeStart));
+
 }
 
 /// <summary>
@@ -196,14 +198,13 @@ public sealed class DungeonMovementSweepScenario : DungeonDropScenario
 /// movement limits one at a time, a second apart: a report 3 m from the last one tick later (over the walk's speed cap), a dodge
 /// reported for a second (longer than the dodge's data), then dodge starts every 4 ticks, each with its press. Each time the dungeon
 /// keeps his pose, sends him a forced state back to its pose with the next id, and logs the limit he broke. Between them his reports
-/// from the forced pose, naming its id, are taken again.
+/// from the forced pose, naming its id, are taken again, and no forced state needs a re-send.
 /// </summary>
 public sealed class DungeonReportLimitsScenario : DungeonDropScenario
 {
     private const int Settle = 30;
     private HandReporter? _hand;
     private PresencePose _before;
-    private int _dodgeFrom;
 
     public override string Name => "dungeon_report_limits";
 
@@ -227,7 +228,6 @@ public sealed class DungeonReportLimitsScenario : DungeonDropScenario
                 && _hand.Forced[0] is { Id: 1 } forced && Near(forced.Pose, _before), NetSeconds)
             .WaitUntil(f, "the dungeon logged the speed cap he broke", _ => DungeonLogged($"player {_boDungeonId} {DungeonMotion.ForcedLine}: Speed"), NetSeconds);
         f = Stand(s, f + 1, 70);
-        _dodgeFrom = f;
         for (var d = 0; d < 60; d++)
         {
             var first = d == 0;
@@ -255,6 +255,7 @@ public sealed class DungeonReportLimitsScenario : DungeonDropScenario
             .WaitUntil(f, "the dungeon logged the dodges too close together", _ => DungeonLogged($"player {_boDungeonId} {DungeonMotion.ForcedLine}: DodgeTooSoon"), NetSeconds);
         f = Stand(s, f + 1, Settle);
         WaitDungeon(s, f, () => $"motion {_bo.Character}", r => r.Split(' ') is ["ok", "3", _, "3", "0", ..], "the dungeon holds 3 breaks for Bo, forced state 3 acknowledged");
+        s.Check(f, "each forced state went out when its limit broke: the dungeon never had to re-send one", _ => !Resent());
         AnaLeavesRun(s, f + 1);
         WaitRoutine(s, f + 4, () => $"dungeon_routine {InstanceId} send_back {_bo.Character}", r => r == "ok sent", "ask the dungeon to send Bo back");
         WaitInstanceEnded(s, f + 5);
@@ -268,6 +269,9 @@ public sealed class DungeonReportLimitsScenario : DungeonDropScenario
         for (var i = 0; i < frames; i++) s.At(from + i, _ => _hand!.Send(), "Bo stands still");
         return from + frames;
     }
+
+    // A forced state that reached Bo only as a re-send (after the acknowledgement limit) was never sent when the limit broke.
+    private bool Resent() => DungeonLogged($"player {_boDungeonId} {DungeonMotion.ResendLine}");
 
     private static bool Near(PresencePose a, PresencePose b) => Math.Abs(a.X - b.X) < 0.01f && Math.Abs(a.Y - b.Y) < 0.01f && Math.Abs(a.Z - b.Z) < 0.01f;
 }

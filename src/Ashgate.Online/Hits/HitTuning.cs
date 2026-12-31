@@ -17,6 +17,12 @@ public sealed record HitTuning
     public int WindowSlackTicks { get; init; } = 2;
 
     /// <summary>
+    /// Server ticks an activation its owner never closed stays open past its window and the hold, for claims re-sent after a lost
+    /// packet (reliable delivery re-sends after about a round trip or more; estimate, unmeasured).
+    /// </summary>
+    public int ResendAllowanceTicks { get; init; } = 30;
+
+    /// <summary>
     /// The reach a claim may have from the attacker's pose to the target's when the action's data names none: the largest hitbox
     /// reach (6 m) plus half the largest hitbox (4 m, config/skill_limits.tres) plus a body radius (1 m).
     /// </summary>
@@ -54,6 +60,7 @@ public sealed record HitTuning
         {
             HitStopAllowanceTicks = Ticks(HitStopAllowanceTicks, 0, 600, d.HitStopAllowanceTicks, nameof(HitStopAllowanceTicks)),
             WindowSlackTicks = Ticks(WindowSlackTicks, 0, 60, d.WindowSlackTicks, nameof(WindowSlackTicks)),
+            ResendAllowanceTicks = Ticks(ResendAllowanceTicks, 0, 600, d.ResendAllowanceTicks, nameof(ResendAllowanceTicks)),
             DefaultReach = Metres(DefaultReach, 0.1f, 100, d.DefaultReach, nameof(DefaultReach)),
             ReachSlack = Metres(ReachSlack, 0, 10, d.ReachSlack, nameof(ReachSlack)),
             MaxWaitingClaims = Ticks(MaxWaitingClaims, 1, 4096, d.MaxWaitingClaims, nameof(MaxWaitingClaims)),
@@ -67,6 +74,8 @@ public sealed record HitTuning
 /// <summary>
 /// What an attack or skill start opens, from the server's own data (never from a client): the attack id of each hit by its index
 /// (a skill's hits, a run's blasts; at most <see cref="HitWire.MaxHits"/>), the own ticks from the start to its last hit's end, and
-/// the metres from the attacker's pose a claim may reach (null: <see cref="HitTuning.DefaultReach"/>).
+/// the metres from the attacker's pose a claim may reach (null: <see cref="HitTuning.DefaultReach"/>). <see cref="OutlivesLaterStarts"/>
+/// keeps its hits claimable after the player's next start (a hit that isn't the player's own swing, such as a zone or a projectile it
+/// leaves behind); without it a later start ends them.
 /// </summary>
-public sealed record ActionHits(IReadOnlyList<string> AttackIds, int LengthTicks, float? Reach = null);
+public sealed record ActionHits(IReadOnlyList<string> AttackIds, int LengthTicks, float? Reach = null, bool OutlivesLaterStarts = false);

@@ -15,7 +15,7 @@ public readonly record struct ClaimDrop(long PlayerId, RefusedClaim Claim);
 
 /// <summary>
 /// A claim on one target that passed every check, ready for the resolver: the attacker, the server's activation, the start and hit
-/// the client named, the attack, the target, its own and view ticks after the clamp, the posture the client saw and the server's
+/// the client named, the attack, the target, its own and view ticks as read on the activation's timeline, the posture the client saw and the server's
 /// posture at the view tick, and the attacker's accepted report it was judged against.
 /// </summary>
 public sealed record ReadyClaim(
@@ -67,21 +67,26 @@ public sealed record ClaimStep(IReadOnlyList<ReadyClaim> Ready, IReadOnlyList<Cl
 /// activation by its start's own tick as it sent it and the hit's index, so starts a stall bunched onto one clamped tick keep
 /// apart; their spacing was judged by <see cref="DungeonMotion"/> and isn't judged again, and their activations may be open together.
 /// An activation closes when its owner reports it closed (<see cref="Close"/>, after its claims on the same ordered channel), or at
-/// its cap: its start's clamped tick plus its data's length, the owner's hit-stop allowance and the hold, in server ticks. A forced
-/// state closes every activation whose start's clamped tick is at or after its cancel tick (the client takes those starts back), and
-/// drops their waiting claims; a leave or a fresh join closes all of the player's. A closed activation ends (for the resolver) once
+/// its cap: its start's clamped tick plus its window, the hold and <see cref="HitTuning.ResendAllowanceTicks"/>, in server ticks. A
+/// forced state closes every activation whose start's clamped tick is at or after its cancel tick (the client takes those starts back),
+/// and drops their waiting claims; a leave or a fresh join closes all of the player's. A closed activation ends (for the resolver) once
 /// no claim accepted before the close is still waiting.
 /// </para>
 /// <para>
 /// <b>Claims.</b> A claim names an open activation and its attack, and its own tick as sent lies within the activation's window (its
-/// start's tick as sent plus the length, the hit-stop allowance and <see cref="HitTuning.WindowSlackTicks"/>). Its own and view ticks
-/// are clamped to the view-lag cap on arrival. It then waits, at most the hold (<see cref="MotionTuning.ViewLagCapTicks"/> server
-/// ticks from its arrival), for the forced-state gate to let it through (<see cref="ForcedStates.Judge"/>) and for the attacker's
-/// accepted report at or after its own tick (<see cref="ReportHistory.At"/>: a lost report reads the nearest later one, never an
-/// older pose). Its target must have existed at its view tick (<see cref="TargetHistory"/>) and stood within the action's reach of
-/// the attacker's pose. A claim whose seen posture differs from the server's at its view tick counts as a state mismatch and is
-/// resolved with the server's. Every drop is counted by verdict; a drop other than <see cref="ClaimVerdict.Cancelled"/> is also
-/// logged, one line per <see cref="HitTuning.LogIntervalTicks"/> with a count of the rest.
+/// start's tick as sent plus the length, the hit-stop allowance and <see cref="HitTuning.WindowSlackTicks"/>). Starts ride on unreliable
+/// reports and claims on a reliable channel, so a claim naming a start newer than the player's last taken one waits for it, within the
+/// hold. The claim's own tick is read on its activation's timeline (from the start's clamped tick, at most the window on and never after
+/// the server's tick), not against its arrival, so a claim re-sent late is judged where it happened; its view tick is kept to at most the
+/// view-lag cap before that own tick. It then waits, at most the hold (<see cref="MotionTuning.ViewLagCapTicks"/> server ticks from its
+/// arrival), for the forced-state gate to let it through (<see cref="ForcedStates.Judge"/>) and for the attacker's accepted report at or
+/// after its own tick (<see cref="ReportHistory.At"/>: a lost report reads the nearest later one, never an older pose). A claim made after
+/// the player's next taken start (a dodge, an attack, a skill; by the starts' ticks as sent) is dropped, since that start ended the swing,
+/// unless the action's data keeps its hits (<see cref="ActionHits.OutlivesLaterStarts"/>); hit-stop is no start. Its target must have
+/// existed at its view tick (<see cref="TargetHistory"/>) and stood within the action's reach of the attacker's pose. A claim whose
+/// seen posture differs from the server's at its view tick counts as a state mismatch and is resolved with the server's. Every drop is
+/// counted by verdict; a drop other than <see cref="ClaimVerdict.Cancelled"/> is also logged, one line per
+/// <see cref="HitTuning.LogIntervalTicks"/> with a count of the rest.
 /// </para>
 /// Cost per step: one pass over the waiting claims and the activations (estimate, unmeasured; at most
 /// <see cref="HitTuning.MaxWaitingClaims"/> claims per player).
@@ -99,7 +104,8 @@ public sealed class DungeonClaims
         Cancelled,
     }
 
-    private sealed class Activation(long playerId, long id, string attackId, long startTick, int hit, long startAt, long windowEnd, long capTick, float reach)
+    private sealed class Activation(long playerId, long id, string attackId, long startTick, int hit, long startAt, int windowTicks, long capTick,
+        float reach, bool outlivesLaterStarts)
     {
         public long PlayerId { get; } = playerId;
         public long Id { get; } = id;
@@ -107,21 +113,46 @@ public sealed class DungeonClaims
         public long StartTick { get; } = startTick;
         public int Hit { get; } = hit;
 
-        /// <summary>The start's clamped tick, which a forced state's cancel tick is compared with.</summary>
+        /// <summary>The start's clamped tick, which a forced state's cancel tick is compared with, and its claims' timeline starts from.</summary>
         public long StartAt { get; } = startAt;
 
+        /// <summary>Own ticks after its start a claim may carry (the data's length, the hit-stop allowance and the slack).</summary>
+        public int WindowTicks { get; } = windowTicks;
+
         /// <summary>The last own tick (as sent) a claim may carry.</summary>
-        public long WindowEnd { get; } = windowEnd;
+        public long WindowEnd => StartTick + WindowTicks;
 
         /// <summary>The server tick it closes on unless its owner closed it first; once ended, it is forgotten after this tick.</summary>
         public long CapTick { get; } = capTick;
         public float Reach { get; } = reach;
+        public bool OutlivesLaterStarts { get; } = outlivesLaterStarts;
         public Phase Phase { get; set; }
         public int Waiting { get; set; }
         public bool EndSent { get; set; }
     }
 
-    private sealed record Waiting(Activation Activation, ClaimTarget Target, long OwnTick, long ViewTick, long ArrivalTick);
+    /// <summary>A claim on one target: unbound while it waits for its start's activation, then on that activation's timeline.</summary>
+    private sealed class Waiting(long playerId, HitClaimMessage claim, ClaimTarget target, long arrivalTick)
+    {
+        public long PlayerId { get; } = playerId;
+        public HitClaimMessage Claim { get; } = claim;
+        public ClaimTarget Target { get; } = target;
+        public long ArrivalTick { get; } = arrivalTick;
+        public Activation? Activation { get; set; }
+        public long OwnTick { get; set; }
+        public long ViewTick { get; set; }
+    }
+
+    /// <summary>
+    /// A player's taken starts by their ticks as sent (the newest few), and the newest report tick (as sent) whose starts were judged:
+    /// no start up to it is still on its way.
+    /// </summary>
+    private sealed class Starts
+    {
+        public const int Kept = 32;
+        public List<long> Taken { get; } = [];
+        public long? Judged { get; set; }
+    }
 
     private readonly HitTuning _tuning;
     private readonly DungeonMotion _motion;
@@ -129,6 +160,7 @@ public sealed class DungeonClaims
     private readonly Func<long, StartKind, string, ActionHits?> _actions;
     private readonly Action<string> _log;
     private readonly Dictionary<(long Player, long StartTick, int Hit), Activation> _activations = [];
+    private readonly Dictionary<long, Starts> _starts = [];
     private readonly List<Waiting> _waiting = [];
     private readonly List<ClaimDrop> _dropped = [];
     private readonly Dictionary<ClaimVerdict, long> _drops = [];
@@ -178,16 +210,24 @@ public sealed class DungeonClaims
     public long StateMismatchesOf(long playerId) => _mismatchesByPlayer.GetValueOrDefault(playerId);
 
     /// <summary>
-    /// After <see cref="DungeonMotion.Report"/>: a forced state it sent closes the activations it takes back; each taken attack or
-    /// skill start opens its hits' activations. Returns the activations opened.
+    /// After <see cref="DungeonMotion.Report"/>: a forced state it sent closes the activations it takes back; each taken start is
+    /// remembered, and each taken attack or skill start opens its hits' activations. Returns the activations opened.
     /// </summary>
     public IReadOnlyList<OpenedActivation> Reported(long playerId, MotionResult result, long serverTick)
     {
         if (result.Forced is { } forced) Forced(playerId, forced);
+        if (result.JudgedSentTick is not { } judged) return [];
+        if (!_starts.TryGetValue(playerId, out var starts)) _starts[playerId] = starts = new Starts();
+        starts.Judged = Math.Max(judged, starts.Judged ?? long.MinValue);
         if (result.Starts.Count == 0) return [];
         var opened = new List<OpenedActivation>();
         for (var i = 0; i < result.Starts.Count && i < result.SentStarts.Count; i++)
-            Open(playerId, result.Starts[i], result.SentStarts[i].OwnTick, serverTick, opened);
+        {
+            var sent = result.SentStarts[i].OwnTick;
+            starts.Taken.Add(sent);
+            if (starts.Taken.Count > Starts.Kept) starts.Taken.RemoveAt(0);
+            Open(playerId, result.Starts[i], sent, opened);
+        }
         return opened;
     }
 
@@ -201,11 +241,22 @@ public sealed class DungeonClaims
             if (a.PlayerId == playerId && a.StartAt >= forced.CancelFromTick && a.Phase != Phase.Cancelled) Cancel(a);
     }
 
-    /// <summary>The player left the run, dropped, or joined again with a fresh client: every activation of it closes, its waiting claims are dropped.</summary>
+    /// <summary>
+    /// The player left the run, dropped, or joined again with a fresh client: every activation of it closes, its waiting claims are
+    /// dropped, and its starts are forgotten.
+    /// </summary>
     public void Left(long playerId)
     {
         foreach (var a in _activations.Values)
             if (a.PlayerId == playerId && a.Phase != Phase.Cancelled) Cancel(a);
+        for (var i = 0; i < _waiting.Count; i++)
+        {
+            var w = _waiting[i];
+            if (w.PlayerId != playerId) continue;
+            _waiting.RemoveAt(i--);
+            Drop(w, ClaimVerdict.Cancelled, null);
+        }
+        _starts.Remove(playerId);
     }
 
     /// <summary>The owner closed an activation; false when it names none that is open.</summary>
@@ -223,31 +274,33 @@ public sealed class DungeonClaims
     public int Submit(long playerId, HitClaimMessage claim, long serverTick)
     {
         var verdict = Precheck(playerId, claim, out var activation);
-        var own = TickClamp.Clamp(claim.OwnTick, serverTick, _motion.Tuning.ViewLagCapTicks).Tick;
-        var view = TickClamp.Clamp(claim.ViewTick, serverTick, _motion.Tuning.ViewLagCapTicks).Tick;
+        // Its start may still be on its way: unreliable reports carry starts, and nothing orders them with the claims.
+        if (verdict == ClaimVerdict.UnknownActivation && StartMayCome(playerId, claim.StartTick)) verdict = null;
         var queued = 0;
         foreach (var target in claim.Targets)
         {
+            var w = new Waiting(playerId, claim, target, serverTick);
             if (verdict is { } v)
             {
-                Drop(playerId, claim.StartTick, claim.Hit, target, v, serverTick);
+                Drop(w, v, serverTick);
                 continue;
             }
-            if (_waiting.Count(w => w.Activation.PlayerId == playerId) >= _tuning.MaxWaitingClaims)
+            if (_waiting.Count(x => x.PlayerId == playerId) >= _tuning.MaxWaitingClaims)
             {
-                Drop(playerId, claim.StartTick, claim.Hit, target, ClaimVerdict.TooMany, serverTick);
+                Drop(w, ClaimVerdict.TooMany, serverTick);
                 continue;
             }
-            _waiting.Add(new Waiting(activation!, target, own, view, serverTick));
-            activation!.Waiting++;
+            if (activation is not null) Bind(w, activation, serverTick);
+            _waiting.Add(w);
             queued++;
         }
         return queued;
     }
 
     /// <summary>
-    /// Server tick <paramref name="serverTick"/>'s work: activations past their cap close; each waiting claim is checked once its
-    /// attacker's report and the forced-state gate allow (or dropped once the hold ran out); closed activations with nothing waiting end.
+    /// Server tick <paramref name="serverTick"/>'s work: activations past their cap close; each waiting claim is checked once its start's
+    /// activation, its attacker's report and the forced-state gate allow (or dropped once the hold ran out); closed activations with
+    /// nothing waiting end.
     /// </summary>
     public ClaimStep Step(long serverTick)
     {
@@ -259,28 +312,42 @@ public sealed class DungeonClaims
         for (var i = 0; i < _waiting.Count; i++)
         {
             var w = _waiting[i];
-            var a = w.Activation;
-            var player = a.PlayerId;
+            var player = w.PlayerId;
             var expired = serverTick - w.ArrivalTick >= hold;
             ClaimVerdict? verdict = null;
-            var gate = _motion.ForcedOf(player)?.Judge(w.OwnTick, serverTick) ?? RequestGate.Refuse;
             HistoryEntry? pose = null;
-            if (gate == RequestGate.Refuse) verdict = ClaimVerdict.ForcedWindow;
-            else if (gate == RequestGate.Hold) verdict = expired ? ClaimVerdict.ForcedWindow : null;
-            else if ((pose = _motion.HistoryOf(player)?.At(w.OwnTick)) is null) verdict = expired ? ClaimVerdict.NoPose : null;
-            if (verdict is null && pose is null) continue;
+            if (w.Activation is null)
+            {
+                verdict = Precheck(player, w.Claim, out var found);
+                if (verdict == ClaimVerdict.UnknownActivation && StartMayCome(player, w.Claim.StartTick) && !expired) continue;
+                if (verdict is null) Bind(w, found!, serverTick);
+            }
+            if (verdict is null)
+            {
+                var gate = _motion.ForcedOf(player)?.Judge(w.OwnTick, serverTick) ?? RequestGate.Refuse;
+                if (gate == RequestGate.Refuse) verdict = ClaimVerdict.ForcedWindow;
+                else if (gate == RequestGate.Hold) verdict = expired ? ClaimVerdict.ForcedWindow : null;
+                else if ((pose = _motion.HistoryOf(player)?.At(w.OwnTick)) is null) verdict = expired ? ClaimVerdict.NoPose : null;
+                if (verdict is null && pose is null) continue;
+            }
 
             _waiting.RemoveAt(i--);
-            a.Waiting--;
+            if (w.Activation is { } bound) bound.Waiting--;
             if (verdict is { } v)
             {
-                Drop(player, a.StartTick, a.Hit, w.Target, v, serverTick);
+                Drop(w, v, serverTick);
+                continue;
+            }
+            var a = w.Activation!;
+            if (!a.OutlivesLaterStarts && Superseded(player, a.StartTick, w.Claim.OwnTick))
+            {
+                Drop(w, ClaimVerdict.Superseded, serverTick);
                 continue;
             }
             var enemy = new EnemyRef(w.Target.Room, w.Target.EnemyId);
             if (_targets.At(enemy, w.ViewTick) is not { } target)
             {
-                Drop(player, a.StartTick, a.Hit, w.Target, ClaimVerdict.UnknownTarget, serverTick);
+                Drop(w, ClaimVerdict.UnknownTarget, serverTick);
                 continue;
             }
             var at = pose!.Value;
@@ -289,7 +356,7 @@ public sealed class DungeonClaims
             var dz = target.Z - at.Pose.Z;
             if (MathF.Sqrt(dx * dx + dy * dy + dz * dz) > a.Reach + _tuning.ReachSlack)
             {
-                Drop(player, a.StartTick, a.Hit, w.Target, ClaimVerdict.OutOfReach, serverTick);
+                Drop(w, ClaimVerdict.OutOfReach, serverTick);
                 continue;
             }
             if (target.Posture != w.Target.SeenPosture)
@@ -329,7 +396,7 @@ public sealed class DungeonClaims
         return new ClaimStep(ready, dropped, ended);
     }
 
-    private void Open(long playerId, ReportedStart taken, long sentTick, long serverTick, List<OpenedActivation> opened)
+    private void Open(long playerId, ReportedStart taken, long sentTick, List<OpenedActivation> opened)
     {
         if (taken.Kind == StartKind.Dodge) return;
         if (_actions(playerId, taken.Kind, taken.ActionId) is not { } hits || hits.AttackIds is not { Count: > 0 } ids)
@@ -340,12 +407,12 @@ public sealed class DungeonClaims
         // Data from outside: a missing or bad length is none, a missing or bad reach the default.
         var length = Math.Max(hits.LengthTicks, 0);
         var reach = hits.Reach is { } r && float.IsFinite(r) && r > 0 ? r : _tuning.DefaultReach;
-        var window = length + _tuning.HitStopAllowanceTicks;
-        var cap = taken.OwnTick + window + _motion.Tuning.ViewLagCapTicks;
+        var window = length + _tuning.HitStopAllowanceTicks + _tuning.WindowSlackTicks;
+        var cap = taken.OwnTick + window + _motion.Tuning.ViewLagCapTicks + _tuning.ResendAllowanceTicks;
         for (var hit = 0; hit < ids.Count && hit < HitWire.MaxHits; hit++)
         {
             if (string.IsNullOrEmpty(ids[hit]) || _activations.ContainsKey((playerId, sentTick, hit))) continue;
-            var a = new Activation(playerId, _nextActivationId++, ids[hit], sentTick, hit, taken.OwnTick, sentTick + window + _tuning.WindowSlackTicks, cap, reach);
+            var a = new Activation(playerId, _nextActivationId++, ids[hit], sentTick, hit, taken.OwnTick, window, cap, reach, hits.OutlivesLaterStarts);
             _activations[(playerId, sentTick, hit)] = a;
             _openedByPlayer[playerId] = _openedByPlayer.GetValueOrDefault(playerId) + 1;
             opened.Add(new OpenedActivation(playerId, a.Id, a.AttackId, sentTick, hit));
@@ -362,6 +429,24 @@ public sealed class DungeonClaims
         return null;
     }
 
+    // A start after the newest report whose starts were judged may still be on its way.
+    private bool StartMayCome(long playerId, long startTick) =>
+        !_starts.TryGetValue(playerId, out var s) || s.Judged is not { } judged || startTick > judged;
+
+    // A taken start after the activation's start and at or before the claim's own tick, both as sent.
+    private bool Superseded(long playerId, long startTick, long claimTick) =>
+        _starts.TryGetValue(playerId, out var s) && s.Taken.Exists(t => t > startTick && t <= claimTick);
+
+    // The claim's own tick on its activation's timeline (never against its arrival), and its view tick at most the cap before it.
+    private void Bind(Waiting w, Activation a, long serverTick)
+    {
+        w.Activation = a;
+        a.Waiting++;
+        var latest = Math.Min(a.StartAt + a.WindowTicks, Math.Max(serverTick, a.StartAt));
+        w.OwnTick = Math.Clamp(a.StartAt + (w.Claim.OwnTick - a.StartTick), a.StartAt, latest);
+        w.ViewTick = Math.Clamp(w.Claim.ViewTick, w.OwnTick - _motion.Tuning.ViewLagCapTicks, w.OwnTick);
+    }
+
     private void Cancel(Activation a)
     {
         a.Phase = Phase.Cancelled;
@@ -371,18 +456,20 @@ public sealed class DungeonClaims
             if (w.Activation != a) continue;
             _waiting.RemoveAt(i--);
             a.Waiting--;
-            Drop(a.PlayerId, a.StartTick, a.Hit, w.Target, ClaimVerdict.Cancelled, null);
+            Drop(w, ClaimVerdict.Cancelled, null);
         }
     }
 
-    private void Drop(long playerId, long startTick, int hit, ClaimTarget target, ClaimVerdict verdict, long? serverTick)
+    private void Drop(Waiting w, ClaimVerdict verdict, long? serverTick)
     {
-        _dropped.Add(new ClaimDrop(playerId, new RefusedClaim(startTick, hit, target.Room, target.EnemyId, verdict)));
+        var playerId = w.PlayerId;
+        var claim = new RefusedClaim(w.Claim.StartTick, w.Claim.Hit, w.Target.Room, w.Target.EnemyId, verdict);
+        _dropped.Add(new ClaimDrop(playerId, claim));
         _drops[verdict] = _drops.GetValueOrDefault(verdict) + 1;
         _dropsByPlayer[playerId] = _dropsByPlayer.GetValueOrDefault(playerId) + 1;
         _dropsSinceLine++;
         if (serverTick is not { } now || (_lastDropLine is { } last && now - last < _tuning.LogIntervalTicks)) return;
-        _log($"player {playerId} {DropLine}: {verdict} (start {startTick} hit {hit}, enemy {target.Room}/{target.EnemyId}); "
+        _log($"player {playerId} {DropLine}: {verdict} (start {claim.StartTick} hit {claim.Hit}, enemy {claim.Room}/{claim.EnemyId}); "
             + $"{_dropsSinceLine} since the last line");
         _lastDropLine = now;
         _dropsSinceLine = 0;

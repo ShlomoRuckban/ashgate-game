@@ -67,6 +67,9 @@ public enum ClaimVerdict : byte
 
     /// <summary>The resolver passed over the target (its posture, its HP, its team): no hit event.</summary>
     PassedOver = 11,
+
+    /// <summary>The player took another start (a dodge, an attack, a skill) after the activation's start and by the claim's own tick, which ended the swing.</summary>
+    Superseded = 12,
 }
 
 /// <summary>One target of a claim: an enemy by room and id, and the posture the client showed it in at the claim's view tick.</summary>

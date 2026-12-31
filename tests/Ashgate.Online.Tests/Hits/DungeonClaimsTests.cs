@@ -40,7 +40,12 @@ public class DungeonClaimsTests
     {
         var bot = new MotionBot(_motion, id);
         bot.Join();
-        for (var i = 0; i < 60; i++) Assert.Equal(MotionOutcome.Taken, bot.Step(0.1f).Outcome);
+        for (var i = 0; i < 60; i++)
+        {
+            var result = bot.Step(0.1f);
+            Assert.Equal(MotionOutcome.Taken, result.Outcome);
+            _claims.Reported(bot.Id, result, bot.Server);
+        }
         _targets.Record(Grunt, 0, TargetPosture.Upright, bot.X + 1, 0, 0);
         return bot;
     }
@@ -145,6 +150,9 @@ public class DungeonClaimsTests
         var bot = Walked();
         var other = Walked(2);
         var start = Attack(bot);
+        // The other player's report for that tick is in, so its claim can't be waiting for a start still on its way.
+        Reported(other, 0.1f, MotorKind.Walk);
+        Assert.Equal(start, other.Own);
         _claims.Submit(bot.Id, Claim(start - 1, start), bot.Server);
         _claims.Submit(bot.Id, Claim(start, start, hit: 1), bot.Server);
         // Another player can't claim with this player's activation.
@@ -193,8 +201,9 @@ public class DungeonClaimsTests
     {
         var bot = Walked();
         var start = Attack(bot);
-        // Cap: the start's clamped tick plus the data's 20 ticks, the hit-stop allowance and the hold.
-        var cap = start + 20 + Hits.HitStopAllowanceTicks + Tuning.ViewLagCapTicks;
+        // Cap: the start's clamped tick plus the window (the data's 20 ticks, the hit-stop allowance, the slack), the hold and the
+        // re-send allowance.
+        var cap = start + 20 + Hits.HitStopAllowanceTicks + Hits.WindowSlackTicks + Tuning.ViewLagCapTicks + Hits.ResendAllowanceTicks;
         Assert.Empty(_claims.Step(cap - 1).Ended);
         Assert.Equal(1, _claims.ActivationCount);
         Assert.Single(_claims.Step(cap).Ended);
@@ -318,8 +327,11 @@ public class DungeonClaimsTests
             if (i % 12 == 0) _claims.Submit(bot.Id, Claim(bot.Own, bot.Own, targets: [grunt]), bot.Server);
             Assert.Empty(_claims.Step(bot.Server).Ready);
         }
+        // Each claim waited the hold for a start that never came.
+        Assert.Empty(_claims.Step(bot.Server + Tuning.ViewLagCapTicks).Ready);
         Assert.Equal(0, _claims.OpenedOf(bot.Id));
         Assert.Equal(4, _claims.Dropped(ClaimVerdict.UnknownActivation));
+        Assert.Equal(0, _claims.WaitingCount);
         Assert.Equal(serverX, _motion.PoseOf(bot.Id)!.Value.X);
     }
 
@@ -390,19 +402,23 @@ public class DungeonClaimsTests
         for (var i = 1; i <= stall; i++)
             held.Add(i % 12 == 1 ? bot.Build(0, MotorKind.Attack, start: StartKind.Attack, actionId: "l1") : bot.Build(0, MotorKind.Attack));
         var opened = new List<OpenedActivation>();
+        var clamped = new Dictionary<long, long>();
         foreach (var report in held)
         {
             var result = bot.Send(report);
             Assert.Equal(MotionOutcome.Taken, result.Outcome);
             opened.AddRange(_claims.Reported(bot.Id, result, bot.Server));
+            for (var i = 0; i < result.Starts.Count; i++) clamped[result.SentStarts[i].OwnTick] = result.Starts[i].OwnTick;
         }
         var sent = held.Where(r => r.Starts.Count > 0).Select(r => r.Starts[^1].OwnTick).Distinct().ToList();
         Assert.Equal(sent, opened.Select(o => o.StartTick));
-        // Each start's claim, at its own tick as sent, is judged in its own window.
+        Assert.Contains(clamped, c => c.Key != c.Value);
+        // Each start's claim, at its own tick as sent, is judged in its own window, 5 ticks into its start on the server's timeline.
         foreach (var s in sent) _claims.Submit(bot.Id, Claim(s, s + 5), bot.Server);
         var step = _claims.Step(bot.Server);
         Assert.Equal(sent.Count, step.Ready.Count);
         Assert.Empty(step.Dropped);
+        foreach (var ready in step.Ready) Assert.Equal(clamped[ready.StartTick] + 5, ready.OwnTick);
     }
 
     [Fact]
@@ -487,13 +503,122 @@ public class DungeonClaimsTests
     }
 
     [Fact]
-    public void Ticks_are_clamped_to_the_view_lag_cap_on_arrival()
+    public void A_view_tick_is_kept_to_at_most_the_view_lag_cap_before_the_claim_s_own_tick()
     {
         var bot = Walked();
         var start = Attack(bot);
         _claims.Submit(bot.Id, Claim(start, start, view: start - 100), bot.Server);
         var ready = Assert.Single(_claims.Step(bot.Server).Ready);
-        Assert.Equal(bot.Server - Tuning.ViewLagCapTicks, ready.ViewTick);
+        Assert.Equal(start - Tuning.ViewLagCapTicks, ready.ViewTick);
+    }
+
+    /// <summary>Steps the bot and hands each result to the claims, as the server does with every report.</summary>
+    private MotionResult Reported(MotionBot bot, float dx, MotorKind motor = MotorKind.Attack, CommandKind[]? presses = null, StartKind? start = null,
+        string actionId = "")
+    {
+        var result = bot.Step(dx, motor, presses: presses, start: start, actionId: actionId);
+        Assert.Equal(MotionOutcome.Taken, result.Outcome);
+        _claims.Reported(bot.Id, result, bot.Server);
+        return result;
+    }
+
+    [Fact]
+    public void Claim_after_a_later_dodge_start_is_dropped()
+    {
+        // A client that never closes its swing dodges out of it and keeps claiming the swing's hit from its dodge.
+        var bot = Walked();
+        var start = Attack(bot);
+        Reported(bot, 0);
+        Reported(bot, 0);
+        Reported(bot, 0, presses: [CommandKind.Dodge]);
+        var dodge = Reported(bot, 0, MotorKind.Dodge, start: StartKind.Dodge);
+        Assert.Single(dodge.Starts);
+        Reported(bot, 0.1f, MotorKind.Dodge);
+        _claims.Submit(bot.Id, Claim(start, bot.Own), bot.Server);
+        // A claim stamped before the dodge started still counts.
+        _claims.Submit(bot.Id, Claim(start, start + 2), bot.Server);
+        var step = _claims.Step(bot.Server);
+        Assert.Equal(ClaimVerdict.Superseded, Only(step));
+        Assert.Equal(MotorKind.Attack, Assert.Single(step.Ready).AttackerAt.Motor);
+        Assert.Equal(1, _claims.Dropped(ClaimVerdict.Superseded));
+    }
+
+    [Fact]
+    public void A_later_attack_start_ends_the_earlier_swing_unless_its_data_outlives_later_starts()
+    {
+        var bot = Walked();
+        var first = Attack(bot);
+        for (var i = 0; i < 12; i++) Reported(bot, 0);
+        var second = Attack(bot);
+        Reported(bot, 0);
+        _claims.Submit(bot.Id, Claim(first, second + 1), bot.Server);
+        _claims.Submit(bot.Id, Claim(first, second - 1), bot.Server);
+        var step = _claims.Step(bot.Server);
+        Assert.Equal(ClaimVerdict.Superseded, Only(step));
+        Assert.Equal(second - 1, Assert.Single(step.Ready).OwnTick);
+
+        // Hits the data keeps past later starts (a zone left behind) stay claimable.
+        _claims = new DungeonClaims(Hits, _motion, _targets, (p, k, id) => Actions(p, k, id) is { } hits ? hits with { OutlivesLaterStarts = true } : null, _log.Add);
+        for (var i = 0; i < 12; i++) Reported(bot, 0);
+        var zone = Attack(bot);
+        for (var i = 0; i < 12; i++) Reported(bot, 0);
+        Attack(bot);
+        _claims.Submit(bot.Id, Claim(zone, bot.Own), bot.Server);
+        Assert.Single(_claims.Step(bot.Server).Ready);
+    }
+
+    [Fact]
+    public void A_claim_re_sent_late_is_judged_at_its_own_tick_on_its_activation_s_timeline_not_at_its_arrival()
+    {
+        var bot = Walked();
+        var start = Attack(bot);
+        for (var i = 0; i < 5; i++) Reported(bot, 0.1f);
+        var hitTick = bot.Own;
+        var hitX = bot.X;
+        // The claim's packet was lost; the re-send lands 25 ticks later, past the hold.
+        for (var i = 0; i < 25; i++) Reported(bot, 0.1f, MotorKind.Walk);
+        _claims.Submit(bot.Id, Claim(start, hitTick, view: hitTick - 6), bot.Server);
+        var ready = Assert.Single(_claims.Step(bot.Server).Ready);
+        Assert.Equal((hitTick, hitTick - 6, hitTick), (ready.OwnTick, ready.ViewTick, ready.AttackerAt.OwnTick));
+        Assert.Equal(hitX, ready.AttackerAt.Pose.X, 4);
+
+        // A late hit at the window's end still counts after the window and the hold, until the cap, if its owner never closed it.
+        var last = start + 20 + Hits.HitStopAllowanceTicks + Hits.WindowSlackTicks;
+        for (var i = 0; bot.Own < last; i++) Reported(bot, 0, MotorKind.Walk);
+        var cap = start + 20 + Hits.HitStopAllowanceTicks + Hits.WindowSlackTicks + Tuning.ViewLagCapTicks + Hits.ResendAllowanceTicks;
+        _claims.Submit(bot.Id, Claim(start, last), cap - 1);
+        Assert.Equal(last, Assert.Single(_claims.Step(cap - 1).Ready).AttackerAt.OwnTick);
+    }
+
+    [Fact]
+    public void A_claim_that_arrives_before_its_start_s_report_waits_for_it_within_the_hold()
+    {
+        var bot = Walked();
+        // The report carrying the start is late (another channel); the claim arrives first.
+        var held = bot.Build(0, MotorKind.Attack, start: StartKind.Attack, actionId: "l1");
+        var start = bot.Own;
+        Assert.Equal(1, _claims.Submit(bot.Id, Claim(start, start), bot.Server));
+        var step = _claims.Step(bot.Server);
+        Assert.Empty(step.Dropped);
+        Assert.Equal(1, _claims.WaitingCount);
+        var result = bot.Send(held);
+        Assert.Single(_claims.Reported(bot.Id, result, bot.Server));
+        Assert.Single(_claims.Step(bot.Server).Ready);
+
+        // A start that never comes: dropped as unknown once the hold ran out.
+        _claims.Submit(bot.Id, Claim(start + 3, start + 3), bot.Server);
+        var arrival = bot.Server;
+        Assert.Empty(_claims.Step(arrival + Tuning.ViewLagCapTicks - 1).Dropped);
+        Assert.Equal(ClaimVerdict.UnknownActivation, Only(_claims.Step(arrival + Tuning.ViewLagCapTicks)));
+    }
+
+    [Fact]
+    public void A_claim_naming_a_start_already_judged_but_never_opened_is_dropped_at_once()
+    {
+        var bot = Walked();
+        Reported(bot, 0, MotorKind.Walk);
+        _claims.Submit(bot.Id, Claim(bot.Own, bot.Own), bot.Server);
+        Assert.Equal(ClaimVerdict.UnknownActivation, Only(_claims.Step(bot.Server)));
     }
 
     [Fact]
@@ -522,9 +647,9 @@ public class DungeonClaimsTests
         var bot = Walked();
         var start = Attack(bot);
         _log.Clear();
-        for (var i = 0; i < 3; i++) _claims.Submit(bot.Id, Claim(start + 100, start + 100), bot.Server);
+        for (var i = 0; i < 3; i++) _claims.Submit(bot.Id, Claim(start, start, attack: "s.h1"), bot.Server);
         Assert.Single(_log);
-        _claims.Submit(bot.Id, Claim(start + 100, start + 100), bot.Server + Hits.LogIntervalTicks);
+        _claims.Submit(bot.Id, Claim(start, start, attack: "s.h1"), bot.Server + Hits.LogIntervalTicks);
         Assert.Equal(2, _log.Count);
         Assert.Contains(DungeonClaims.DropLine, _log[1]);
         Assert.Contains("3 since the last line", _log[1]);

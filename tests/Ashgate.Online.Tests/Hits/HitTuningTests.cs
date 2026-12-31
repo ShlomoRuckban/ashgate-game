@@ -23,8 +23,9 @@ public class HitTuningTests
             ReachSlack = -1,
             MaxWaitingClaims = 0,
             LogIntervalTicks = 0,
+            ResendAllowanceTicks = -1,
         };
         Assert.Equal(new HitTuning(), bad.Sanitized(out var problems));
-        Assert.Equal(6, problems.Count);
+        Assert.Equal(7, problems.Count);
     }
 }

@@ -168,10 +168,21 @@ public sealed class PlayerWrath
             _startup = ultimate;
             return events;
         }
+        return events | Fire(ultimate);
+    }
+
+    /// <summary>
+    /// The authority learned late that <paramref name="ultimate"/> reached its first active tick (a use that also ended before its
+    /// next step): as <see cref="Step"/> on that tick, without the buff's countdown. Not an ultimate: nothing.
+    /// </summary>
+    public WrathEvents Fire(ResolvedSkill ultimate)
+    {
+        ArgumentNullException.ThrowIfNull(ultimate);
+        if (ultimate.Data.Role != SkillRole.Ultimate) return WrathEvents.None;
         _startup = null;
         _fired = ultimate;
-        if (!Gauge.TryUse()) return events | WrathEvents.UltimateRefused;
-        events |= WrathEvents.UltimateFired;
+        if (!Gauge.TryUse()) return WrathEvents.UltimateRefused;
+        var events = WrathEvents.UltimateFired;
         if (ultimate.Data.Buff is { } buff)
         {
             Buff = buff;
@@ -180,6 +191,19 @@ public sealed class PlayerWrath
             events |= WrathEvents.BuffStarted;
         }
         return events;
+    }
+
+    /// <summary>
+    /// The authority ended an ultimate in its startup, on the use's own ticks rather than at a step: the player's own action
+    /// (<paramref name="ownAction"/>) empties the gauge (<see cref="WrathEvents.StartupCancelled"/>); anything else (a hit, a forced
+    /// state, a use given back) keeps it. Either way no later step treats it as still in its startup.
+    /// </summary>
+    public WrathEvents EndStartup(bool ownAction)
+    {
+        _startup = null;
+        if (!ownAction || !Gauge.IsUnlocked) return WrathEvents.None;
+        Gauge.Empty();
+        return WrathEvents.StartupCancelled;
     }
 
     /// <summary>Death: the gauge empties and the buff ends.</summary>
@@ -198,6 +222,20 @@ public sealed class PlayerWrath
     {
         _startup = null;
         _fired = null;
+    }
+
+    /// <summary>
+    /// The authority undid an ultimate use whose first active tick already fired (a hit held for the player's lag landed
+    /// before it, so it never ran): the gauge is full again and its buff ends. The gauge emptied at the fire, so whatever
+    /// filled it since doesn't add up past full. The undone use doesn't fire again if it is still stepped. False (nothing changes)
+    /// while the gauge is locked.
+    /// </summary>
+    public bool UndoUltimate()
+    {
+        if (!Gauge.Refill()) return false;
+        EndBuff();
+        _startup = null;
+        return true;
     }
 
     /// <summary>A run starts: the gauge starts empty and any buff ends.</summary>

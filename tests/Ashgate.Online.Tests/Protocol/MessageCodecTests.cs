@@ -29,6 +29,7 @@ public class MessageCodecTests
         .. MotionSamples.Ordinary,
         .. RoomSamples.Ordinary,
         .. HitSamples.Ordinary,
+        .. SkillSamples.Ordinary,
         .. LootSamples.Ordinary,
     ];
 
@@ -55,6 +56,7 @@ public class MessageCodecTests
         .. MotionSamples.Largest,
         .. RoomSamples.Largest,
         .. HitSamples.Largest,
+        .. SkillSamples.Largest,
         .. LootSamples.Largest,
     ];
 

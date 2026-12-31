@@ -157,6 +157,23 @@ public class MpPoolTests
     }
 
     [Fact]
+    public void GiveBack_keeps_the_partial_point_below_max_and_stops_at_max()
+    {
+        var pool = new MpPool(new MpTuning());
+        pool.TrySpend(50);
+        Tick(pool, 11);
+        pool.GiveBack(10);
+        Assert.Equal(60, pool.Current);
+        pool.Tick();
+        Assert.Equal(61, pool.Current);
+        pool.GiveBack(0);
+        pool.GiveBack(-5);
+        Assert.Equal(61, pool.Current);
+        pool.GiveBack(int.MaxValue);
+        Assert.Equal(pool.Max, pool.Current);
+    }
+
+    [Fact]
     public void Bad_tuning_is_sanitized_and_reported()
     {
         var pool = new MpPool(new MpTuning { MaxMp = -3, RegenPerSecond = double.NaN });

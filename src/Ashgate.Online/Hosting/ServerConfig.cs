@@ -35,6 +35,9 @@ public sealed record ServerConfig
     /// <summary>Where the town keeps its live instances' id ranges with the backend store, when the file names no other place.</summary>
     public const string DefaultIdRangeFile = "user://dungeon_id_ranges.json";
 
+    /// <summary>Where the town writes its log of chat and commands with the backend store, when the file names no other place.</summary>
+    public const string DefaultServerLogFile = "user://logs/town.log";
+
     /// <summary>1 s at 60 ticks per second: time the stop gives the goodbyes to go out before it closes anyway.</summary>
     public const int DefaultStopFlushTicks = 60;
     public const int MaxStopFlushTicks = 600;
@@ -79,6 +82,18 @@ public sealed record ServerConfig
 
     /// <summary>The console's per-player line budget, sanitized.</summary>
     public Town.ConsoleLimits Console { get; init; } = new();
+
+    /// <summary>The Moderator tools' limits (the longest timed mute), sanitized.</summary>
+    public Town.ModerationLimits Moderation { get; init; } = new();
+
+    /// <summary>
+    /// The town's log file of chat and commands (a path, <c>user://</c> or relative to the config file); null: the lines are kept in
+    /// memory only (the memory store's fallback).
+    /// </summary>
+    public string? ServerLogFile { get; init; }
+
+    /// <summary>The size the log file is moved aside at, in bytes, sanitized.</summary>
+    public long ServerLogMaxBytes { get; init; } = Diagnostics.ServerLogFile.DefaultMaxBytes;
 
     /// <summary>The chat limits (length, rate, nearby range), sanitized.</summary>
     public Chat.ChatLimits Chat { get; init; } = new();
@@ -217,6 +232,9 @@ public static class ServerConfigReader
     public const string DungeonIdRangeSize = "dungeon_id_range_size";
     public const string DungeonIdRefillPercent = "dungeon_id_refill_percent";
     public const string IdRangeFile = "id_range_file";
+    public const string MuteMaxMinutes = "mute_max_minutes";
+    public const string ServerLogFile = "server_log_file";
+    public const string ServerLogMaxBytes = "server_log_max_bytes";
 
     private static readonly string[] Known =
     [
@@ -230,7 +248,8 @@ public static class ServerConfigReader
         PartyStartHandOffTicks, Dungeons, LinkPort, DungeonFirstPort, DungeonLastPort, MaxDungeons, DungeonStartTimeoutTicks,
         DungeonTokenExpiryTicks, DungeonRouteWaitTicks, DungeonExitTimeoutTicks, DungeonEndTimeoutTicks, DungeonIdleReturnTicks, DungeonAddress,
         DungeonIdRangeSize, DungeonIdRefillPercent, IdRangeFile, DungeonRelinkTicks, DungeonRelinkRetryTicks,
-        DungeonReconnectWindowTicks, DungeonFloorCheckM, DeadConnectionTimeoutMs, DungeonLinkPingTicks, DungeonLinkSilenceTicks,
+        DungeonReconnectWindowTicks, DungeonFloorCheckM, DeadConnectionTimeoutMs, MuteMaxMinutes, ServerLogFile, ServerLogMaxBytes,
+        DungeonLinkPingTicks, DungeonLinkSilenceTicks,
     ];
 
     /// <summary>
@@ -382,6 +401,19 @@ public static class ServerConfigReader
             var console = rawConsole.Sanitized();
             Note(ConsoleLinesPerSecond, rawConsole.MaxPerSecond, console.MaxPerSecond);
 
+            var rawModeration = new Town.ModerationLimits();
+            if (!ReadInt(root, MuteMaxMinutes, source, notes, out var muteMinutes, rawModeration.MaxMuteMinutes, out error)) return Fail(error);
+            rawModeration = new Town.ModerationLimits { MaxMuteMinutes = muteMinutes };
+            var moderation = rawModeration.Sanitized();
+            Note(MuteMaxMinutes, rawModeration.MaxMuteMinutes, moderation.MaxMuteMinutes);
+            var logDefault = (int)Diagnostics.ServerLogFile.DefaultMaxBytes;
+            if (!ReadInt(root, ServerLogMaxBytes, source, notes, out var logBytesRaw, logDefault, out error)) return Fail(error);
+            var logBytes = Clamp(logBytesRaw, logDefault, (int)Diagnostics.ServerLogFile.MinMaxBytes, (int)Diagnostics.ServerLogFile.MaxMaxBytes);
+            Note(ServerLogMaxBytes, logBytesRaw, logBytes);
+            // As the id range file: the memory store is for tests and local play, so it writes no file unless one is named.
+            if (!ReadText(root, ServerLogFile, source, notes, out var logFile, store == StoreKind.Backend ? ServerConfig.DefaultServerLogFile : null, out error)) return Fail(error);
+            logFile = Resolve(logFile, source);
+
             var rawChat = new Chat.ChatLimits();
             if (!ReadInt(root, ChatMaxChars, source, notes, out var chatChars, rawChat.MaxMessageChars, out error)) return Fail(error);
             if (!ReadInt(root, ChatLinesPerWindow, source, notes, out var chatLines, rawChat.MaxPerWindow, out error)) return Fail(error);
@@ -499,9 +531,7 @@ public static class ServerConfigReader
                 return Fail($"{source}: {DungeonAddress} is longer than {Protocol.DungeonHandoffMessage.MaxAddressBytes} bytes");
             // The memory store ends with the town, and with it every id a dungeon could have saved, so it needs no file.
             if (!ReadText(root, IdRangeFile, source, notes, out var rangeFile, store == StoreKind.Backend ? ServerConfig.DefaultIdRangeFile : null, out error)) return Fail(error);
-            if (rangeFile is not null && !rangeFile.StartsWith("user://", StringComparison.Ordinal) && !rangeFile.StartsWith("res://", StringComparison.Ordinal)
-                && !Path.IsPathRooted(rangeFile) && Path.GetDirectoryName(Path.GetFullPath(source)) is { } rangeFolder)
-                rangeFile = Path.Combine(rangeFolder, rangeFile);
+            rangeFile = Resolve(rangeFile, source);
 
             return new ServerConfigResult(new ServerConfig
             {
@@ -509,6 +539,9 @@ public static class ServerConfigReader
                 Joins = joins,
                 Requests = requests,
                 Console = console,
+                Moderation = moderation,
+                ServerLogFile = logFile,
+                ServerLogMaxBytes = logBytes,
                 Chat = chat,
                 Trade = trade,
                 Parties = parties,
@@ -539,6 +572,14 @@ public static class ServerConfigReader
         {
             if (raw != used) notes.Add($"{source}: {name} {raw} is out of range; using {used}");
         }
+    }
+
+    /// <summary>A path the file names: <c>user://</c>, <c>res://</c> and rooted paths as they are, a relative one against the config file's folder.</summary>
+    private static string? Resolve(string? path, string source)
+    {
+        if (path is null || path.StartsWith("user://", StringComparison.Ordinal) || path.StartsWith("res://", StringComparison.Ordinal) || Path.IsPathRooted(path))
+            return path;
+        return Path.GetDirectoryName(Path.GetFullPath(source)) is { } folder ? Path.Combine(folder, path) : path;
     }
 
     /// <summary>Below <paramref name="min"/> takes the fallback, above <paramref name="max"/> the cap (the limits' rule).</summary>

@@ -9,7 +9,7 @@ using Ashgate.Online.Town;
 namespace Ashgate.Online.Tests.Town;
 
 /// <summary>The town's dungeons: a settled start launches an instance, its ready report moves the leases, then the handoff; every way it fails.</summary>
-public class TownDungeonsTests
+public partial class TownDungeonsTests
 {
     private const int Countdown = 10;
     private const int Settle = 120;

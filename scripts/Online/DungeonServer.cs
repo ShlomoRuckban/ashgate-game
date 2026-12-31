@@ -45,6 +45,9 @@ public partial class DungeonServer : Node
     public const string StoppedLine = "Ashgate dungeon stopped";
     private const string Tag = "[dungeon]";
 
+    /// <summary>The line a dungeon prints when the town tells it a roster member's mute changed.</summary>
+    public static string MuteLine(Guid characterId, bool muted) => $"character {characterId} is {(muted ? "muted" : "unmuted")} by the town";
+
     // Once done, the link and the game connections get this long to flush and close before the process exits anyway.
     private const int FlushTicks = DungeonExit.DefaultFlushTicks;
 
@@ -65,6 +68,8 @@ public partial class DungeonServer : Node
     private readonly System.Diagnostics.Stopwatch _presenceWatch = new();
     private (int Port, long Instance, string Secret, string LinkHost, int LinkPort) _args;
     private readonly HashSet<int> _connected = [];
+    // Connections closed after their goodbye or refusal, until ENet reports them gone.
+    private readonly HashSet<int> _closing = [];
     private ForcedCloses? _forced;
     private readonly List<int> _dropped = [];
     private long _tick;
@@ -415,6 +420,7 @@ public partial class DungeonServer : Node
                 break;
             case MuteChanged mute:
                 _chat!.MuteChanged(mute.CharacterId, mute.Muted);
+                GD.Print($"{Tag} {MuteLine(mute.CharacterId, mute.Muted)}");
                 break;
             case PartyMemberLeft left:
                 _chat!.LeftParty(left.CharacterId);
@@ -536,6 +542,7 @@ public partial class DungeonServer : Node
     private void OnPeerConnected(long id)
     {
         _connected.Add((int)id);
+        _closing.Remove((int)id);
         _forced!.Forget((int)id);
         EnetTransport.KeepSendingAll(_peer!.GetPeer((int)id));
         EnetTransport.DropWhenSilent(_peer.GetPeer((int)id), Config!.DeadConnectionTimeoutMs);
@@ -553,6 +560,7 @@ public partial class DungeonServer : Node
     private void Forget(int id)
     {
         if (_connected.Contains(id)) return;
+        _closing.Remove(id);
         _forced!.Forget(id);
         _registry!.Remove(id);
         _players!.Leave(id, _tick);
@@ -560,6 +568,8 @@ public partial class DungeonServer : Node
 
     private void OnPacket(int id, byte[] packet, int channel, PacketDelivery delivery)
     {
+        // As in town: a closing connection the registry no longer holds sends expected packets until the close, not refusals to count.
+        if (_closing.Contains(id) && _registry!.StateOf(id) is null) return;
         var outcome = _registry!.Receive(id, packet, channel, delivery, _tick);
         Apply(id, outcome);
         if (outcome.Message is PlayerRequestMessage or ChatSendMessage or LeaveRunMessage || outcome.Message is PoseReportMessage { Input.Active: true })
@@ -765,7 +775,7 @@ public partial class DungeonServer : Node
 
     private void CloseLater(int id)
     {
-        if (_connected.Contains(id)) _peer!.GetPeer(id)?.PeerDisconnectLater();
+        if (_connected.Contains(id) && _closing.Add(id)) _peer!.GetPeer(id)?.PeerDisconnectLater();
     }
 
     /// <summary>As the town's: a peer told goodbye within the leaving timeout closes after the goodbye and is forced once that time passed.</summary>
@@ -782,6 +792,7 @@ public partial class DungeonServer : Node
 
     private void ForceCloseNow(int id)
     {
+        _closing.Remove(id);
         if (!_connected.Remove(id)) return;
         var enet = _peer!.GetPeer(id);
         _peer.DisconnectPeer(id, true);

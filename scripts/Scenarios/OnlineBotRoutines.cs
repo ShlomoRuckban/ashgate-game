@@ -195,6 +195,30 @@ public sealed class HoldBot : OnlineBotRoutine
 }
 
 /// <summary>
+/// Connects, reports <c>held</c> and stops reading (<see cref="ClientConnection.HoldForTest"/>: ENet acknowledges nothing), as a
+/// client whose process stalls, until its scenario signals <see cref="Release"/>; then reports <c>done</c>.
+/// </summary>
+public sealed class HoldSilentBot : OnlineBotRoutine
+{
+    public const string Release = "release";
+
+    public override string Name => "hold_silent";
+
+    public override void Build(ScenarioScript s)
+    {
+        Connect(s, 0);
+        s.At(1, _ =>
+            {
+                Client!.HoldForTest = true;
+                Report("held", "yes");
+            }, "stop reading")
+            .WaitUntil(1, $"the scenario's signal {Release}", _ => ScenarioRunner.HasSignal(Release), 90)
+            .At(2, _ => Report("done", Name), "report done")
+            .End(2);
+    }
+}
+
+/// <summary>
 /// Connects and floods the server with <see cref="PerFrame"/> unreliable probes a frame (600 a second, paced) until its scenario
 /// signals <see cref="Stop"/>; then waits past the server's packet window, pings once and reports whether the pong came back
 /// (the flood didn't cost it the connection), and leaves.

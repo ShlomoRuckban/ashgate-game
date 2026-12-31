@@ -281,6 +281,40 @@ public sealed class OnlineForcedCloseGoodbyeScenario : OnlineBotScenario
     }
 }
 
+/// <summary>
+/// As <see cref="OnlineForcedCloseGoodbyeScenario"/>, but the bot reads nothing, so it never acknowledges the goodbye: the server
+/// holds the close for the leaving timeout, then forces it (its force-closed line) and is left holding nothing.
+/// </summary>
+public sealed class OnlineForcedCloseGoodbyeSilentScenario : OnlineBotScenario
+{
+    // Well past the leaving timeout (120 ticks, 2 s) and well before the dead-connection timeout would drop the peer instead.
+    private const double ForcedWithinSeconds = 10;
+    private ServerProcess? _server;
+    private BotProcess? _bot;
+    private int _mark;
+
+    public override string Name => "online_forced_close_goodbye_silent";
+
+    public override void Build(ScenarioScript s)
+    {
+        StartServer(s, 0, p => _server = p);
+        StartBot(s, 1, "hold_silent", b => _bot = b, () => _server!.Port);
+        WaitForReport(s, 1, () => _bot!, "held");
+        s.At(2, _ => _mark = AskRoutine(_server!, $"goodbye_force_close {_bot!.Report("connected")} {nameof(Ashgate.Online.Protocol.DisconnectReason.Kicked)}"),
+                "send the held bot a goodbye and force-close it in the same tick")
+            .WaitUntil(2, "the server sent it", _ => RoutineReply(_server!, _mark, "goodbye_force_close") is { } reply
+                && (reply == "ok sent" ? true : throw new ScenarioFailure($"the routine answered {reply}")), NetSeconds)
+            .Check(3, "the close is held for the goodbye, not forced at once", _ => _server!.CountLinesWith(ForcedLine()) == 0)
+            .WaitUntil(3, "the server force-closed the bot after the leaving timeout", _ => _server!.CountLinesWith(ForcedLine()) == 1, ForcedWithinSeconds)
+            .WaitUntil(4, "the server holds nothing for the bot", RoutineBecomes(() => _server!, "leftovers", "ok 0 0 0"), ForcedWithinSeconds)
+            .At(5, _ => _bot!.Signal(HoldSilentBot.Release), "let the bot finish");
+        WaitForPass(s, 5, () => _bot!);
+        s.End(7);
+    }
+
+    private string ForcedLine() => $"peer {_bot!.Report("connected")} {Ashgate.Online.TownServer.ForceClosedLine}";
+}
+
 /// <summary>A bot whose transport closes without the disconnect signal (a socket error) ends its connection as lost.</summary>
 public sealed class OnlineBotTransportClosedScenario : OnlineBotScenario
 {

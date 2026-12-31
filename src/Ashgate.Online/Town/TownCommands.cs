@@ -24,11 +24,12 @@ public sealed record TownCommandAnswer(ConsoleResultMessage? Result, ItemStateMe
 /// <see cref="CommandRegistry"/> whose gate checks the role the join check took (<see cref="TownLease.Account"/>; a role changed
 /// on the backend applies from the next join). Each command names the lowest role allowed: Dev for the character edits
 /// (<c>give</c>, <c>level</c>, <c>exp</c>, <c>branch</c>, <c>learn</c>, <c>forget</c>, <c>enhance</c>), Admin for server control
-/// (<c>stop</c>); <c>help</c> needs a Moderator, so a Player has no command and its console doesn't open. A role this build
+/// (<c>stop</c>), Moderator for the Moderator tools (<c>kick</c>, <c>mute</c>, <c>unmute</c>, <c>logs</c>; <see cref="TownModeration"/>)
+/// and <c>help</c>, so a Player has no command and its console doesn't open. A role this build
 /// doesn't know is refused. Each player may send <see cref="ConsoleLimits.MaxPerSecond"/> lines a second; every line within
-/// that is logged with the caller, the line and the outcome. Lines past it, and lines from a connection with no character
-/// here, are refused without running: at most one is logged and answered per window, the rest are counted and named by the
-/// next line or by <see cref="Flush"/>. A changed character is sent its new state and saved through
+/// that is logged with the caller, the line and the outcome, except a line the role gate refuses: it is still answered, but
+/// logged as below. Lines past it, and lines from a connection with no character here, are refused without running: at most one
+/// is logged and answered per window, the rest are counted and named by the next line or by <see cref="Flush"/>. A changed character is sent its new state and saved through
 /// <see cref="TownRequests.Changed"/>. Driven from the server's main thread.
 /// </summary>
 public sealed class TownCommands
@@ -39,6 +40,7 @@ public sealed class TownCommands
     // Each player's line ticks in the last window; held with the player, so a left player's entry goes with it.
     private readonly ConditionalWeakTable<ServerPlayer, Queue<long>> _lineTicks = new();
     private TownLease? _calling;
+    private long _callingTick;
     private bool _refusedByGate;
     private (int, int, int, int, int, long, SkillStateMessage)? _before;
     private long? _throttledLineTick;
@@ -46,13 +48,15 @@ public sealed class TownCommands
 
     /// <param name="stop">Starts the server's clean stop with a reason (the Admin's <c>stop</c>); null: the command answers that it can't.</param>
     /// <param name="limits">The per-player line budget; null: the defaults.</param>
-    public TownCommands(TownJoins joins, TownRequests requests, Action<string>? log = null, Action<string>? stop = null, ConsoleLimits? limits = null)
+    /// <param name="moderation">The Moderator tools the Moderator commands run; null: they answer that this server has none.</param>
+    public TownCommands(TownJoins joins, TownRequests requests, Action<string>? log = null, Action<string>? stop = null, ConsoleLimits? limits = null,
+        TownModeration? moderation = null)
     {
         _joins = joins ?? throw new ArgumentNullException(nameof(joins));
         _requests = requests ?? throw new ArgumentNullException(nameof(requests));
         _log = log;
         Limits = (limits ?? new ConsoleLimits()).Sanitized();
-        Registry = CreateRegistry(() => _calling, stop);
+        Registry = CreateRegistry(() => _calling, stop, moderation, () => _callingTick);
         Registry.Gate = (caller, command, args) =>
         {
             var refusal = CommandRegistry.RoleGate(caller, command, args);
@@ -70,11 +74,14 @@ public sealed class TownCommands
     /// <summary>How many change-check snapshots the lines took (two per line that ran a command).</summary>
     public long StampsTaken { get; private set; }
 
-    /// <summary>Lines refused without running (over a player's budget, or from a connection with no character here).</summary>
+    /// <summary>Lines refused without running (over a player's budget, from a connection with no character here, or by the role gate).</summary>
     public long Throttled { get; private set; }
 
     /// <summary>The command names a town registers, sorted (what a release build ships; the check on its command list reads them).</summary>
-    public static IReadOnlyList<string> CommandNames() => CreateRegistry(() => null, null).Commands.Select(c => c.Name).ToList();
+    public static IReadOnlyList<string> CommandNames() => CreateRegistry(() => null, null, null, () => 0).Commands.Select(c => c.Name).ToList();
+
+    /// <summary>The log lines <c>logs</c> shows when no count is given.</summary>
+    public const int DefaultLogLines = 20;
 
     /// <summary>The console role of a backend role; null for a value this build doesn't know, which every command refuses.</summary>
     public static CommandRole? RoleOf(AccountRole role) => role switch
@@ -100,7 +107,8 @@ public sealed class TownCommands
     /// <summary>
     /// <paramref name="peerId"/>'s console line at server tick <paramref name="tick"/>, run against the character the connection
     /// plays online here with the role the town holds for it, whatever the client claims; a connection with no online character
-    /// is refused. A line within the player's budget is answered and logged; a refused line the throttled log only counts
+    /// is refused. A line within the player's budget is answered and logged, but a line the role gate refuses goes to the
+    /// throttled log (a forged client's flood can't fill the log); a line refused over the budget the throttled log only counts
     /// gets no answer.
     /// </summary>
     public TownCommandAnswer Handle(int peerId, ConsoleSendMessage message, long tick)
@@ -132,6 +140,7 @@ public sealed class TownCommands
         _refusedByGate = false;
         _before = null;
         _calling = lease;
+        _callingTick = tick;
         try
         {
             result = Registry.Execute(message.Line, caller);
@@ -144,7 +153,9 @@ public sealed class TownCommands
         if (_before is { } before && !Stamp(player).Equals(before) && player.Revision == revision) player.Changed();
         _before = null;
         var outcome = _refusedByGate ? "refused" : result.Ok ? "done" : "failed";
-        Log($"command from {who}: {LogText.Clean(message.Line, 200)} -> {outcome}: {LogText.Clean(result.Message, 200)}");
+        var line = $"command from {who}: {LogText.Clean(message.Line, 200)} -> {outcome}: {LogText.Clean(result.Message, 200)}";
+        if (_refusedByGate) Throttle(line, tick);
+        else Log(line);
 
         var answer = new ConsoleResultMessage(message.Sequence, result.Ok, ConsoleWire.Fit(result.Message));
         if (player.Revision == revision) return new TownCommandAnswer(answer, null, null, lease.PlayerId);
@@ -201,8 +212,50 @@ public sealed class TownCommands
     }
 
     private const string NoPlayer = "No character in town.";
+    private const string NoModeration = "This server has no Moderator tools.";
 
-    private static CommandRegistry CreateRegistry(Func<TownLease?> calling, Action<string>? stop)
+    private const string ActionsHeader = "Earlier moderation actions:";
+
+    /// <summary>
+    /// The newest of <paramref name="lines"/> that fit one answer, oldest first (<see cref="ConsoleWire.Fit"/> would cut the newest),
+    /// after the <paramref name="actions"/> older than every shown line: up to half the answer is kept for those.
+    /// </summary>
+    private static string LogsText(IReadOnlyList<LogLine> lines, IReadOnlyList<LogLine> actions)
+    {
+        if (lines.Count == 0) return "The log is empty.";
+        var budget = ConsoleWire.MaxTextBytes - 200;
+        var shown = Newest(lines, budget, out var used);
+        var oldest = shown.Count > 0 ? shown[0].Number : long.MaxValue;
+        // Some actions are older than every line that fits: make room for them.
+        if (actions.Any(a => a.Number < oldest))
+        {
+            shown = Newest(lines, budget - Math.Min(actions.Sum(Bytes), budget / 2), out used);
+            oldest = shown.Count > 0 ? shown[0].Number : long.MaxValue;
+        }
+        var earlier = Newest([.. actions.Where(a => a.Number < oldest)], budget - used, out _);
+        var header = shown.Count == lines.Count ? $"The log's last {shown.Count} lines:" : $"The log's last {shown.Count} lines (the {lines.Count - shown.Count} before them don't fit):";
+        IEnumerable<string> text = earlier.Count == 0 ? [] : earlier.Select(a => a.Text).Prepend(ActionsHeader);
+        return string.Join('\n', text.Append(header).Concat(shown.Select(l => l.Text)));
+
+        static int Bytes(LogLine line) => System.Text.Encoding.UTF8.GetByteCount(line.Text) + 1;
+
+        static List<LogLine> Newest(IReadOnlyList<LogLine> from, int budget, out int used)
+        {
+            var picked = new List<LogLine>();
+            used = 0;
+            for (var i = from.Count - 1; i >= 0; i--)
+            {
+                var bytes = Bytes(from[i]);
+                if (used + bytes > budget) break;
+                used += bytes;
+                picked.Add(from[i]);
+            }
+            picked.Reverse();
+            return picked;
+        }
+    }
+
+    private static CommandRegistry CreateRegistry(Func<TownLease?> calling, Action<string>? stop, TownModeration? moderation, Func<long> tick)
     {
         var registry = new CommandRegistry();
         ServerPlayer? Player() => calling()?.Player;
@@ -348,6 +401,42 @@ public sealed class TownCommands
             var kept = item!.Level != asked ? $" (kept to 0 to +{max})" : "";
             return CommandResult.Success($"Set {Describe(item)} to +{item.Level}{kept}.");
         }));
+
+        Guid CallerAccount() => calling()?.Account.AccountId ?? Guid.Empty;
+
+        registry.Register(new ConsoleCommand("kick", "<name> [note]",
+            "Disconnects a player in town or in a dungeon (saved first); the note goes to the server's log. They may join again.", args =>
+        {
+            if (args.Count < 1) throw new CommandArgException("Name the player.");
+            if (moderation is null) return CommandResult.Error(NoModeration);
+            return moderation.Kick(args.Caller, CallerAccount(), args[0], string.Join(' ', args.Values.Skip(1)), tick());
+        }, CommandRole.Moderator));
+
+        registry.Register(new ConsoleCommand("mute", "<name> [minutes]",
+            "Stops a player's chat lines and party invites, in town and in its dungeon: for that many minutes, or until the server restarts.", args =>
+        {
+            args.ExpectCount(1, 2);
+            if (moderation is null) return CommandResult.Error(NoModeration);
+            int? minutes = args.Count == 2 ? WholeNumber(args, 1) : null;
+            return moderation.Mute(args.Caller, CallerAccount(), args[0], minutes, tick());
+        }, CommandRole.Moderator));
+
+        registry.Register(new ConsoleCommand("unmute", "<name>", "Ends a player's mute.", args =>
+        {
+            args.ExpectCount(1);
+            if (moderation is null) return CommandResult.Error(NoModeration);
+            return moderation.Unmute(args.Caller, CallerAccount(), args[0], tick());
+        }, CommandRole.Moderator));
+
+        registry.Register(new ConsoleCommand("logs", "[count]",
+            $"Shows the server log's last lines (chat and commands), newest last, after the earlier moderation actions; default {DefaultLogLines}, at most {ServerLogFile.KeptLines}.", args =>
+        {
+            args.ExpectAtMost(1);
+            if (moderation?.Log is not { } log) return CommandResult.Error(NoModeration);
+            var count = args.Count == 1 ? WholeNumber(args, 0) : DefaultLogLines;
+            if (count < 1 || count > ServerLogFile.KeptLines) throw new CommandArgException($"Count must be from 1 to {ServerLogFile.KeptLines}.");
+            return CommandResult.Success(LogsText(log.LastLines(count), log.Actions));
+        }, CommandRole.Moderator));
 
         registry.Register(new ConsoleCommand("stop", "", "Stops the server cleanly: every character is saved first, as its quit command does.", args =>
         {

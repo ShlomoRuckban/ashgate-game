@@ -116,19 +116,30 @@ public class DungeonMotionTests
     [Fact]
     public void A_client_clock_running_one_and_a_half_times_fast_breaks_the_own_tick_rate_limit()
     {
-        var motion = Motion();
-        var bot = Walked(motion);
-        MotionResult? result = null;
-        var serverTicks = 0;
-        for (var i = 0; i < 600 && result is not { Outcome: MotionOutcome.Forced }; i++)
+        // Three own ticks every two server ticks, each moving a walk's step.
+        static (MotionResult? Result, int ServerTicks) Run(MotionBot bot)
         {
-            // Three own ticks every two server ticks, each moving a walk's step.
-            var advance = i % 3 == 2 ? 0 : 1;
-            serverTicks += advance;
-            result = bot.Step(0.1f, serverTicks: advance);
+            MotionResult? result = null;
+            var serverTicks = 0;
+            for (var i = 0; i < 600 && result is not { Outcome: MotionOutcome.Forced }; i++)
+            {
+                var advance = i % 3 == 2 ? 0 : 1;
+                serverTicks += advance;
+                result = bot.Step(0.1f, serverTicks: advance);
+            }
+            return (result, serverTicks);
         }
-        Assert.Equal(MotionLimit.OwnTickRate, result!.Broken);
-        // The 60-tick bank drains by 0.45 a server tick: about 133 server ticks (the arithmetic of the defaults).
+
+        // Once it leads the server by more than the tolerance, its own ticks repeat sooner than a slew may hold them.
+        var (fast, _) = Run(Walked(Motion()));
+        Assert.Equal(MotionLimit.OwnTickRate, fast!.Broken);
+
+        // With room to lead, the 60-tick bank drains by 0.45 a server tick: about 133 server ticks (the arithmetic of the defaults).
+        var roomy = new MotionBot(new DungeonMotion(Tuning with { OwnTickToleranceTicks = 60 }, Dodge, _ => null, _log.Add));
+        roomy.Join();
+        for (var i = 0; i < 60; i++) roomy.Step(0.1f);
+        var (drained, serverTicks) = Run(roomy);
+        Assert.Equal(MotionLimit.OwnTickRate, drained!.Broken);
         Assert.InRange(serverTicks, 110, 160);
     }
 
@@ -621,5 +632,177 @@ public class DungeonMotionTests
         Assert.Equal(0, motion.BreaksOf(bot.Id));
         // The client reports the airborne dodge as a dodge, so its invulnerable ticks stay in the history.
         Assert.NotNull(motion.HistoryOf(bot.Id)!.At(airborneInvulnerableTick!.Value)?.DodgeStartTick);
+    }
+
+    [Fact]
+    public void Forced_state_does_not_reset_spacing()
+    {
+        // An attack, a break 2 ticks later, the acknowledgement, and another attack 4 own ticks after the first.
+        var motion = Motion(id => id == "a" ? new ActionTiming(30, 30) : null);
+        var bot = Walked(motion);
+        motion.SetRoundTrip(bot.Id, 1);
+        Assert.Single(bot.Step(0, MotorKind.Attack, start: StartKind.Attack, actionId: "a").Starts);
+        var forced = bot.Step(9f, ticks: 2);
+        Assert.Equal(MotionOutcome.Forced, forced.Outcome);
+        bot.Apply(forced.Forced!);
+        Assert.Equal(MotionOutcome.Taken, bot.Step(0).Outcome);
+        var again = bot.Step(0, MotorKind.Attack, start: StartKind.Attack, actionId: "a");
+        // Refused, not a second break: an honest attack right after a correction isn't forced again.
+        Assert.Equal(MotionOutcome.Taken, again.Outcome);
+        Assert.Empty(again.Starts);
+        Assert.Single(again.RefusedStarts);
+        Assert.Equal(1, motion.BreaksOf(bot.Id));
+        // Once the old spacing has passed, a start is taken again.
+        Assert.Single(bot.Step(0, MotorKind.Attack, ticks: 30, start: StartKind.Attack, actionId: "a").Starts);
+
+        // The same with dodges: the second start comes 5 own ticks after the first.
+        var dodging = Walked(Motion());
+        dodging.Step(0, presses: [CommandKind.Dodge]);
+        Assert.Single(dodging.Step(0, MotorKind.Dodge, start: StartKind.Dodge).Starts);
+        var broke = dodging.Step(9f, ticks: 2);
+        Assert.Equal(MotionOutcome.Forced, broke.Outcome);
+        dodging.Apply(broke.Forced!);
+        dodging.Step(0);
+        dodging.Step(0, presses: [CommandKind.Dodge]);
+        // Only the start is judged here: the report stays in the walk.
+        var second = dodging.Step(0, start: StartKind.Dodge);
+        Assert.Empty(second.Starts);
+        Assert.Single(second.RefusedStarts);
+        Assert.Equal(MotionOutcome.Taken, second.Outcome);
+    }
+
+    [Theory]
+    [InlineData(24)]
+    [InlineData(30)]
+    public void Starts_held_back_by_a_stall_over_the_cap_keep_their_spacing(int stall)
+    {
+        // Attacks every 12 own ticks (their spacing), held back by the stall and delivered in one server tick.
+        var motion = Motion(id => id == "a" ? new ActionTiming(12, 12) : null);
+        var bot = Walked(motion);
+        var held = new List<PlayerReportMessage>();
+        for (var i = 1; i <= stall; i++)
+            held.Add(i % 12 == 1 ? bot.Build(0, MotorKind.Attack, start: StartKind.Attack, actionId: "a") : bot.Build(0, MotorKind.Attack));
+        foreach (var report in held) Assert.Equal(MotionOutcome.Taken, bot.Send(report).Outcome);
+        Assert.Equal(0, motion.BreaksOf(bot.Id));
+    }
+
+    [Fact]
+    public void Stall_30_with_chain_and_dodge_gets_no_forced_state()
+    {
+        var motion = Motion(id => id == "a" ? new ActionTiming(12, 12) : null);
+        var bot = Walked(motion);
+        var held = new List<PlayerReportMessage>();
+        // A dodge on +2 and +26 (each after its press), all 30 reports delivered in one server tick.
+        for (var i = 1; i <= 30; i++)
+        {
+            held.Add(i switch
+            {
+                1 or 25 => bot.Build(0, i == 1 ? MotorKind.Walk : MotorKind.Dodge, presses: [CommandKind.Dodge]),
+                2 or 26 => bot.Build(0, MotorKind.Dodge, start: StartKind.Dodge),
+                _ => bot.Build(0, MotorKind.Dodge),
+            });
+        }
+        foreach (var report in held) Assert.Equal(MotionOutcome.Taken, bot.Send(report).Outcome);
+        Assert.Equal(0, motion.BreaksOf(bot.Id));
+
+        // Then, after the dodge, an attack chain at its spacing behind another 30-tick stall.
+        for (var i = 0; i < 30; i++) Assert.Equal(MotionOutcome.Taken, bot.Step(0).Outcome);
+        held.Clear();
+        for (var i = 1; i <= 30; i++)
+            held.Add(i % 12 == 1 ? bot.Build(0, MotorKind.Attack, start: StartKind.Attack, actionId: "a") : bot.Build(0, MotorKind.Attack));
+        foreach (var report in held) Assert.Equal(MotionOutcome.Taken, bot.Send(report).Outcome);
+        Assert.Equal(0, motion.BreaksOf(bot.Id));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(30)]
+    public void Starts_claiming_far_past_ticks_still_bunch_on_the_clamp(int stall)
+    {
+        // Starts 12 own ticks apart as sent but far older than the cap and any stall's credit: judged together, so too soon.
+        var motion = Motion(id => id == "a" ? new ActionTiming(12, 12) : null);
+        var bot = Walked(motion);
+        for (var i = 0; i < stall; i++) bot.Build(0);
+        var report = bot.Build(0, MotorKind.Attack);
+        var past = report.OwnTick - 1000;
+        report = report with
+        {
+            Starts = new ValueList<ReportedStart>([new ReportedStart(past, StartKind.Attack, "a"), new ReportedStart(past + 12, StartKind.Attack, "a")]),
+        };
+        var result = bot.Send(report);
+        Assert.Equal(MotionLimit.AttackTooSoon, result.Broken);
+        Assert.Empty(result.Starts);
+    }
+
+    [Fact]
+    public void Repeated_own_tick_burst_is_bounded()
+    {
+        var motion = Motion();
+        var bot = Walked(motion);
+        var startX = motion.PoseOf(bot.Id)!.Value.X;
+        // A sprint step, then 29 sprint reports repeating its own tick in the same server tick, a sprint tick's 0.25 m each: the
+        // step and one repeat are taken.
+        for (var i = 0; i < 30; i++) bot.Step(0.25f, MotorKind.Sprint, ticks: i == 0 ? 1 : 0, serverTicks: i == 0 ? 1 : 0);
+        var moved = motion.PoseOf(bot.Id)!.Value.X - startX;
+        Assert.InRange(moved, 0, Distance(Tuning.SprintSpeedCap * Tuning.SpeedSlack, 2) + Tuning.SlackDistance);
+        Assert.True(motion.BreaksOf(bot.Id) > 0);
+    }
+
+    [Fact]
+    public void An_own_tick_repeated_once_per_slew_interval_is_judged_over_one_tick()
+    {
+        var motion = Motion();
+        var bot = Walked(motion);
+        // The client's slew holds its own tick at most once per interval: a walk tick each time, never forced.
+        for (var i = 0; i < 20; i++)
+        {
+            Assert.Equal(MotionOutcome.Taken, bot.Step(0.1f, ticks: 0, serverTicks: 1).Outcome);
+            // The next tick moves 2 to catch up with the server, as the slew forward does.
+            for (var k = 0; k < Tuning.ClockSlewIntervalTicks - 1; k++) Assert.Equal(MotionOutcome.Taken, bot.Step(0.1f, ticks: k == 0 ? 2 : 1, serverTicks: 1).Outcome);
+        }
+        Assert.Equal(0, motion.BreaksOf(bot.Id));
+        // A second hold sooner is judged over no tick.
+        Assert.Equal(MotionOutcome.Taken, bot.Step(0.1f, ticks: 0, serverTicks: 1).Outcome);
+        Assert.Equal(MotionLimit.OwnTickRate, bot.Step(0.1f, ticks: 0, serverTicks: 1).Broken);
+    }
+
+    [Fact]
+    public void Attack_start_inside_dodge_is_forced()
+    {
+        var motion = Motion(id => id == "a" ? new ActionTiming(20, 30) : null);
+        var bot = Walked(motion);
+        bot.Step(0, presses: [CommandKind.Dodge]);
+        Assert.Single(bot.Step(0, MotorKind.Dodge, start: StartKind.Dodge).Starts);
+        for (var i = 0; i < 3; i++) bot.Step(0, MotorKind.Dodge);
+        var attack = bot.Step(0, MotorKind.Dodge, start: StartKind.Attack, actionId: "a");
+        Assert.Equal(MotionLimit.AttackTooSoon, attack.Broken);
+        Assert.Empty(attack.Starts);
+
+        // A skill without a run is the same.
+        var skill = Walked(Motion(id => id == "slash" ? new ActionTiming(20, 30, 3) : null));
+        skill.Step(0, presses: [CommandKind.Dodge]);
+        skill.Step(0, MotorKind.Dodge, start: StartKind.Dodge);
+        Assert.Equal(MotionLimit.AttackTooSoon, skill.Step(0, MotorKind.Dodge, ticks: 4, start: StartKind.Skill, actionId: "slash").Broken);
+
+        // Once the dodge has ended, an attack is taken.
+        var after = Walked(Motion(id => id == "a" ? new ActionTiming(20, 30) : null));
+        after.Step(0, presses: [CommandKind.Dodge]);
+        after.Step(0, MotorKind.Dodge, start: StartKind.Dodge);
+        Assert.Single(after.Step(0, MotorKind.Attack, ticks: Dodge.TotalTicks - Tuning.DodgeSlackTicks, start: StartKind.Attack, actionId: "a").Starts);
+    }
+
+    [Fact]
+    public void Shield_charge_start_out_of_a_dodge_is_taken()
+    {
+        // The movement skill's long press cuts the dodge short (CharacterMotor.TryLongPress from the dodge).
+        var motion = Motion(Charge);
+        var bot = Walked(motion);
+        bot.Step(0, presses: [CommandKind.Dodge]);
+        bot.Step(0, MotorKind.Dodge, start: StartKind.Dodge);
+        for (var i = 0; i < 3; i++) bot.Step(0, MotorKind.Dodge);
+        var charge = bot.Step(Distance(Tuning.ChargeRunSpeedCap, 1), MotorKind.ChargeRun, start: StartKind.Skill, actionId: "charge");
+        Assert.Equal(MotionOutcome.Taken, charge.Outcome);
+        Assert.Single(charge.Starts);
+        Assert.Equal(0, motion.BreaksOf(bot.Id));
     }
 }

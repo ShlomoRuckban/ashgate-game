@@ -259,7 +259,8 @@ public class ForcedStateTests
     [Fact]
     public void A_forced_state_keeps_the_clock_bank()
     {
-        var motion = Motion();
+        // Room to lead the server, so the bank, not a repeated own tick, is what a fast clock runs into.
+        var motion = new DungeonMotion(Tuning with { OwnTickToleranceTicks = 60 }, new DodgeTuning(), _ => null, _log.Add);
         var bot = new MotionBot(motion);
         bot.Join();
         for (var i = 0; i < 60; i++) bot.Step(0.1f);

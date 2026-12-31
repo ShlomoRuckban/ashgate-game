@@ -31,7 +31,10 @@ public enum MotionLimit
 {
     None,
 
-    /// <summary>Its own tick moved further than the server's time allows (<see cref="MotionTuning.ClockRateLimit"/>).</summary>
+    /// <summary>
+    /// Its own tick moved further than the server's time allows (<see cref="MotionTuning.ClockRateLimit"/>), or a report that moved
+    /// repeated its own tick sooner than the client's slew may hold it (<see cref="MotionTuning.ClockSlewIntervalTicks"/>).
+    /// </summary>
     OwnTickRate,
 
     /// <summary>It moved further than <see cref="MotionTuning.TeleportDistance"/> in one report.</summary>
@@ -110,7 +113,9 @@ public sealed record MotionStep(IReadOnlyList<MotionSend> Sends, IReadOnlyList<l
 /// teleport distance, its motor state's speed cap over its own ticks, the dodge's data (length, spacing, a press before each
 /// start) and the attack spacing; a report that breaks one isn't taken, and the owner is moved back to the server's pose with a
 /// forced state and a log line. Every tick a report carries (its own, its frames', its starts') is judged and kept after the
-/// clamp, so it is never after the server's. Accepted reports go into the player's <see cref="ReportHistory"/>.
+/// clamp, so it is never after the server's; the gaps between ticks (own-tick rate, start spacing) are judged at ticks that may lead by
+/// the clock's tolerance and reach back by a stall's credit. A limit break's forced state keeps the start spacing.
+/// Accepted reports go into the player's <see cref="ReportHistory"/>.
 /// A raised cap needs a taken start (an attack's, launch's or hover's one the lookup knows, within its action's duration) and
 /// holds only until the start's movement budget (the dodge's or the action's data's metres times <see cref="MotionTuning.SpeedSlack"/>)
 /// is used; a charge run's is held while its reports stay in it. The last report's speed covers at most a report's first tick, a speed
@@ -138,6 +143,20 @@ public sealed class DungeonMotion
         public bool RunSeen;
     }
 
+    /// <summary>
+    /// The spacing ticks of the last taken dodge start and attack or skill start, and that action's spacing. A forced state ends
+    /// the actions but keeps these after a limit break, marked carried: a start inside a carried spacing is refused instead of
+    /// breaking a limit. A move by the server (<see cref="Force"/>) clears them.
+    /// </summary>
+    private struct Spacing
+    {
+        public long? Dodge;
+        public bool DodgeCarried;
+        public long? Action;
+        public int ActionSpacing;
+        public bool ActionCarried;
+    }
+
     private sealed class Player(long id, PresencePose pose, MotionTuning tuning)
     {
         public long Id { get; } = id;
@@ -145,8 +164,19 @@ public sealed class DungeonMotion
         public MotorKind Motor { get; set; } = MotorKind.Walk;
         public uint LastSequence { get; set; }
 
-        /// <summary>The own tick of the last report taken; null before the first, and again after a forced state or a join.</summary>
+        /// <summary>
+        /// The own tick the last report taken was judged at (<see cref="DungeonMotion.Judged"/>), never going back; null before the first, and
+        /// again after a forced state or a join.
+        /// </summary>
         public long? LastOwnTick { get; set; }
+
+        /// <summary>The judged own tick of the last report allowed to repeat an own tick over one tick.</summary>
+        public long? LastRepeatTick { get; set; }
+
+        /// <summary>The server tick of the last report that arrived, and the stall credit given at <see cref="StallCreditTick"/>.</summary>
+        public long LastArrivalTick { get; set; }
+        public long StallCredit { get; set; }
+        public long StallCreditTick { get; set; }
 
         /// <summary>The send tick of the forced state the next accepted report acknowledges (it is judged from then); null otherwise.</summary>
         public long? JudgeFromServerTick { get; set; }
@@ -182,6 +212,7 @@ public sealed class DungeonMotion
         public List<long> DodgePresses { get; } = [];
         public long? GuardPressTick { get; set; }
         public Actions Act;
+        public Spacing Space;
 
         /// <summary>The newest start tick seen per kind, as sent (a start is judged once, taken or not).</summary>
         public Dictionary<StartKind, long> LastStartTick { get; } = [];
@@ -259,6 +290,9 @@ public sealed class DungeonMotion
         p.LastServerTick = serverTick;
         p.LastFrameTick = long.MinValue;
         p.LastStartTick.Clear();
+        p.LastArrivalTick = serverTick;
+        p.StallCredit = 0;
+        p.Space = default;
         EndActions(p);
         return p.Forced.Welcomed(serverTick);
     }
@@ -283,7 +317,8 @@ public sealed class DungeonMotion
     {
         if (!_players.TryGetValue(playerId, out var p)) return null;
         p.Pose = pose;
-        var message = SendForced(p, serverTick);
+        // The player broke nothing: its next starts aren't held to the spacing of the actions the move ended.
+        var message = SendForced(p, serverTick, keepSpacing: false);
         _log($"player {p.Id} moved by the server ({reason}); forced state {message.Id}");
         return message;
     }
@@ -302,6 +337,7 @@ public sealed class DungeonMotion
     public MotionResult Report(long playerId, PlayerReportMessage report, long serverTick)
     {
         if (!_players.TryGetValue(playerId, out var p)) return MotionResult.Of(MotionOutcome.NotHere);
+        var credit = StallCreditOf(p, serverTick);
         var applied = p.Forced.Check(report.AppliedForcedId);
         if (applied == AppliedIdCheck.Refused)
         {
@@ -353,25 +389,38 @@ public sealed class DungeonMotion
         var refusedStarts = new List<ReportedStart>();
         var broken = MotionLimit.None;
         var act = p.Act;
+        var space = p.Space;
         var startRise = 0f;
         foreach (var sent in report.Starts)
         {
             if (p.LastStartTick.TryGetValue(sent.Kind, out var last) && sent.OwnTick <= last) continue;
             var start = sent with { OwnTick = Clamp(sent.OwnTick, serverTick) };
             if (p.Forced.Refuses(start.OwnTick)) { refusedStarts.Add(start); continue; }
+            var at = Judged(sent.OwnTick, serverTick, credit);
+            var inDodge = space.Dodge is { } dodgeAt && at - dodgeAt < _dodge.TotalTicks - _tuning.DodgeSlackTicks;
             if (start.Kind == StartKind.Dodge)
             {
                 if (!HasDodgePress(p, dodgePresses, start.OwnTick)) broken = MotionLimit.DodgeWithoutPress;
-                else if (act.DodgeStart is { } previous && start.OwnTick - previous < _dodge.TotalTicks - _tuning.DodgeSlackTicks) broken = MotionLimit.DodgeTooSoon;
+                else if (inDodge && space.DodgeCarried) { refusedStarts.Add(start); continue; }
+                else if (inDodge) broken = MotionLimit.DodgeTooSoon;
                 act.DodgeStart = start.OwnTick;
                 act.DodgeBudget = _dodge.Distance * _tuning.SpeedSlack;
                 act.DodgeY = p.Pose.Y;
+                space.Dodge = at;
+                space.DodgeCarried = false;
             }
             else
             {
-                var spacing = act.Timing?.SpacingTicks ?? _tuning.MinAttackSpacingTicks;
-                if (act.Start is { } previous && start.OwnTick - previous < spacing - _tuning.AttackSlackTicks) broken = MotionLimit.AttackTooSoon;
                 var timing = _actions(start.ActionId);
+                var tooSoon = space.Action is { } previous && at - previous < space.ActionSpacing - _tuning.AttackSlackTicks;
+                // Only the movement skill's long press (a run) starts out of a dodge (CharacterMotor: CanAttack needs the ground).
+                var outOfDodge = inDodge && !space.DodgeCarried
+                    && !(start.Kind == StartKind.Skill && timing is { } run && (run.Motors & ActionMotors.ChargeRun) != 0);
+                if (outOfDodge || (tooSoon && !space.ActionCarried)) broken = MotionLimit.AttackTooSoon;
+                else if (tooSoon) { refusedStarts.Add(start); continue; }
+                space.Action = at;
+                space.ActionSpacing = timing?.SpacingTicks ?? _tuning.MinAttackSpacingTicks;
+                space.ActionCarried = false;
                 act.Start = start.OwnTick;
                 act.Kind = start.Kind;
                 act.Timing = timing;
@@ -387,14 +436,25 @@ public sealed class DungeonMotion
         foreach (var sent in report.Starts)
             if (!p.LastStartTick.TryGetValue(sent.Kind, out var last) || sent.OwnTick > last) p.LastStartTick[sent.Kind] = sent.OwnTick;
 
-        // Own ticks the move is judged over: at least 1 (an own tick may repeat while the client slews), at most what the bank
-        // of server time allows. A join gets a fixed span; the acknowledging report the ticks since the forced state went out.
+        // Own ticks the move is judged over, at most what the bank of server time allows. A repeated own tick gets 1 at most once
+        // per slew interval of own ticks (the client's slew hold), else none. A join gets a fixed span; the acknowledging report the
+        // ticks since the forced state went out.
+        var judgeTick = Judged(report.OwnTick, serverTick, credit);
+        long? repeatAt = null;
+        var repeatRefused = false;
         int ticks;
         double bank;
         if (p.LastOwnTick is { } lastOwn)
         {
             bank = Refill(p, serverTick);
-            var judged = Math.Max(tick - lastOwn, 1);
+            long judged = judgeTick - lastOwn;
+            if (judged <= 0)
+            {
+                var allowed = p.LastRepeatTick is not { } lastRepeat || judgeTick - lastRepeat >= _tuning.ClockSlewIntervalTicks - 1;
+                judged = allowed ? 1 : 0;
+                repeatRefused = !allowed;
+                if (allowed) repeatAt = judgeTick;
+            }
             if (judged > bank && broken == MotionLimit.None) broken = MotionLimit.OwnTickRate;
             ticks = (int)Math.Min(judged, Math.Floor(bank));
             bank -= ticks;
@@ -436,7 +496,7 @@ public sealed class DungeonMotion
         if (broken == MotionLimit.None)
         {
             if (move.Teleport) broken = MotionLimit.Teleport;
-            else if (move.Broken) broken = MotionLimit.Speed;
+            else if (move.Broken) broken = repeatRefused ? MotionLimit.OwnTickRate : MotionLimit.Speed;
             else if (report.Motor == MotorKind.Dodge)
             {
                 if (act.DodgeStart is not { } s) broken = MotionLimit.DodgeWithoutStart;
@@ -450,7 +510,7 @@ public sealed class DungeonMotion
         if (broken != MotionLimit.None)
         {
             p.Breaks++;
-            var forced = SendForced(p, serverTick);
+            var forced = SendForced(p, serverTick, keepSpacing: true);
             LogBreak(p, broken, move, serverTick, forced.Id);
             return new MotionResult(MotionOutcome.Forced, broken, forced, [], refusedStarts, [], refusedPresses, own, view);
         }
@@ -465,6 +525,8 @@ public sealed class DungeonMotion
         if (report.Motor == MotorKind.ChargeRun && act.RunArmed) act.RunSeen = true;
         else if (act.RunSeen) act.RunArmed = act.RunSeen = false;
         p.Act = act;
+        p.Space = space;
+        if (repeatAt is not null) p.LastRepeatTick = repeatAt;
         // An action's budget holds all of its movement, so only a speed outside one falls as the motor eases it.
         var still = Math.Max(StateCap(report.Motor, tick, act, 1), CarriedAt(p, tick, report.Pose.Y));
         if (!budgeted) still = Math.Max(still, FallingAt(p, tick));
@@ -476,7 +538,7 @@ public sealed class DungeonMotion
         p.Grounded = grounded;
         p.Pose = report.Pose;
         p.Motor = report.Motor;
-        p.LastOwnTick = tick;
+        p.LastOwnTick = Math.Max(judgeTick, p.LastOwnTick ?? long.MinValue);
         p.JudgeFromServerTick = null;
         p.LastServerTick = serverTick;
         p.ClockBank = bank;
@@ -508,13 +570,15 @@ public sealed class DungeonMotion
         return new MotionStep(sends ?? [], drops ?? []);
     }
 
-    private ForcedStateMessage SendForced(Player p, long serverTick)
+    private ForcedStateMessage SendForced(Player p, long serverTick, bool keepSpacing)
     {
         var message = p.Forced.Force(p.Pose, serverTick, p.RoundTripTicks);
         // Its next accepted report is the acknowledging one, from the forced pose: judged over the ticks since this one went out.
         p.LastOwnTick = null;
         p.JudgeFromServerTick = serverTick;
         EndActions(p);
+        if (keepSpacing) p.Space.DodgeCarried = p.Space.ActionCarried = true;
+        else p.Space = default;
         return message;
     }
 
@@ -530,6 +594,32 @@ public sealed class DungeonMotion
         p.Grounded = true;
         p.RiseBudget = JumpBudget;
         p.Act = default;
+    }
+
+    /// <summary>
+    /// A tick as the gaps between ticks (own-tick rate, start spacing) are judged: as sent, at most the clock's tolerance ahead of the
+    /// server and the view-lag cap plus a stall's credit behind. Starts and reports held back together keep their gaps, while far-past
+    /// or far-ahead claims still bunch at the ends.
+    /// </summary>
+    private long Judged(long tick, long serverTick, long credit) =>
+        Math.Clamp(tick, serverTick - _tuning.ViewLagCapTicks - credit, serverTick + _tuning.OwnTickToleranceTicks);
+
+    /// <summary>
+    /// The stall credit on this report's arrival: after a silence longer than the view-lag cap, the silence past the cap (at most
+    /// <see cref="MotionTuning.ClockBankTicks"/>), going down by the server ticks since it was given.
+    /// </summary>
+    private long StallCreditOf(Player p, long serverTick)
+    {
+        var silence = serverTick - p.LastArrivalTick;
+        p.LastArrivalTick = Math.Max(p.LastArrivalTick, serverTick);
+        var credit = Math.Max(p.StallCredit - Math.Max(serverTick - p.StallCreditTick, 0), 0);
+        if (silence - _tuning.ViewLagCapTicks > credit)
+        {
+            credit = Math.Min(silence - _tuning.ViewLagCapTicks, _tuning.ClockBankTicks);
+            p.StallCredit = credit;
+            p.StallCreditTick = serverTick;
+        }
+        return credit;
     }
 
     private float JumpBudget => _tuning.JumpRise * _tuning.SpeedSlack;

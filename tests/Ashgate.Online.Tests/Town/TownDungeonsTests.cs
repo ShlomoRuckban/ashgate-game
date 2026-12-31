@@ -59,7 +59,7 @@ public partial class TownDungeonsTests
             Town.Run();
             Registry = new PartyRegistry(new PartyLimits { ReadyCheckCooldownTicks = 1, StartCountdownTicks = Countdown, StartSettleTicks = Settle });
             Parties = new TownParties(Town.Joins, Registry, log: Log.Add);
-            Dungeons = new TownDungeons(Town.Joins, Parties, Launcher, limits ?? new InstanceLimits { StartTimeoutTicks = StartTimeout }, new StoreLinkServer(Town.Store),
+            Dungeons = new TownDungeons(Town.Joins, Parties, Launcher, limits ?? new InstanceLimits { StartTimeoutTicks = StartTimeout }, StoreLink = new StoreLinkServer(Town.Store),
                 "", Log.Add, new SeededSecrets(), Errors.Add, ranges);
             foreach (var joined in Town.Events.OfType<PlayerJoined>()) Parties.Joined(joined.Lease, joined.Resumed, Town.Tick);
             _observed = Town.Events.Count;
@@ -101,6 +101,8 @@ public partial class TownDungeonsTests
         public TownParties Parties { get; }
 
         public TownDungeons Dungeons { get; }
+
+        public StoreLinkServer StoreLink { get; }
 
         public Launcher Launcher { get; } = new();
 
@@ -1871,14 +1873,11 @@ public partial class TownDungeonsTests
         w.Step(20);
         Assert.DoesNotContain(w.Town.Events.Skip(from), e => e is JoinRefused or PlayerJoined);
 
+        Assert.Equal(1, w.StoreLink.InFlight(hero));
         w.Town.Store.ReleaseHeld();
-        var watch = System.Diagnostics.Stopwatch.StartNew();
-        while (w.Town.Events.Skip(from).All(e => e is not PlayerJoined { PeerId: 9 }) && watch.ElapsedMilliseconds < 5000)
-        {
-            Thread.Sleep(1);
-            w.Step();
-        }
-        Assert.Contains(w.Town.Events.Skip(from), e => e is PlayerJoined { PeerId: 9 });
+        // The write ends on a store thread: wait for it without ticking the town, so the join's route wait can't run out first.
+        Assert.True(SpinWait.SpinUntil(() => w.StoreLink.InFlight(hero) == 0, 5000), "the held write never ended");
+        w.StepUntil(() => w.Town.Events.Skip(from).Any(e => e is PlayerJoined { PeerId: 9 }), 20);
 
         var log = w.Town.Store.Log.Where(e => e.Id == hero).ToList();
         var written = log.FindIndex(e => e is { Call: StoreCall.SetProgress, Stored: true });

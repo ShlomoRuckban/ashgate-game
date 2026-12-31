@@ -77,13 +77,16 @@ public sealed class ForcedStates
 
     /// <summary>
     /// A new forced state to <paramref name="pose"/> sent on <paramref name="serverTick"/>, cancelling the client's actions of the
-    /// last <paramref name="roundTripTicks"/> (at most the view-lag cap).
+    /// last <paramref name="roundTripTicks"/> (at most the view-lag cap), or from <paramref name="cancelFrom"/> when that is earlier
+    /// (a hit's tick; never before the cap). <paramref name="reaction"/> is the hit reaction the player is in, if any.
     /// </summary>
-    public ForcedStateMessage Force(PresencePose pose, long serverTick, int roundTripTicks)
+    public ForcedStateMessage Force(PresencePose pose, long serverTick, int roundTripTicks, long? cancelFrom = null, ReactionState? reaction = null)
     {
         LatestId++;
         var window = Math.Clamp(roundTripTicks, 0, _tuning.ViewLagCapTicks);
-        Latest = new ForcedStateMessage(LatestId, Math.Max(serverTick, 0), Math.Max(serverTick - window, 0), pose);
+        var cancel = serverTick - window;
+        if (cancelFrom is { } from) cancel = Math.Clamp(from, serverTick - _tuning.ViewLagCapTicks, cancel);
+        Latest = new ForcedStateMessage(LatestId, Math.Max(serverTick, 0), Math.Clamp(cancel, 0, Math.Max(serverTick, 0)), pose, reaction);
         Pending = true;
         AcknowledgedTick = null;
         Resends = 0;

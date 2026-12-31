@@ -13,6 +13,19 @@ public class ForcedStateTests
 
     private DungeonMotion Motion() => new(Tuning, new DodgeTuning(), _ => null, _log.Add);
 
+    [Fact]
+    public void A_hits_cancel_tick_takes_back_from_the_hit_when_earlier_than_the_round_trip_but_never_past_the_cap()
+    {
+        var forced = new ForcedStates(Tuning);
+        var pose = MotionBot.Pose(0);
+        Assert.Equal(94, forced.Force(pose, 100, 6).CancelFromTick);
+        Assert.Equal(94, forced.Force(pose, 100, 6, cancelFrom: 98).CancelFromTick);
+        Assert.Equal(90, forced.Force(pose, 100, 6, cancelFrom: 90).CancelFromTick);
+        Assert.Equal(100 - Tuning.ViewLagCapTicks, forced.Force(pose, 100, 6, cancelFrom: 10).CancelFromTick);
+        var reaction = new ReactionState(ReactionKind.Flinch, 95, 0, 1, 0, 1, 8, 20);
+        Assert.Equal(reaction, forced.Force(pose, 100, 6, reaction: reaction).Reaction);
+    }
+
     /// <summary>
     /// A bot with a 6-tick round trip that walked a second, then broke the speed cap once: forced state 1 is out, unacknowledged.
     /// </summary>

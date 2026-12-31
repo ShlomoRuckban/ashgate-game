@@ -23,6 +23,9 @@ public sealed class FreshPressBudget
     private long? _lastFrameTick;
     private bool _lastFrameHeld;
 
+    // Own ticks of the fresh Q presses taken, oldest first, pruned with the held spans.
+    private readonly List<long> _fresh = [];
+
     /// <param name="guard">Sanitized here: its <see cref="GuardTuning.FreshPressTicks"/> sizes the budget.</param>
     public FreshPressBudget(GuardTuning guard)
     {
@@ -34,6 +37,17 @@ public sealed class FreshPressBudget
 
     /// <summary>The own tick of the latest fresh Q press taken (<see cref="Frame"/>), or null.</summary>
     public long? LastFreshPressTick { get; private set; }
+
+    /// <summary>
+    /// The own tick of the latest fresh Q press at or before own tick <paramref name="tick"/>, or null: a held hit judged at a tick
+    /// on the player's own timeline reads the press the player had made by then, not one it made later.
+    /// </summary>
+    public long? FreshPressAtOrBefore(long tick)
+    {
+        for (var i = _fresh.Count - 1; i >= 0; i--)
+            if (_fresh[i] <= tick) return _fresh[i];
+        return null;
+    }
 
     /// <summary>
     /// One input frame at own tick <paramref name="tick"/>: Q held, or pressed on it. Returns true for a fresh Q press. A frame older
@@ -48,7 +62,11 @@ public sealed class FreshPressBudget
         if (held) Hold(tick, tick);
         _lastFrameHeld = _lastFrameTick == tick ? _lastFrameHeld || held : held;
         _lastFrameTick = tick;
-        if (fresh) LastFreshPressTick = tick;
+        if (fresh)
+        {
+            LastFreshPressTick = tick;
+            _fresh.Add(tick);
+        }
         Prune(tick);
         return fresh;
     }
@@ -85,6 +103,7 @@ public sealed class FreshPressBudget
         _lastFrameTick = null;
         _lastFrameHeld = false;
         LastFreshPressTick = null;
+        _fresh.Clear();
     }
 
     // Released for the fresh-press ticks ending at `end`.
@@ -114,5 +133,6 @@ public sealed class FreshPressBudget
     {
         var oldest = newest - FreshPressTicks - KeptTicks;
         _held.RemoveAll(h => h.To < oldest);
+        _fresh.RemoveAll(t => t < oldest);
     }
 }

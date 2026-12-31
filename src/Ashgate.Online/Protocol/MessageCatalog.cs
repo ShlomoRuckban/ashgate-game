@@ -89,6 +89,11 @@ public enum MessageKind : byte
     ActivationClosed = 131,
     HitEvents = 132,
     ClaimsRefused = 133,
+    // Hits on players, HP, deaths and revives in a dungeon use 140 to 149.
+    PlayerHits = 140,
+    PlayerVitals = 141,
+    ReviveRequest = 142,
+    ReviveRefused = 143,
     // Skills, MP and Wrath in a dungeon use 150 to 159.
     SkillRefused = 150,
     SkillResources = 151,
@@ -249,6 +254,12 @@ public sealed class MessageCatalog
             PacketDelivery.Reliable, HitWire.Channel),
         new MessageType(MessageKind.ClaimsRefused, ClaimsRefusedMessage.MaxBytes, MessageDirection.ServerToClient, ClaimsRefusedMessage.Read,
             PacketDelivery.Reliable, HitWire.Channel),
+        // Enemy hits on players ride the hits' channel, in order with the players' hits; HP and revives go on channel 0.
+        new MessageType(MessageKind.PlayerHits, PlayerHitsMessage.MaxBytes, MessageDirection.ServerToClient, PlayerHitsMessage.Read,
+            PacketDelivery.Reliable, HitWire.Channel),
+        new MessageType(MessageKind.PlayerVitals, PlayerVitalsMessage.MaxBytes, MessageDirection.ServerToClient, PlayerVitalsMessage.Read),
+        new MessageType(MessageKind.ReviveRequest, ReviveRequestMessage.MaxBytes, MessageDirection.ClientToServer, ReviveRequestMessage.Read),
+        new MessageType(MessageKind.ReviveRefused, ReviveRefusedMessage.MaxBytes, MessageDirection.ServerToClient, ReviveRefusedMessage.Read),
         // Channel 0, so the resources sent after a refusal arrive after it, in order with the item and skill state.
         new MessageType(MessageKind.SkillRefused, SkillRefusedMessage.MaxBytes, MessageDirection.ServerToClient, SkillRefusedMessage.Read),
         new MessageType(MessageKind.SkillResources, SkillResourcesMessage.MaxBytes, MessageDirection.ServerToClient, SkillResourcesMessage.Read),

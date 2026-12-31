@@ -54,7 +54,38 @@ public sealed class ReportHistory
     /// </summary>
     public HistoryEntry? At(long tick)
     {
-        // Binary search for the first entry at or after the tick.
+        var i = FirstAtOrAfter(tick);
+        return i < _entries.Count ? _entries[i] : null;
+    }
+
+    /// <summary>The newest entry at or before own tick <paramref name="tick"/>, or null.</summary>
+    public HistoryEntry? Before(long tick)
+    {
+        var i = (tick == long.MaxValue ? _entries.Count : FirstAtOrAfter(tick + 1)) - 1;
+        return i >= 0 ? _entries[i] : null;
+    }
+
+    /// <summary>The newest entry that <paramref name="match"/> takes, or null.</summary>
+    public HistoryEntry? NewestWhere(Func<HistoryEntry, bool> match)
+    {
+        for (var i = _entries.Count - 1; i >= 0; i--)
+            if (match(_entries[i])) return _entries[i];
+        return null;
+    }
+
+    /// <summary>
+    /// A hit reaction from own tick <paramref name="fromTick"/> took back the player's dodges and guards from then on: the entries
+    /// from that tick keep their poses but no dodge and no raised guard.
+    /// </summary>
+    public void Rollback(long fromTick)
+    {
+        for (var i = FirstAtOrAfter(fromTick); i < _entries.Count; i++)
+            _entries[i] = _entries[i] with { DodgeStartTick = null, Guarding = false };
+    }
+
+    // Binary search for the first entry at or after the tick.
+    private int FirstAtOrAfter(long tick)
+    {
         int lo = 0, hi = _entries.Count;
         while (lo < hi)
         {
@@ -62,6 +93,6 @@ public sealed class ReportHistory
             if (_entries[mid].OwnTick < tick) lo = mid + 1;
             else hi = mid;
         }
-        return lo < _entries.Count ? _entries[lo] : null;
+        return lo;
     }
 }

@@ -420,6 +420,51 @@ public class DungeonPlayersTests
     }
 
     [Fact]
+    public void The_run_fails_once_every_connected_roster_player_is_out_and_a_dropped_living_one_doesnt_hold_it()
+    {
+        var w = new World(members: 3);
+        var tokens = w.Ready();
+        w.Join(5, w.Heroes[0], tokens[w.Heroes[0]]);
+        w.Join(6, w.Heroes[1], tokens[w.Heroes[1]]);
+        w.Join(7, w.Heroes[2], tokens[w.Heroes[2]]);
+        w.Link.Clear();
+
+        // One out and one dead with a revive left: the run goes on.
+        Assert.True(w.Players.SetLife(w.Heroes[0], new DungeonLife(StartLife.Out, 0)));
+        Assert.True(w.Players.SetLife(w.Heroes[1], new DungeonLife(StartLife.Dead, 1)));
+        w.Step();
+        Assert.Null(w.Players.Outcome);
+
+        // The living one drops: it doesn't count. The dead one goes out: every connected one is out.
+        w.Players.Leave(7, w.Tick);
+        w.Step();
+        Assert.Null(w.Players.Outcome);
+        Assert.True(w.Players.SetLife(w.Heroes[1], new DungeonLife(StartLife.Out, 0)));
+        w.Step();
+        Assert.Equal(RunOutcome.Failed, w.Players.Outcome);
+        Assert.Equal(new RunEnded(RunOutcome.Failed), Assert.Single(w.Link.OfType<RunEnded>()));
+        Assert.Contains(w.Log, l => l.Contains("every connected roster player is out", StringComparison.Ordinal));
+        w.Step();
+        Assert.Single(w.Link.OfType<RunEnded>());
+    }
+
+    [Fact]
+    public void A_connected_player_still_living_or_dead_with_a_revive_keeps_the_run_going()
+    {
+        var w = new World(members: 2);
+        var tokens = w.Ready();
+        w.Join(5, w.Heroes[0], tokens[w.Heroes[0]]);
+        w.Join(6, w.Heroes[1], tokens[w.Heroes[1]]);
+        Assert.True(w.Players.SetLife(w.Heroes[0], new DungeonLife(StartLife.Out, 0)));
+        w.Step(5);
+        Assert.Null(w.Players.Outcome);
+        Assert.True(w.Players.SetLife(w.Heroes[1], new DungeonLife(StartLife.Dead, 0)));
+        w.Step(5);
+        Assert.Null(w.Players.Outcome);
+        Assert.Empty(w.Link.OfType<RunEnded>());
+    }
+
+    [Fact]
     public void While_no_roster_player_is_connected_the_run_is_paused_and_it_fails_when_the_last_window_ends()
     {
         var w = new World(members: 2);

@@ -75,7 +75,7 @@ public class PeerRegistryLeaveTests
             [MessageKind.EnemySnapshot] = RoomWire.SnapshotChannel,
         };
         MessageKind[] chat = [MessageKind.ChatSend, MessageKind.ChatLine, MessageKind.ChatRefused, MessageKind.ChatSetup];
-        MessageKind[] hits = [MessageKind.HitClaim, MessageKind.ActivationClosed, MessageKind.HitEvents, MessageKind.ClaimsRefused];
+        MessageKind[] hits = [MessageKind.HitClaim, MessageKind.ActivationClosed, MessageKind.HitEvents, MessageKind.ClaimsRefused, MessageKind.PlayerHits];
         foreach (var type in MessageCatalog.Protocol.Types)
         {
             if (poses.TryGetValue(type.Kind, out var channel))

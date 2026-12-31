@@ -138,6 +138,12 @@ public sealed record MotionTuning
     /// <summary>At most one line per player and kind (limit, clamp) per this many server ticks; the line counts the rest.</summary>
     public int LogIntervalTicks { get; init; } = 60;
 
+    /// <summary>
+    /// Ticks of jitter margin on a hit reaction's window, after the reports already in flight (the player's round trip) when the
+    /// hit's event went out: walk and sprint poses inside it still move the reaction's start point (plan M8.6e, "Hitstun").
+    /// </summary>
+    public int HitstunJitterTicks { get; init; } = 2;
+
     public MotionTuning Sanitized(out List<string> problems)
     {
         var d = new MotionTuning();
@@ -209,6 +215,7 @@ public sealed record MotionTuning
             MinOneWayDelayTicks = Ticks(MinOneWayDelayTicks, 0, 60, d.MinOneWayDelayTicks, nameof(MinOneWayDelayTicks)),
             HistoryTicks = Ticks(HistoryTicks, 1, 6000, d.HistoryTicks, nameof(HistoryTicks)),
             LogIntervalTicks = Ticks(LogIntervalTicks, 1, 60 * 60, d.LogIntervalTicks, nameof(LogIntervalTicks)),
+            HitstunJitterTicks = Ticks(HitstunJitterTicks, 0, 60, d.HitstunJitterTicks, nameof(HitstunJitterTicks)),
         };
         problems = found;
         return result;

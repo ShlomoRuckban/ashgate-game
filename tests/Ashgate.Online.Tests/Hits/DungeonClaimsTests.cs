@@ -791,4 +791,38 @@ public class DungeonClaimsTests
         Assert.Contains(DungeonClaims.DropLine, _log[1]);
         Assert.Contains("3 since the last line", _log[1]);
     }
+
+    [Fact]
+    public void A_hit_on_the_attacker_cancels_an_activation_opened_from_its_tick_and_ends_older_ones_there()
+    {
+        var bot = Walked();
+        var older = Attack(bot);
+        for (var i = 0; i < 12; i++) bot.Step(0);
+        var hitTick = bot.Own - 1;
+        var newer = Attack(bot, "s", expectedOpened: 3);
+        Assert.True(newer >= hitTick + 1);
+        _claims.Submit(bot.Id, Claim(newer, newer, attack: "s.h1"), bot.Server);
+        _claims.Submit(bot.Id, Claim(older, hitTick - 2), bot.Server);
+        _claims.Submit(bot.Id, Claim(older, hitTick), bot.Server);
+
+        _claims.Stunned(bot.Id, hitTick);
+        var step = _claims.Step(bot.Server);
+        Assert.Equal(older, Assert.Single(step.Ready).StartTick);
+        Assert.Equal([ClaimVerdict.Cancelled, ClaimVerdict.Hitstun], step.Dropped.Select(d => d.Claim.Verdict).Order());
+        _claims.Submit(bot.Id, Claim(newer, newer + 1, attack: "s.h2", hit: 1), bot.Server);
+        Assert.Equal(ClaimVerdict.Cancelled, Only(_claims.Step(bot.Server)));
+    }
+
+    [Fact]
+    public void A_start_from_before_a_held_reaction_seen_after_it_ends_at_the_reactions_tick()
+    {
+        var bot = Walked();
+        var hitTick = bot.Own + 3;
+        _motion.Hitstun(bot.Id, new ReactionState(ReactionKind.Flinch, hitTick, 0, 1, 0, 0.5f, 8, 30), bot.Server);
+        var start = Attack(bot);
+        Assert.True(start < hitTick);
+        var judgedOn = Math.Max(bot.Server, hitTick);
+        _claims.Submit(bot.Id, Claim(start, hitTick), judgedOn);
+        Assert.Equal(ClaimVerdict.Hitstun, Only(_claims.Step(judgedOn)));
+    }
 }

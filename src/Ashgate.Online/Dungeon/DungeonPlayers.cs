@@ -466,6 +466,7 @@ public sealed class DungeonPlayers
             }
         }
         EndWindows(tick);
+        FailWhenAllOut(tick);
         if (_clearedTick is { } cleared)
             foreach (var player in _players.Values.Where(p => p is { Leaving: false, PeerId: not null } && tick - Math.Max(p.LastInputTick, cleared) >= IdleReturnTicks).ToList())
                 SendBack(player, $"had no input for {IdleReturnTicks} ticks after the clear");
@@ -483,6 +484,17 @@ public sealed class DungeonPlayers
         foreach (var player in ending) WindowEnded(player, "it ran out");
         if (!last || _runEndedTick is not null) return;
         Log("the last reconnect window ended with no roster player connected; the run fails");
+        RunEnded(tick, RunOutcome.Failed);
+        _linkSends.Add(new Instances.RunEnded(RunOutcome.Failed));
+    }
+
+    // Plan assumption 5: the run fails when every connected roster player is out; a dropped one, or one never joined, doesn't count.
+    private void FailWhenAllOut(long tick)
+    {
+        if (!Ready || _closing || _runEndedTick is not null) return;
+        var connected = _players.Values.Where(p => p is { Leaving: false, PeerId: not null }).ToList();
+        if (connected.Count == 0 || connected.Exists(p => p.Life.State != StartLife.Out)) return;
+        Log($"every connected roster player is out ({connected.Count}); the run fails");
         RunEnded(tick, RunOutcome.Failed);
         _linkSends.Add(new Instances.RunEnded(RunOutcome.Failed));
     }

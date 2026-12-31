@@ -138,7 +138,10 @@ public class DungeonClaimsTests
         var refused = bot.Step(0, MotorKind.Attack, start: StartKind.Attack, actionId: "l1");
         Assert.Single(refused.RefusedStarts);
         Assert.Empty(_claims.Reported(bot.Id, refused, bot.Server));
-        _claims.Submit(bot.Id, Claim(bot.Own, bot.Own), bot.Server);
+        var refusedTick = bot.Own;
+        // A later report is in, so no start of that tick can still be on its way.
+        Reported(bot, 0, MotorKind.Walk);
+        _claims.Submit(bot.Id, Claim(refusedTick, refusedTick), bot.Server);
         Assert.Equal(ClaimVerdict.UnknownActivation, Only(_claims.Step(bot.Server)));
         Assert.Equal(1, _claims.Dropped(ClaimVerdict.UnknownActivation));
         Assert.Equal(1, _claims.DroppedOf(bot.Id));
@@ -150,9 +153,11 @@ public class DungeonClaimsTests
         var bot = Walked();
         var other = Walked(2);
         var start = Attack(bot);
-        // The other player's report for that tick is in, so its claim can't be waiting for a start still on its way.
+        // Both players' reports after that tick are in, so no claim can be waiting for a start still on its way.
+        Reported(bot, 0);
         Reported(other, 0.1f, MotorKind.Walk);
-        Assert.Equal(start, other.Own);
+        Reported(other, 0.1f, MotorKind.Walk);
+        Assert.Equal(start + 1, other.Own);
         _claims.Submit(bot.Id, Claim(start - 1, start), bot.Server);
         _claims.Submit(bot.Id, Claim(start, start, hit: 1), bot.Server);
         // Another player can't claim with this player's activation.
@@ -201,6 +206,7 @@ public class DungeonClaimsTests
     {
         var bot = Walked();
         var start = Attack(bot);
+        Reported(bot, 0);
         // Cap: the start's clamped tick plus the window (the data's 20 ticks, the hit-stop allowance, the slack), the hold and the
         // re-send allowance.
         var cap = start + 20 + Hits.HitStopAllowanceTicks + Hits.WindowSlackTicks + Tuning.ViewLagCapTicks + Hits.ResendAllowanceTicks;
@@ -544,6 +550,69 @@ public class DungeonClaimsTests
     }
 
     [Fact]
+    public void Future_stamped_dodge_supersedes()
+    {
+        // The dodge's press, start and reports are stamped 1000 ticks ahead: the server clamps them to its tick, where its i-frames land.
+        var bot = Walked();
+        var start = Attack(bot);
+        Reported(bot, 0);
+        bot.Own += 1000;
+        Reported(bot, 0, presses: [CommandKind.Dodge]);
+        var dodge = Reported(bot, 0, MotorKind.Dodge, start: StartKind.Dodge);
+        Assert.Equal(start + 3, Assert.Single(dodge.Starts).OwnTick);
+        Assert.True(Assert.Single(dodge.SentStarts).OwnTick > start + 1000);
+        for (var i = 0; i < 4; i++) Reported(bot, 0.1f, MotorKind.Dodge);
+        _claims.Submit(bot.Id, Claim(start, start + 6), bot.Server);
+        _claims.Submit(bot.Id, Claim(start, start + 2), bot.Server);
+        var step = _claims.Step(bot.Server);
+        Assert.Equal(ClaimVerdict.Superseded, Only(step));
+        Assert.Equal(start + 2, Assert.Single(step.Ready).OwnTick);
+    }
+
+    [Fact]
+    public void Start_first_seen_in_ack_report_ends_at_cancel()
+    {
+        var bot = Walked();
+        _motion.SetRoundTrip(bot.Id, 3);
+        Reported(bot, 0, MotorKind.Walk);
+        var start = bot.Own;
+        for (var i = 0; i < 5; i++) Reported(bot, 0, MotorKind.Walk);
+        var broken = bot.Step(15);
+        Assert.Equal(MotionOutcome.Forced, broken.Outcome);
+        _claims.Reported(bot.Id, broken, bot.Server);
+        var cancel = broken.Forced!.CancelFromTick;
+        Assert.True(cancel > start + 1);
+        bot.Apply(broken.Forced!);
+        // The attack start, stamped before the cancel tick, is held back until the acknowledging report.
+        var ack = bot.Build(0, MotorKind.Attack) with { Starts = new ValueList<ReportedStart>([new ReportedStart(start, StartKind.Attack, "l1")]) };
+        var acked = bot.Send(ack);
+        Assert.Equal(MotionOutcome.Taken, acked.Outcome);
+        Assert.Single(_claims.Reported(bot.Id, acked, bot.Server));
+        for (var i = 0; i < 3; i++) Reported(bot, 0);
+        _targets.Record(Grunt, bot.Server, TargetPosture.Upright, bot.X + 1, 0, 0);
+        _claims.Submit(bot.Id, Claim(start, bot.Own), bot.Server);
+        _claims.Submit(bot.Id, Claim(start, cancel - 1), bot.Server);
+        var step = _claims.Step(bot.Server);
+        Assert.Equal(ClaimVerdict.ForcedWindow, Only(step));
+        Assert.Equal(cancel - 1, Assert.Single(step.Ready).OwnTick);
+    }
+
+    [Fact]
+    public void A_claim_on_a_start_only_the_second_of_two_reports_on_the_same_tick_carries_waits_for_it()
+    {
+        // A slewing client's own tick holds for one tick: the walk report and the start's report carry the same tick.
+        var bot = Walked();
+        var held = bot.Build(0, MotorKind.Attack, ticks: 0, serverTicks: 1, start: StartKind.Attack, actionId: "l1");
+        var start = bot.Own;
+        Assert.Equal(1, _claims.Submit(bot.Id, Claim(start, start), bot.Server));
+        Assert.Empty(_claims.Step(bot.Server).Dropped);
+        var result = bot.Send(held);
+        Assert.Equal(MotionOutcome.Taken, result.Outcome);
+        Assert.Single(_claims.Reported(bot.Id, result, bot.Server));
+        Assert.Single(_claims.Step(bot.Server).Ready);
+    }
+
+    [Fact]
     public void A_later_attack_start_ends_the_earlier_swing_unless_its_data_outlives_later_starts()
     {
         var bot = Walked();
@@ -683,7 +752,9 @@ public class DungeonClaimsTests
     {
         var bot = Walked();
         Reported(bot, 0, MotorKind.Walk);
-        _claims.Submit(bot.Id, Claim(bot.Own, bot.Own), bot.Server);
+        var tick = bot.Own;
+        Reported(bot, 0, MotorKind.Walk);
+        _claims.Submit(bot.Id, Claim(tick, tick), bot.Server);
         Assert.Equal(ClaimVerdict.UnknownActivation, Only(_claims.Step(bot.Server)));
     }
 

@@ -69,13 +69,14 @@ public sealed record ClaimStep(IReadOnlyList<ReadyClaim> Ready, IReadOnlyList<Cl
 /// An activation closes when its owner reports it closed (<see cref="Close"/>, after its claims on the same ordered channel), or at
 /// its cap: its start's clamped tick plus its window, the hold and <see cref="HitTuning.ResendAllowanceTicks"/>, in server ticks. A
 /// forced state closes every activation whose start's clamped tick is at or after its cancel tick (the client takes those starts back),
-/// and drops their waiting claims; the player's older activations end at its cancel tick; a leave or a fresh join closes all of the player's. A closed activation ends (for the resolver) once
-/// no claim accepted before the close is still waiting.
+/// and drops their waiting claims; the player's older activations end at its cancel tick, as does one opened later for a start from
+/// before it; a leave or a fresh join closes all of the player's. A closed activation ends (for the resolver) once no claim accepted
+/// before the close is still waiting.
 /// </para>
 /// <para>
 /// <b>Claims.</b> A claim names an open activation and its attack, and its own tick as sent lies within the activation's window (its
 /// start's tick as sent plus the length, the hit-stop allowance and <see cref="HitTuning.WindowSlackTicks"/>). Starts ride on unreliable
-/// reports and claims on a reliable channel, so a claim naming a start newer than the player's last taken one waits for it, within the
+/// reports and claims on a reliable channel, so a claim naming a start at or after the player's newest judged report waits for it, within the
 /// hold. The claim's own tick is read on its activation's timeline (from the start's clamped tick, at most the window on and never after
 /// the server's tick), not against its arrival, so a claim re-sent late is judged where it happened; its view tick is kept to at most the
 /// view-lag cap before that own tick. It then waits, at most the hold (<see cref="MotionTuning.ViewLagCapTicks"/> server ticks from its
@@ -85,7 +86,7 @@ public sealed record ClaimStep(IReadOnlyList<ReadyClaim> Ready, IReadOnlyList<Cl
 /// claim whose own or view tick the attacker's or the target's history no longer keeps is dropped as
 /// <see cref="ClaimVerdict.PastHistory"/> rather than read from a wrong entry (<see cref="HistoryProblem"/> says when the histories
 /// are shorter than the claims on the longest action need). A claim made after
-/// the player's next taken start (a dodge, an attack, a skill; by the starts' ticks as sent) is dropped, since that start ended the swing,
+/// the player's next taken start (a dodge, an attack, a skill; by the starts' ticks as sent, or on the server's clock for a start stamped ahead) is dropped, since that start ended the swing,
 /// unless the action's data keeps its hits (<see cref="ActionHits.OutlivesLaterStarts"/>); hit-stop is no start. Its target must have
 /// existed at its view tick (<see cref="TargetHistory"/>) and stood within the action's reach of the attacker's pose. A claim whose
 /// seen posture differs from the server's at its view tick counts as a state mismatch and is resolved with the server's. Every drop is
@@ -151,13 +152,13 @@ public sealed class DungeonClaims
     }
 
     /// <summary>
-    /// A player's taken starts by their ticks as sent (the newest few), and the newest report tick (as sent) whose starts were judged:
-    /// no start up to it is still on its way.
+    /// A player's taken starts by their ticks as sent and as clamped (the newest few), and the newest report tick (as sent) whose starts
+    /// were judged: no start before it is still on its way.
     /// </summary>
     private sealed class Starts
     {
         public const int Kept = 32;
-        public List<long> Taken { get; } = [];
+        public List<(long Sent, long Clamped)> Taken { get; } = [];
         public long? Judged { get; set; }
     }
 
@@ -252,7 +253,7 @@ public sealed class DungeonClaims
         for (var i = 0; i < result.Starts.Count && i < result.SentStarts.Count; i++)
         {
             var sent = result.SentStarts[i].OwnTick;
-            starts.Taken.Add(sent);
+            starts.Taken.Add((sent, result.Starts[i].OwnTick));
             if (starts.Taken.Count > Starts.Kept) starts.Taken.RemoveAt(0);
             Open(playerId, result.Starts[i], sent, opened);
         }
@@ -376,7 +377,7 @@ public sealed class DungeonClaims
                 continue;
             }
             var a = w.Activation!;
-            if (!a.OutlivesLaterStarts && Superseded(player, a.StartTick, w.Claim.OwnTick))
+            if (!a.OutlivesLaterStarts && Superseded(player, a, w))
             {
                 Drop(w, ClaimVerdict.Superseded, serverTick);
                 continue;
@@ -455,6 +456,8 @@ public sealed class DungeonClaims
         {
             if (string.IsNullOrEmpty(ids[hit]) || _activations.ContainsKey((playerId, sentTick, hit))) continue;
             var a = new Activation(playerId, _nextActivationId++, ids[hit], sentTick, hit, taken.OwnTick, window, cap, reach, hits.OutlivesLaterStarts);
+            // A start from before a forced state's cancel tick first seen after it (held back until the acknowledgement) ends there too.
+            if (_motion.ForcedOf(playerId)?.Latest is { } forced && forced.CancelFromTick > taken.OwnTick) a.EndedAt = forced.CancelFromTick;
             _activations[(playerId, sentTick, hit)] = a;
             _openedByPlayer[playerId] = _openedByPlayer.GetValueOrDefault(playerId) + 1;
             opened.Add(new OpenedActivation(playerId, a.Id, a.AttackId, sentTick, hit));
@@ -471,13 +474,16 @@ public sealed class DungeonClaims
         return null;
     }
 
-    // A start after the newest report whose starts were judged may still be on its way.
+    // A start at or after the newest report whose starts were judged may still be on its way: a slewing client's own tick can
+    // hold for a tick, so two reports may carry the same tick and only the second the start.
     private bool StartMayCome(long playerId, long startTick) =>
-        !_starts.TryGetValue(playerId, out var s) || s.Judged is not { } judged || startTick > judged;
+        !_starts.TryGetValue(playerId, out var s) || s.Judged is not { } judged || startTick >= judged;
 
-    // A taken start after the activation's start and at or before the claim's own tick, both as sent.
-    private bool Superseded(long playerId, long startTick, long claimTick) =>
-        _starts.TryGetValue(playerId, out var s) && s.Taken.Exists(t => t > startTick && t <= claimTick);
+    // Another taken start after the activation's start and at or before the claim's own tick, as sent or on the server's clock (a start
+    // stamped ahead is clamped down, so only the server's clock catches it; starts a stall bunched onto one clamped tick stay apart).
+    private bool Superseded(long playerId, Activation a, Waiting w) =>
+        _starts.TryGetValue(playerId, out var s) && s.Taken.Exists(t => t.Sent != a.StartTick &&
+            (t.Sent > a.StartTick && t.Sent <= w.Claim.OwnTick || t.Clamped > a.StartAt && t.Clamped <= w.OwnTick));
 
     // The claim's own tick on its activation's timeline (never against its arrival), and its view tick at most the cap before it.
     private void Bind(Waiting w, Activation a, long serverTick)

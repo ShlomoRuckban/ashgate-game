@@ -125,6 +125,9 @@ public sealed class DungeonMotion
     {
         public long? DodgeStart;
         public float DodgeBudget;
+
+        /// <summary>The height the dodge started at: a dodge below it has left the floor (off a ledge).</summary>
+        public float DodgeY;
         public long? Start;
         public StartKind Kind;
         public ActionTiming? Timing;
@@ -362,6 +365,7 @@ public sealed class DungeonMotion
                 else if (act.DodgeStart is { } previous && start.OwnTick - previous < _dodge.TotalTicks - _tuning.DodgeSlackTicks) broken = MotionLimit.DodgeTooSoon;
                 act.DodgeStart = start.OwnTick;
                 act.DodgeBudget = _dodge.Distance * _tuning.SpeedSlack;
+                act.DodgeY = p.Pose.Y;
             }
             else
             {
@@ -411,7 +415,11 @@ public sealed class DungeonMotion
 
         var from = p.LastOwnTick ?? tick - ticks;
         var span = Math.Max(ticks, 1);
-        Carry(p, report.Motor, report.Pose.Y, tick);
+        // A dodge off a ledge keeps its speed through the recovery while it falls (CharacterMotor.StepDodge): judged as airborne,
+        // carrying the dodge's speed even when it left the floor before its invulnerable ticks sped it up.
+        var airDodge = report.Motor == MotorKind.Dodge && act.DodgeStart is not null && report.Pose.Y < act.DodgeY;
+        var airborne = airDodge || report.Motor is MotorKind.Air or MotorKind.Launch or MotorKind.Hover;
+        Carry(p, airborne, airDodge, report.Pose.Y, tick);
         var motorCap = StateCap(report.Motor, tick, act, span);
         var falling = (FallingAt(p, from) + FallingAt(p, tick)) / 2;
         var rest = Math.Max(motorCap, Math.Max(CarriedAt(p, tick, report.Pose.Y), falling));
@@ -585,9 +593,9 @@ public sealed class DungeonMotion
     // A fast move carried into the air keeps the speed it moved at while airborne away from the take-off height (up to the longest
     // air time from the first take-off) and, once it left that height, for the landing's ticks after; a jump in them carries it on,
     // still counted from that first take-off. Run before the report is judged: a forced state resets it.
-    private void Carry(Player p, MotorKind next, float y, long ownTick)
+    private void Carry(Player p, bool airborne, bool airDodge, float y, long ownTick)
     {
-        var airborne = next is MotorKind.Air or MotorKind.Launch or MotorKind.Hover;
+        if (airborne && p.InAir && airDodge) p.CarryCap = Math.Max(p.CarryCap, p.Momentum);
         if (airborne && !p.InAir)
         {
             if (ownTick < p.CarryUntil) p.CarryCap = Math.Max(p.CarryCap, p.Momentum);

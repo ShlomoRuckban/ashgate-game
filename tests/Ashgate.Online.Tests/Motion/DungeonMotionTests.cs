@@ -346,7 +346,7 @@ public class DungeonMotionTests
     }
 
     [Fact]
-    public void A_raised_cap_ends_with_its_action_s_duration_then_falls()
+    public void A_raised_cap_ends_with_its_action_s_duration_and_an_action_s_speed_does_not_fall()
     {
         var bot = Walked(Motion(id => id == "s" ? new ActionTiming(10, 20, 100) : null));
         var fast = Distance(Tuning.AttackSpeedCap * 1.2f, 10);
@@ -485,6 +485,11 @@ public class DungeonMotionTests
         var bot = Walked(Motion());
         var result = FirstForced(cycle * 10, i => Chain(bot, i, _ => Distance(24.5f, 1)));
         Assert.Equal(MotionLimit.Speed, result?.Broken);
+
+        // Within the cap on every tick but 1.5 times the dodge's distance each time: the budget doesn't cover it.
+        var far = Walked(Motion());
+        float Far(int k) => k >= Dodge.StartupTicks && k < Dodge.StartupTicks + 15 ? Dodge.Distance * 1.5f / 15 : 0;
+        Assert.Equal(MotionLimit.Speed, FirstForced(cycle * 10, i => Chain(far, i, Far))?.Broken);
     }
 
     [Fact]
@@ -571,5 +576,50 @@ public class DungeonMotionTests
         Assert.Equal(MotionOutcome.Taken, launched.Step(0, MotorKind.Launch, dy: up, start: StartKind.Skill, actionId: "launcher").Outcome);
         for (var i = 0; i < 30; i++) Assert.Equal(MotionOutcome.Taken, launched.Step(0, MotorKind.Launch, dy: up).Outcome);
         Assert.Equal(MotionLimit.Rise, FirstForced(600, _ => launched.Step(0, MotorKind.Air, dy: up))?.Broken);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(4)]
+    [InlineData(8)]
+    [InlineData(12)]
+    public void Honest_ledge_dodge_keeps_recovery_drift(int airborneFrom)
+    {
+        // One report a tick, following CharacterMotor.StepDodge: the invulnerable ticks at the dodge's speed, then in mid-air the
+        // recovery keeps it, braking at the air's 4 m/s², while falling at 1.5 times gravity 28; a 3 m drop, then the ground's 45 m/s².
+        var motion = Motion();
+        var bot = Walked(motion);
+        float v = 6, vy = 0, dropped = 0;
+        var air = false;
+        long? airborneInvulnerableTick = null;
+        void Send(float dx, MotorKind motor, bool start = false) =>
+            bot.Step(dx, motor, presses: start ? [CommandKind.Dodge] : null, start: start ? StartKind.Dodge : null, dy: air ? vy / 60f : 0);
+        for (var d = 0; d < Dodge.TotalTicks; d++)
+        {
+            // Airborne from the dodge's invulnerable tick airborneFrom (1 to 12).
+            if (d == Dodge.StartupTicks + airborneFrom - 1) air = true;
+            if (d < Dodge.StartupTicks) v = Math.Max(v - 1f, 0);
+            else if (d < Dodge.StartupTicks + Dodge.InvulnerableTicks) v = Dodge.DistancePerTick * 60f;
+            else v = air ? v - 4f / 60f : 0;
+            if (air) { vy = Math.Max(vy - 42f / 60f, -30); dropped -= vy / 60f; }
+            Send(v / 60f, MotorKind.Dodge, start: d == 0);
+            if (air && d < Dodge.StartupTicks + Dodge.InvulnerableTicks) airborneInvulnerableTick = bot.Own;
+        }
+        while (dropped < 3f)
+        {
+            v -= 4f / 60f;
+            vy = Math.Max(vy - 42f / 60f, -30);
+            dropped -= vy / 60f;
+            Send(v / 60f, MotorKind.Air);
+        }
+        air = false;
+        for (var i = 0; i < 30; i++)
+        {
+            v = Math.Max(v - 45f / 60f, Tuning.WalkSpeedCap);
+            Send(v / 60f, MotorKind.Walk);
+        }
+        Assert.Equal(0, motion.BreaksOf(bot.Id));
+        // The client reports the airborne dodge as a dodge, so its invulnerable ticks stay in the history.
+        Assert.NotNull(motion.HistoryOf(bot.Id)!.At(airborneInvulnerableTick!.Value)?.DodgeStartTick);
     }
 }

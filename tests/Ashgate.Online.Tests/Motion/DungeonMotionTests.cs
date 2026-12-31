@@ -740,6 +740,29 @@ public class DungeonMotionTests
     }
 
     [Fact]
+    public void Taken_starts_a_stall_bunched_onto_one_clamped_tick_come_back_with_their_ticks_as_sent_too()
+    {
+        var motion = Motion(id => id == "a" ? new ActionTiming(12, 12) : null);
+        var bot = Walked(motion);
+        var held = new List<PlayerReportMessage>();
+        for (var i = 1; i <= 30; i++)
+            held.Add(i % 12 == 1 ? bot.Build(0, MotorKind.Attack, start: StartKind.Attack, actionId: "a") : bot.Build(0, MotorKind.Attack));
+        var starts = new List<ReportedStart>();
+        var sent = new List<ReportedStart>();
+        foreach (var report in held)
+        {
+            var result = bot.Send(report);
+            starts.AddRange(result.Starts);
+            sent.AddRange(result.SentStarts);
+        }
+        // The first two clamp to the cap's floor, while as sent they are 12 apart; the third isn't clamped.
+        var floor = bot.Server - Tuning.ViewLagCapTicks;
+        Assert.Equal([floor, floor, bot.Own - 5], starts.Select(s => s.OwnTick));
+        Assert.Equal([bot.Own - 29, bot.Own - 17, bot.Own - 5], sent.Select(s => s.OwnTick));
+        Assert.Equal(starts.Select(s => s with { OwnTick = 0 }), sent.Select(s => s with { OwnTick = 0 }));
+    }
+
+    [Fact]
     public void Stall_30_with_chain_and_dodge_gets_no_forced_state()
     {
         var motion = Motion(id => id == "a" ? new ActionTiming(12, 12) : null);

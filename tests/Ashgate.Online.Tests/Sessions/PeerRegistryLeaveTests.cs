@@ -65,7 +65,7 @@ public class PeerRegistryLeaveTests
     }
 
     [Fact]
-    public void Every_kind_of_this_protocol_travels_reliable_on_channel_0_but_the_poses_and_chat_on_their_own_channels()
+    public void Every_kind_of_this_protocol_travels_reliable_on_channel_0_but_the_poses_chat_and_hits_on_their_own_channels()
     {
         var poses = new Dictionary<MessageKind, int>
         {
@@ -75,6 +75,7 @@ public class PeerRegistryLeaveTests
             [MessageKind.EnemySnapshot] = RoomWire.SnapshotChannel,
         };
         MessageKind[] chat = [MessageKind.ChatSend, MessageKind.ChatLine, MessageKind.ChatRefused, MessageKind.ChatSetup];
+        MessageKind[] hits = [MessageKind.HitClaim, MessageKind.ActivationClosed, MessageKind.HitEvents, MessageKind.ClaimsRefused];
         foreach (var type in MessageCatalog.Protocol.Types)
         {
             if (poses.TryGetValue(type.Kind, out var channel))
@@ -84,10 +85,12 @@ public class PeerRegistryLeaveTests
                 continue;
             }
             Assert.Equal(PacketDelivery.Reliable, type.Delivery);
-            Assert.Equal(chat.Contains(type.Kind) ? ChatWire.Channel : 0, type.Channel);
+            Assert.Equal(chat.Contains(type.Kind) ? ChatWire.Channel : hits.Contains(type.Kind) ? HitWire.Channel : 0, type.Channel);
         }
-        Assert.Equal(4, new[] { PresenceChannels.Reports, PresenceChannels.Snapshots, ChatWire.Channel, RoomWire.SnapshotChannel }.Distinct().Count());
-        Assert.NotEqual(0, ChatWire.Channel);
+        Assert.Equal(5, new[] { PresenceChannels.Reports, PresenceChannels.Snapshots, ChatWire.Channel, RoomWire.SnapshotChannel, HitWire.Channel }
+            .Distinct().Count());
+        Assert.DoesNotContain(0, new[] { ChatWire.Channel, HitWire.Channel });
+        Assert.InRange(HitWire.Channel, 1, MessageCatalog.MaxChannel);
     }
 
     [Fact]

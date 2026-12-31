@@ -19,6 +19,7 @@ public class CodecFuzzTests
         .. PresenceSamples.Ordinary,
         .. MotionSamples.Ordinary,
         .. RoomSamples.Ordinary,
+        .. HitSamples.Ordinary,
         .. LootSamples.Ordinary,
     ];
 

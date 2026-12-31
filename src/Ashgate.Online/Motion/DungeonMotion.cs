@@ -77,7 +77,8 @@ public enum ActionMotors : byte
 /// <summary>
 /// A report's result: the outcome, the limit it broke and the forced state sent for it, the starts taken and refused, the new
 /// input frames taken (presses refused by a forced state's window removed, counted in <see cref="RefusedPresses"/>), and its
-/// own and view ticks after the clamp.
+/// own and view ticks after the clamp. <see cref="SentStarts"/> are the taken starts as their client sent them, in the same order
+/// (<see cref="Starts"/> carry the clamped ticks, which a stall can bunch onto one tick; the client names an activation by its tick as sent).
 /// </summary>
 public sealed record MotionResult(
     MotionOutcome Outcome,
@@ -88,9 +89,10 @@ public sealed record MotionResult(
     IReadOnlyList<ReportedInput> Frames,
     int RefusedPresses,
     ClampedTick OwnTick,
-    ClampedTick ViewTick)
+    ClampedTick ViewTick,
+    IReadOnlyList<ReportedStart> SentStarts)
 {
-    internal static MotionResult Of(MotionOutcome outcome) => new(outcome, MotionLimit.None, null, [], [], [], 0, default, default);
+    internal static MotionResult Of(MotionOutcome outcome) => new(outcome, MotionLimit.None, null, [], [], [], 0, default, default, []);
 }
 
 /// <summary>
@@ -400,6 +402,7 @@ public sealed class DungeonMotion
         }
 
         var starts = new List<ReportedStart>();
+        var sentStarts = new List<ReportedStart>();
         var refusedStarts = new List<ReportedStart>();
         var broken = MotionLimit.None;
         var act = p.Act;
@@ -455,6 +458,7 @@ public sealed class DungeonMotion
             }
             if (broken != MotionLimit.None) break;
             starts.Add(start);
+            sentStarts.Add(sent);
         }
         // Every start this report carries is judged now: a start in a breaking report isn't judged again after the forced state.
         foreach (var sent in report.Starts)
@@ -538,7 +542,7 @@ public sealed class DungeonMotion
             p.Breaks++;
             var forced = SendForced(p, serverTick, keepSpacing: true);
             LogBreak(p, broken, move, serverTick, forced.Id);
-            return new MotionResult(MotionOutcome.Forced, broken, forced, [], refusedStarts, [], refusedPresses, own, view);
+            return new MotionResult(MotionOutcome.Forced, broken, forced, [], refusedStarts, [], refusedPresses, own, view, []);
         }
 
         if (report.Frames.Count > 0) p.LastFrameTick = Math.Max(p.LastFrameTick, report.Frames[^1].Tick);
@@ -572,7 +576,7 @@ public sealed class DungeonMotion
         p.SlackBank = slackBank - move.SlackUsed;
         var dodging = report.Motor == MotorKind.Dodge && !act.DodgeRefused ? act.DodgeStart : null;
         p.History.Add(new HistoryEntry(tick, report.Pose, report.Motor, dodging, (report.Flags & MotionFlags.Guarding) != 0, p.GuardPressTick));
-        return new MotionResult(MotionOutcome.Taken, MotionLimit.None, null, starts, refusedStarts, frames, refusedPresses, own, view);
+        return new MotionResult(MotionOutcome.Taken, MotionLimit.None, null, starts, refusedStarts, frames, refusedPresses, own, view, sentStarts);
     }
 
     /// <summary>The re-sends and drops due on server tick <paramref name="serverTick"/>.</summary>

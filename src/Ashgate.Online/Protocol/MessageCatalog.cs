@@ -84,6 +84,11 @@ public enum MessageKind : byte
     TelegraphEnded = 114,
     EnemyProjectile = 115,
     EnemyDied = 116,
+    // Hits on enemies in a dungeon use 130 to 139.
+    HitClaim = 130,
+    ActivationClosed = 131,
+    HitEvents = 132,
+    ClaimsRefused = 133,
     // Loot in a dungeon uses 160 to 169.
     PickUp = 160,
     PickUpResult = 161,
@@ -232,6 +237,15 @@ public sealed class MessageCatalog
         new MessageType(MessageKind.TelegraphEnded, TelegraphEndedMessage.MaxBytes, MessageDirection.ServerToClient, TelegraphEndedMessage.Read),
         new MessageType(MessageKind.EnemyProjectile, EnemyProjectileMessage.MaxBytes, MessageDirection.ServerToClient, EnemyProjectileMessage.Read),
         new MessageType(MessageKind.EnemyDied, EnemyDiedMessage.MaxBytes, MessageDirection.ServerToClient, EnemyDiedMessage.Read),
+        // Claims and closes share one reliable ordered channel, so a close comes after its activation's claims; the answers ride it too.
+        new MessageType(MessageKind.HitClaim, HitClaimMessage.MaxBytes, MessageDirection.ClientToServer, HitClaimMessage.Read,
+            PacketDelivery.Reliable, HitWire.Channel),
+        new MessageType(MessageKind.ActivationClosed, ActivationClosedMessage.MaxBytes, MessageDirection.ClientToServer, ActivationClosedMessage.Read,
+            PacketDelivery.Reliable, HitWire.Channel),
+        new MessageType(MessageKind.HitEvents, HitEventsMessage.MaxBytes, MessageDirection.ServerToClient, HitEventsMessage.Read,
+            PacketDelivery.Reliable, HitWire.Channel),
+        new MessageType(MessageKind.ClaimsRefused, ClaimsRefusedMessage.MaxBytes, MessageDirection.ServerToClient, ClaimsRefusedMessage.Read,
+            PacketDelivery.Reliable, HitWire.Channel),
         // Channel 0, so a pick-up's answer and the drops' changes come after the item state they changed.
         new MessageType(MessageKind.PickUp, PickUpMessage.MaxBytes, MessageDirection.ClientToServer, PickUpMessage.Read),
         new MessageType(MessageKind.PickUpResult, PickUpResultMessage.MaxBytes, MessageDirection.ServerToClient, PickUpResultMessage.Read),

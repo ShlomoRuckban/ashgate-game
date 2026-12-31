@@ -142,7 +142,7 @@ public partial class WorldTravel : CanvasLayer
             Finish(tree, ConnectionText.Lost);
             return;
         }
-        var action = _travel.Step(delta, View(connection));
+        var action = _travel.Step(delta, View(connection, _travel.Leg));
         switch (action.Kind)
         {
             case TravelActionKind.Connect:
@@ -215,7 +215,7 @@ public partial class WorldTravel : CanvasLayer
         StopIn(tree);
         var joined = connection.JoinResult!;
         var entered = _travel.Leg == TravelLeg.ToDungeon
-            ? WorldEntry.EnterDungeon(tree, joined, connection.OwnItems!, connection.OwnSkills!, out var problem)
+            ? WorldEntry.EnterDungeon(tree, joined, connection.OwnItems!, connection.OwnSkills!, connection.StartPose!, out var problem)
             : WorldEntry.Enter(tree, WorldEntry.Server!, joined, connection.OwnItems!, connection.OwnSkills!, out problem);
         if (entered) return;
         GD.PushError($"{Tag} the {(_travel.Leg == TravelLeg.ToDungeon ? "dungeon" : "town")} can't be shown: {problem}");
@@ -228,8 +228,10 @@ public partial class WorldTravel : CanvasLayer
         WorldEntry.Leave(tree, text, logout: false);
     }
 
-    private static TravelView View(ClientConnection c)
+    // A dungeon's state includes where it put the player (its start pose).
+    private static TravelView View(ClientConnection c, TravelLeg leg)
     {
+        var stateIn = c.OwnItems is not null && c.OwnSkills is not null && (leg != TravelLeg.ToDungeon || c.StartPose is not null);
         var link = c.Status switch
         {
             ConnectionStatus.Connecting => TravelLink.Connecting,
@@ -244,7 +246,6 @@ public partial class WorldTravel : CanvasLayer
             { Status: ConnectionStatus.Failed } => JoinEnd.CouldNotConnect,
             _ => JoinEnd.Lost,
         };
-        return new TravelView(link, c.JoinResult, c.OwnItems is not null && c.OwnSkills is not null, end, c.Goodbye?.Reason ?? DisconnectReason.Unknown, c.StatusText,
-            c.Handoff);
+        return new TravelView(link, c.JoinResult, stateIn, end, c.Goodbye?.Reason ?? DisconnectReason.Unknown, c.StatusText, c.Handoff);
     }
 }

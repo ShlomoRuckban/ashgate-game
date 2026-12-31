@@ -74,9 +74,9 @@ SR asked to finish M8 earlier by running the rest in parallel. For the tasks sti
 
 - **Engine-free parts first.** M8.6b, M8.6c, M8.6d, M8.6e, M8.6f and M8.6h each run as two PRs: part 1 (`M8.6b1`, new issue) holds the rules and message records in `src/Ashgate.Online` or `src/Ashgate.Combat` with unit tests, and changes nothing in `scripts/`; part 2 (`M8.6b2`, the task's old issue) wires them into the game and carries every online scenario. A plan line that names the task without a number means part 2, or both parts for a rule. Each part 1 lists what it holds; everything else in the task's bullets, notes and acceptance is part 2's. If part 2 shows a rule of part 1 to be wrong, part 2 fixes it.
 - **Exact dependencies.** For M8.6 and M8.8 the `Depends on:` lines below name the parts really needed. They win over "a task that depends on M8.5c, M8.5d or M8.5e waits for all of them" in those sections: M8.5c2b, M8.5d3b and M8.5e2 block no other task, only the release.
-- **Order when several tasks are ready:** first the longest chain, M8.5d2b, M8.6b2, M8.6c2, M8.6d2, M8.6e2, M8.6f2, with the part 1 the next of them needs; then the other part 1s; then the rest.
+- **Order when several tasks are ready:** first the longest chain, M8.5d2b1, M8.6b2, M8.6c2, M8.6d2, M8.6e2, M8.6f2, with the part 1 the next of them needs; then the other part 1s; then the rest.
 - **Workers:** at most 3 at a time, plus up to 2 more on tasks that change only `src/`, `tests/` and `docs/` (they need no local scenario runs, so they add little to the shared test lock). A part 1 that changes a rule `scripts/` already uses runs the scenarios locally too.
-- **Message kinds** are reserved, so parallel PRs don't pick the same id: M8.5d2b 16 and 17 (and 58, 59 on the control link), M8.5e2 18 and 19 (and 62 to 65 on the control link), M8.8b 93 to 95, M8.8a2 96 to 99, M8.6b 100 to 109, M8.6c 110 to 129, M8.6d 130 to 139, M8.6e 140 to 149, M8.6f 150 to 159, M8.6h 160 to 169, M8.6g 170 to 179, M8.6i 180 to 189. `OnlineProtocol.Version` is still set by hand at each merge: the PR that merges second takes the next number.
+- **Message kinds** are reserved, so parallel PRs don't pick the same id: M8.5d2b 16 and 17 (and 58, 59 on the control link; M8.5d2b1 took 16, the rest are left for M8.5d2b2 and M8.5d2b3), M8.5e2 18 and 19 (and 62 to 65 on the control link), M8.8b 93 to 95, M8.8a2 96 to 99, M8.6b 100 to 109, M8.6c 110 to 129, M8.6d 130 to 139, M8.6e 140 to 149, M8.6f 150 to 159, M8.6h 160 to 169, M8.6g 170 to 179, M8.6i 180 to 189. `OnlineProtocol.Version` is still set by hand at each merge: the PR that merges second takes the next number.
 - **Shared between two tasks:** for each row below, whichever of the two merges second does the work, with the scenario named. Every task named here checks this table before its PR opens, and again after merging `dev`.
 
 | Tasks | The second to merge |
@@ -92,7 +92,7 @@ SR asked to finish M8 earlier by running the rest in parallel. For the tasks sti
 | M8.8a2, M8.6i | Lets `spawn_enemy` spawn the two bosses; M8.8a2 refuses them until M8.6i is merged. |
 | M8.6e2, M8.6h2 | Refuses a pick-up whose own tick falls while the server holds the player knocked down (as solo, `CanPickUp`). Scenario: a heavy's slam knocks the bot down beside a drop and the bot presses R: refused, the drop stays; after the get-up R takes it. |
 | M8.6e1, M8.6f1 | Uses the first one's fresh-press budget for guards: one budget per player, shared by Guard (Q) and skill guards (ADR 0004). |
-| M8.5d2b, M8.5e2a | Keeps one path in the game after a lost dungeon connection: join through the town, which routes back to a live dungeon, or takes the player in with the notice once the dungeon is confirmed gone. Scenario: with the game itself as one of the players, killing the dungeon ends in town with the notice, not on the login screen. Done by M8.5e2a (`OnlineDungeon`, `Travel`, `WorldTravel`; scenario `dungeon_process_killed`); M8.5d2b keeps only the pose and state on return. |
+| M8.5d2b2, M8.5e2a | Keeps one path in the game after a lost dungeon connection: join through the town, which routes back to a live dungeon, or takes the player in with the notice once the dungeon is confirmed gone. Scenario: with the game itself as one of the players, killing the dungeon ends in town with the notice, not on the login screen. Done by M8.5e2a (`OnlineDungeon`, `Travel`, `WorldTravel`; scenario `dungeon_process_killed`); M8.5d2b2 keeps only the pose and state on return. |
 | M8.5e2b, M8.6g | Finishes the release of a character whose Leave-run save failed. |
 
 ## Backend requests (asked on `ashgate-backend`, not built here)
@@ -203,7 +203,7 @@ Each hand-off to M8 and where it lands. "Deferred" ones say why.
 | The test link's `ConditionedLink.Submit` keeps one ordering clock per Godot channel for reliable and unreliable-ordered packets, which matches ENet in neither case. On Godot channel 0 the two use different ENet channels and are never ordered against each other (independent clocks). On a channel of 1 or more they share an ENet channel: an unreliable-ordered packet waits for the earlier reliable ones, never delays later reliable ones, and is dropped once stale. Under jitter the link instead lets a late unreliable-ordered packet hold back the packets after it. Fix then: clocks per ENet channel and those rules, with a unit test (on channel 1 under jitter, a reliable packet sent after a late unreliable-ordered one leaves at its own due time) (M8.1c) | M8.3a (done: one clock per ENet channel, stale packets counted apart from drops) |
 | The test link's conditions act above ENet, so ENet never sees loss and never resends: ENet's resends, its peer timeout and keepalive, and the 10 s dead-connection timeout (assumption 5) can't be tested with this harness (M8.1c) | M8.5d2a |
 | A goodbye followed by a forced close in the same tick is lost: a client drops the packets that arrive in the poll that sees the disconnect (ENet resets the peer's queues on a disconnect, and Godot's client-mode `close()` clears the packets not yet read), so it ends `Lost` with no goodbye. Today's goodbyes arrive because the server closes with disconnect-later. Kicks and forced closes must send the goodbye with disconnect-later, or at least a tick before the forced close. Proof: a server routine sends a `Disconnect` and force-closes in the same tick, and a connected bot reports `Lost` with the goodbye's reason (M8.1c) | Settled by M8.5d3b: both servers note each goodbye (and hello refusal) they send (`Sessions/ForcedCloses`); a forced close within the leaving timeout of it closes with disconnect-later instead and is forced only once that time passed (`online_forced_close_goodbye`, routine `goodbye_force_close`) |
-| A reconnect from inside a packet handler: `ClientConnection.HandOnArrived` and `ReleaseIn` copy their packets and hand each one to whatever `_session` is current, so a handler that calls `ConnectTo` mid-loop can feed the old connection's packets (even a stale `Welcome`) to the new session. Fix then: capture `_session` before the loop and stop once it changes, in both (M8.1c) | M8.5d2b |
+| A reconnect from inside a packet handler: `ClientConnection.HandOnArrived` and `ReleaseIn` copy their packets and hand each one to whatever `_session` is current, so a handler that calls `ConnectTo` mid-loop can feed the old connection's packets (even a stale `Welcome`) to the new session. Fix then: capture `_session` before the loop and stop once it changes, in both (M8.1c) | M8.5d2b2 |
 | A scenario can't release a bot: a bot's standard input carries only `stop`, which now fails the scenario (a bot stopped before its routine ended). A task that needs a bot to hold while the scenario checks the server adds a `signal <name>` input line and a routine-side wait for it, and keeps `stop` for bots a scenario forgot (M8.1c) | Settled by M8.2e3: `signal <name>` on a bot's standard input (`BotProcess.Signal`, `ScenarioRunner.HasSignal`); the `login_join` bot holds until `leave`; `stop` stays |
 | A bot can't expect an engine error: a server's `ExpectedEngineError` lets its scenario expect one, but a bot's own runner fails its routine on any engine error it logs, so such a bot can only set `MayEndEarly`. Fix then: pass the expected text to the bot (for example `--expect-engine-error <text>`) and let its runner skip that one (M8.1c) | The first task that needs a bot to log an expected engine error |
 | A bot doesn't log in yet: M8.1c's "log in with the in-memory store" bot step waits for the login flow (#274 note) | Settled by M8.2e3: the `login_join` bot routine logs in on the game's login screen and presses Enter world (`town_join_replaced`, `town_join_replaced_other_character`) |
@@ -212,7 +212,7 @@ Each hand-off to M8 and where it lands. "Deferred" ones say why.
 | A throwing bot `BetweenFrames` handler: in `ScenarioRunner._PhysicsProcess`, `PaceBotFrame()` runs before the parent-exit and stop checks, so a handler that throws skips the sleep and those checks; the bot spins at full speed and, if its parent was killed, stays orphaned using a core on the shared PC. Fix then: run the parent and stop checks first, and turn a handler exception into `Finish(Outcome.Fail, ...)` (M8.1c) | Settled by M8.2e3: the parent and stop checks run first, and a throwing handler fails the bot (`ScenarioRunner.PaceBotFrame`) |
 | Non-ASCII child output: `ChildProcess.Drain` decodes each 4 KiB chunk on its own with `Encoding.UTF8.GetString`, so a multi-byte character split across a chunk edge is corrupted. Fix then: one `Encoding.UTF8.GetDecoder()` per pipe (M8.1c) | M8.3c (done: `Testing/Utf8LineReader.cs`, one decoder per pipe, with a test splitting a character across a 4 KiB edge) |
 | A bot's `RoundTripMs` stamps the pong while it serves its connection between frames (about 1 ms late), a release client at the tick's poll (up to a frame, about 16.7 ms, later): a player reads up to a frame more than a bot on the same link (M8.1c) | The first task that shows ping to players |
-| A `Refused` connection (another version, server full, handshake timeout) is never retried automatically (M8.1b) | Settled by M8.2e3 for Enter world (`Sessions/JoinRetry.cs`): a hello refusal is never retried; a `ServerFull` or `HandshakeTimeout` goodbye before the town loads is. The game's own return after a lost dungeon connection is done by M8.5e2a (it joins the town, which routes it back while the run holds the character); M8.5d2b keeps the pose and state on return |
+| A `Refused` connection (another version, server full, handshake timeout) is never retried automatically (M8.1b) | Settled by M8.2e3 for Enter world (`Sessions/JoinRetry.cs`): a hello refusal is never retried; a `ServerFull` or `HandshakeTimeout` goodbye before the town loads is. The game's own return after a lost dungeon connection is done by M8.5e2a (it joins the town, which routes it back while the run holds the character); M8.5d2b2 keeps the reconnect after a drop |
 | `DataVersion.Current` is worked out lazily on the client's main thread at its first connect. It was measured at 143 to 153 ms on a client and 179 ms on a server child, in fresh processes, so the first connect hitches about 9 frames (M8.12 review) | M8.2e2b1 (worked out behind the login screen, deferred past its first frame; scenario runs keep the lazy first-connect path) |
 | The client's data refusal warning has no cap; that is fine while nothing retries a refused connection automatically (M8.12 review) | Settled by M8.2e3: `Diagnostics/DataRefusalWarnings.cs` caps the client's warnings like the server's |
 | The server's data refusal warning budget (8 versions per `DataWarnWindowTicks`) is shared by all peers, so one client sending junk versions can keep a real mismatched player from being named in that window (M8.12 review) | Settled by M8.2e3: a budget per peer address (2 versions from one address, 8 per window in all; `DataRefusalWarnings`, `online_data_refusal_log_capped`) |
@@ -239,7 +239,7 @@ Each hand-off to M8 and where it lands. "Deferred" ones say why.
 | Backend M7.3c "For the game": load rule (unusable items kept and written back, slots kept, unopenable chests), duplicate ids re-issued, data limits (definition ids ≤ 64, slot ids ≤ 32, ≤ 32 equipment slots, `MaxLevel` ≤ 20, `InventorySlots` ≤ 500), chest cap 200 never above the backend's, full-bag and chest-cap notices | M8.2b (rules), M8.10b and M8.3c (notices), M8.6g (cap at claim) |
 | Show items kept outside the slots: `ItemState` marks unusable bag, worn and board items but doesn't send the items a load kept aside past the data's slot counts (`Inventory.Outside`, `Equipment.Outside`, `RuneBoard.Outside`); requests naming them are refused `Unusable` (M8.10a review) | M8.10b |
 | M8.2b's "not issued yet" id renewal at load and `Inventory.Check`'s `Id >= Ids.Next` refusal assume one linear id counter; with id ranges a dungeon would renew, and refuse on re-add, any item the town issued above the dungeon's range (M8.2b review) | Settled by M8.5c1: both checks ask `ItemIdAuthority.IsUnissued` (an id above the counter, or in a range of the process's own not issued yet), so a dungeon keeps an id the town issued above its range |
-| `RunChests.ClaimAll` skips a roster player with no loaded record, and `DungeonRun` claims once, so a player who dropped and was saved before the grade is final gets no chests (M8.2b review) | M8.6g with M8.5d2b (keep a dropped roster player's record loaded until the claim, or claim again when the player is next loaded) |
+| `RunChests.ClaimAll` skips a roster player with no loaded record, and `DungeonRun` claims once, so a player who dropped and was saved before the grade is final gets no chests (M8.2b review) | M8.6g with M8.5d2b2 (keep a dropped roster player's record loaded until the claim, or claim again when the player is next loaded) |
 | `SkillTree.Restore` checks neither a skill's `RequiredLevel`, the points spent against the points earned, nor the stored branch against the level (a branch stored below level 10 loads, and the backend would answer 400 on the skill write) (M8.2b review) | M8.2e1: the join load keeps a skill above the level or without its prerequisite as stored, clears a branch stored below the advanced level (its skills dropped with their points refunded, as a level-down does), holds the points of rows kept as stored, and logs points spent over those earned |
 | M7.4: reference `Ashgate.BackendClient`, base URL from config, character create and delete with conformance entries, one long-lived client per process, `Unauthorized` means log in again, block a second login while one is out (M7.4) | M8.2a, M8.2d |
 | M7.4: server key from the server's own config, out of the zip and depot; lost-answer resend rules; one write in flight per character across progress, skill and item writes; never fold new gains into an unsettled write; clamp out-of-range reads; level-down below 10 is two writes (M7.4) | M8.1b (key), M8.2c (queue and rules) |
@@ -296,10 +296,10 @@ M8.2e3                         ──► M8.2g
 M8.2e (all five parts)         ──► M8.3a, M8.10b (+ M8.10a), M8.8a (+ M8.3c), M8.2f (+ BE-1)
 M8.3a + M8.3b + M8.10b         ──► M8.3c
 M8.4a + M8.3c                  ──► M8.4b
-M8.5a + M8.4b + M8.2c          ──► M8.5b ──► M8.5c, M8.5d, M8.5e (M8.5b1 needs only M8.4b and M8.2c; M8.5b1 ──► M8.5b2a ──► M8.5b2b1 ──► M8.5b2b2 ──► M8.5b3a ──► M8.5b3b; M8.5c1 ──► M8.5c2a ──► M8.5c2b; M8.5d1 ──► M8.5d2a ──► M8.5d2b, and M8.5d3a ──► M8.5d3b alone)
+M8.5a + M8.4b + M8.2c          ──► M8.5b ──► M8.5c, M8.5d, M8.5e (M8.5b1 needs only M8.4b and M8.2c; M8.5b1 ──► M8.5b2a ──► M8.5b2b1 ──► M8.5b2b2 ──► M8.5b3a ──► M8.5b3b; M8.5c1 ──► M8.5c2a ──► M8.5c2b; M8.5d1 ──► M8.5d2a ──► M8.5d2b1 ──► M8.5d2b2, M8.5d2b3, and M8.5d3a ──► M8.5d3b alone)
 M8.6a + M8.3a                  ──► M8.6b1 ──► M8.6d1 ──► M8.6e1, and M8.6b1 ──► M8.6f1 (+ M8.10a)
 M8.6a                          ──► M8.6c1, M8.6h1 (+ M8.10a, M8.5c1)
-M8.6b1 + M8.5d2b               ──► M8.6b2 (+ question 1)
+M8.6b1 + M8.5d2b1              ──► M8.6b2 (+ question 1)
 M8.6b2 + M8.6c1                ──► M8.6c2
 M8.6c2 + M8.6d1                ──► M8.6d2 ──► M8.6i
 M8.6d2 + M8.6e1                ──► M8.6e2 ──► M8.6j, M8.6g
@@ -1012,6 +1012,11 @@ Issue: #362
 
 Acceptance: the first acceptance scenario's pose, off-floor and dead cases; `relogin_during_dungeon_window` comes back at the held pose, not the spawn.
 
+**Split** (M8.5d2b task chat, 2026-12-30): too big for one PR (a new start-pose message with the client's placement, the server's life state and floor check, the game's own reconnect, and nine hand-offs), so it runs as three, each with its own issue. Together they cover the bullets and acceptance above. The `Depends on:` lines name the part each later task needs ("Parallel order"): M8.6b2 and M8.6h2 need M8.5d2b1, M8.6g needs M8.5d2b1 and M8.5d2b2 (the chests of a dropped player); M8.5d2b3 blocks no other task, only the release.
+- **M8.5d2b1** (#362, retitled): the state on return (the first bullet) and the acceptance above: a reconnect and a relogin takeover come back at the held pose with the held life state, and a pose with no floor below it goes to the dungeon's entry.
+- **M8.5d2b2** (#375, after M8.5d2b1): the ledger rows of the second bullet: the game's own reconnect after a drop (M8.1b), a reconnect from inside a packet handler (M8.1c), and the chests of a dropped roster player (with M8.6g). Acceptance: an online scenario where the game's dungeon connection ends and the game joins again on its own, back in the same run at the held pose within its window; a test that the old connection's packets never reach the new session.
+- **M8.5d2b3** (#376, after M8.5d2b1): the #352 hand-offs marked M8.5d2b in M8.5d2's list above. #362's comments (M8.5d2a's review lows, which this section doesn't assign) are read there, and each gets an owner.
+
 ### M8.5d3: Connection limits on the servers
 
 Depends on: M8.5b  
@@ -1145,7 +1150,7 @@ Acceptance: the unit tests of the first acceptance bullet below, and one per lim
 
 ### M8.6b2: Players in the dungeon
 
-Depends on: M8.6b1, M8.5d2b (the start pose on a reconnect)  
+Depends on: M8.6b1, M8.5d2b1 (the start pose on a reconnect)  
 Gate: none  
 Issue: #260
 
@@ -1286,6 +1291,7 @@ Issue: #263
 - HP, damage carry (`TargetSnapshot.DamageCarry`, kept on the server and never sent to clients), knockdown, death and the 3 revives per player per run (`PlayerLife`) are the server's; the revive panel asks the server. A player revived with its body outside a sealed room revives at that room's entry, inside it (assumption 9). A dead player's body doesn't collide with enemies or gates and isn't a target (assumption 15). The run fails when every connected roster player is out (assumption 5).
 - Other players' HP shows in the party frame.
 - **Drops** (assumption 5): enemy hits held for a player resolve at its drop; enemy attacks already started at the drop (a telegraph running, a projectile in flight) resolve against the dropped player's last pose, since "no target" means only that it isn't picked for new attacks; the server keeps a dropped player's reaction state (hitstun, knockdown, get-up) and sends it with the pose on reconnect as a forced state. A relogin takeover (a fresh token's join while the dungeon still holds the old connection, M8.5e1) keeps it the same way.
+- **The life on a reconnect** (from M8.5d2b1's review): the revive panel of a player that comes back dead or out reads the start pose's life and count (`StartPoseMessage`: `Dead` with the revives left after the one on offer, `Out` with none), not the client's own count. Scenario: a player held dead with 2 left comes back with the panel showing 2; one held out comes back with no Revive button.
 
 Acceptance:
 - Online scenario: a grunt's hit on the bot lowers its HP on the server and on both clients by the same amount; a dodge with invulnerability at that tick avoids it.
@@ -1356,6 +1362,7 @@ Issue: #264
 - Skill guards: a skill's guard and perfect-guard windows count from the skill's start at the player's own tick (the start is the player's own state; `SkillStartTick`, not `FreshGuardPressTick`, M5.2e), with the fresh-press budget tracked from the commands.
 - A skill press (key or sequence) is a request the server checks with its own record (learned rank, MP, cooldown, branch, items and runes) before opening the skill's activations; the use snapshot is built on the server (ADR 0004), and the client's prediction shows the skill at once and is cancelled if the server refuses (with the "Not ready" cue).
 - MP, cooldowns, Wrath (the gauge, the perfect-guard roll from a per-player seeded stream on the server, the ultimate and its buff) are the server's; each starts the run as in solo for every roster player (no late joiner, assumption 5).
+- **On a reconnect and a relogin takeover** (from M8.5d2b1's review): the client builds a fresh player (full MP, empty Wrath, every cooldown ready), so the server sends its MP, cooldowns and Wrath with the welcome or as a forced state. Scenario: a player drops with a skill on cooldown, reconnects, and the server refuses that skill ("Not ready").
 - Wrath fill per room gets the party-size multiplier (assumption 10, default 1).
 - Playtest note in the PR: two clients on this PC, one of them with a 50 ms one-way harness delay (or a friend over the internet): moving, combos, skills, guard, perfect guard and dodge timing, hit-stop and damage numbers, an ultimate, and a full run; what to compare with the offline test room.
 
@@ -1368,7 +1375,7 @@ Acceptance:
 
 ## M8.6g: Run results on the server
 
-Depends on: M8.6e2, M8.5c1, M8.5d2b, M8.10a  
+Depends on: M8.6e2, M8.5c1, M8.5d2b1 (the life state on a reconnect), M8.5d2b2 (the chests of a dropped roster player), M8.10a  
 Gate: none
 
 - Shares rows of the "Parallel order" table. Before M8.6i, the server test routine that shortens the dungeon makes a room without a boss the last one.
@@ -1401,7 +1408,7 @@ Acceptance: unit tests for one claim per player per tick, a claim before `Landed
 
 ### M8.6h2: Loot on the server
 
-Depends on: M8.6h1, M8.6d2, M8.5d2b  
+Depends on: M8.6h1, M8.6d2, M8.5d2b1 (the life state: a dead player's pick-up)  
 Gate: none  
 Issue: #266
 

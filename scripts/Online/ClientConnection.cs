@@ -133,6 +133,9 @@ public partial class ClientConnection : Node
     /// <summary>The player's own level, EXP and skill state as the server last sent it, or null.</summary>
     public SkillStateMessage? OwnSkills { get; private set; }
 
+    /// <summary>Where a dungeon put the player that joined it, with its life state; null before it came (a town sends none).</summary>
+    public StartPoseMessage? StartPose { get; private set; }
+
     /// <summary>The longest chat line the town takes, from its chat setup; null before it came.</summary>
     public int? ChatMaxChars { get; private set; }
 
@@ -301,6 +304,7 @@ public partial class ClientConnection : Node
         Handoff = null;
         OwnItems = null;
         OwnSkills = null;
+        StartPose = null;
         ChatMaxChars = null;
         IgnoredJoinAnswers = 0;
         LeaveRunSent = false;
@@ -830,6 +834,9 @@ public partial class ClientConnection : Node
                 break;
             case SkillStateMessage skills:
                 OwnSkills = skills;
+                break;
+            case StartPoseMessage start:
+                StartPose = start;
                 break;
             case ChatSetupMessage setup:
                 ChatMaxChars = setup.MaxMessageChars;

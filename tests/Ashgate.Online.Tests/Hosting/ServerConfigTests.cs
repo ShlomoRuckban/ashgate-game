@@ -61,7 +61,7 @@ public class ServerConfigTests
                      "party_start_handoff_ticks", "dungeons", "link_port", "dungeon_first_port", "dungeon_last_port", "max_dungeons",
                      "dungeon_start_timeout_ticks", "dungeon_token_expiry_ticks", "dungeon_route_wait_ticks", "dungeon_exit_timeout_ticks", "dungeon_end_timeout_ticks",
                      "dungeon_idle_return_ticks", "dungeon_address", "dungeon_id_range_size", "dungeon_id_refill_percent", "id_range_file",
-                     "dungeon_relink_ticks", "dungeon_relink_retry_ticks", "dungeon_reconnect_window_ticks", "dead_connection_timeout_ms",
+                     "dungeon_relink_ticks", "dungeon_relink_retry_ticks", "dungeon_reconnect_window_ticks", "dead_connection_timeout_ms", "dungeon_floor_check_m",
                      "dungeon_link_ping_ticks", "dungeon_link_silence_ticks" })
             Assert.Contains(result.Notes, n => n.Contains($"no {name}"));
         // The defaults' save timeout is longer than their close wait; that is only told when the file set one of them.
@@ -100,11 +100,12 @@ public class ServerConfigTests
               "dungeon_token_expiry_ticks": 700, "dungeon_route_wait_ticks": 450, "dungeon_exit_timeout_ticks": 800, "dungeon_end_timeout_ticks": 900,
               "dungeon_idle_return_ticks": 460, "dungeon_address": "d.example.org", "dungeon_id_range_size": 5000, "dungeon_id_refill_percent": 20,
               "id_range_file": "user://ranges.json", "dungeon_relink_ticks": 470, "dungeon_relink_retry_ticks": 30,
-              "dungeon_reconnect_window_ticks": 480, "dead_connection_timeout_ms": 4000, "dungeon_link_ping_ticks": 40, "dungeon_link_silence_ticks": 490 }
+              "dungeon_reconnect_window_ticks": 480, "dead_connection_timeout_ms": 4000, "dungeon_floor_check_m": 7, "dungeon_link_ping_ticks": 40, "dungeon_link_silence_ticks": 490 }
             """);
         Assert.Null(result.Error);
         var c = result.Config!;
         Assert.Equal(480, c.DungeonReconnectWindowTicks);
+        Assert.Equal(7, c.DungeonFloorCheckM);
         Assert.Equal(4000, c.DeadConnectionTimeoutMs);
         Assert.Equal(25000, c.Port);
         Assert.Equal("*", c.BindAddress);
@@ -241,7 +242,7 @@ public class ServerConfigTests
         var result = Parse("""
             { "max_dungeons": 0, "dungeon_start_timeout_ticks": -1, "dungeon_end_timeout_ticks": 99999999, "dungeon_idle_return_ticks": 0, "party_start_handoff_ticks": 0,
               "dungeon_route_wait_ticks": 0, "dungeon_relink_ticks": 0, "dungeon_relink_retry_ticks": 99999999,
-              "dungeon_reconnect_window_ticks": 0, "dead_connection_timeout_ms": 999, "dungeon_link_ping_ticks": 0, "dungeon_link_silence_ticks": 99999999 }
+              "dungeon_reconnect_window_ticks": 0, "dead_connection_timeout_ms": 999, "dungeon_floor_check_m": 0, "dungeon_link_ping_ticks": 0, "dungeon_link_silence_ticks": 99999999 }
             """);
         Assert.Null(result.Error);
         var config = result.Config!;
@@ -258,9 +259,11 @@ public class ServerConfigTests
         Assert.Equal(ServerConfig.MaxDeadConnectionTimeoutMs, Parse("{ \"dead_connection_timeout_ms\": 999999 }").Config!.DeadConnectionTimeoutMs);
         Assert.Equal(Ashgate.Online.Instances.InstanceLimits.DefaultLinkPingTicks, config.Instances.LinkPingTicks);
         Assert.Equal(Ashgate.Online.Instances.InstanceLimits.MaxTicks, config.Instances.LinkSilenceTicks);
+        Assert.Equal(ServerConfig.DefaultDungeonFloorCheckM, config.DungeonFloorCheckM);
+        Assert.Equal(ServerConfig.MaxDungeonFloorCheckM, Parse("{ \"dungeon_floor_check_m\": 1000 }").Config!.DungeonFloorCheckM);
         foreach (var name in new[] { "max_dungeons", "dungeon_start_timeout_ticks", "dungeon_end_timeout_ticks", "dungeon_idle_return_ticks", "party_start_handoff_ticks",
                      "dungeon_route_wait_ticks", "dungeon_relink_ticks", "dungeon_relink_retry_ticks", "dungeon_reconnect_window_ticks", "dead_connection_timeout_ms",
-                     "dungeon_link_ping_ticks", "dungeon_link_silence_ticks" })
+                     "dungeon_floor_check_m", "dungeon_link_ping_ticks", "dungeon_link_silence_ticks" })
             Assert.Contains(result.Notes, n => n.Contains($"{name} ") && n.Contains("is out of range"));
     }
 

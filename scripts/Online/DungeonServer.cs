@@ -36,7 +36,8 @@ namespace Ashgate.Online;
 /// A player's Leave run (<see cref="LeaveRunMessage"/>), or the town's word that it left the party during the run
 /// (<see cref="DropPlayer"/>), sends it back to town; so does no input for a while after a clear (<see cref="DungeonPlayers.IdleReturnTicks"/>).
 /// A connection that says goodbye, or that ENet drops after <see cref="ServerConfig.DeadConnectionTimeoutMs"/> of silence, leaves its
-/// player held for its reconnect window (<see cref="DungeonPlayers.ReconnectWindowTicks"/>); its node stays where it was.
+/// player held for its reconnect window (<see cref="DungeonPlayers.ReconnectWindowTicks"/>); its node stays where it was. A reconnect
+/// or a relogin takeover comes back at the pose held, with the life held (<see cref="StartPoseMessage"/>, <see cref="DungeonReturn"/>).
 /// </summary>
 public partial class DungeonServer : Node
 {
@@ -75,6 +76,9 @@ public partial class DungeonServer : Node
     // The characters the last relink named: a let-go queued while unlinked for any other one was told by the relink itself.
     private HashSet<Guid>? _relinkHeld;
     private bool _parentGoneSeen;
+    // The dungeon's entry, where a first join starts, and the layers its floors are on (the player's ledge probe's).
+    private PresencePose _entry;
+    private uint _floorMask = 1;
 
     public ServerConfig? Config { get; private set; }
 
@@ -169,6 +173,7 @@ public partial class DungeonServer : Node
         _requests = new DungeonRequests(_players, config.Requests);
         _chat = new DungeonChat(_players, config.Chat);
         if (LoadScene() is not { } spawn) return $"{DungeonRun.DungeonScene} can't be loaded as a dungeon with a player to spawn from";
+        _entry = spawn;
         var tuning = TownPresenceData.Load(Tag);
         _presence = new TownPresence(tuning, spawn, line => GD.Print($"{Tag} {line}"));
         GD.Print($"{Tag} scene {DungeonRun.DungeonScene}: {_scene!.Rooms.Count} rooms, quiet; players spawn at ({spawn.X:0.##}, {spawn.Y:0.##}, {spawn.Z:0.##}); "
@@ -502,11 +507,14 @@ public partial class DungeonServer : Node
             switch (e)
             {
                 case DungeonJoined joined:
+                    var start = Start(joined);
                     Send(joined.PeerId, joined.Result);
+                    // Before the item and skill state: the client enters the scene once those came, so it holds its start by then.
+                    Send(joined.PeerId, DungeonReturn.Message(start, joined.Player.Life));
                     Send(joined.PeerId, joined.Items);
                     Send(joined.PeerId, joined.Skills);
                     Send(joined.PeerId, _chat!.Setup);
-                    Spawn(joined.Player.PlayerId, joined.Player.CharacterId, joined.PeerId, joined.Result.CharacterName);
+                    Spawn(joined.Player.PlayerId, joined.Player.CharacterId, joined.PeerId, joined.Result.CharacterName, start.Pose);
                     _connections!.Line($"peer {joined.PeerId} joined the dungeon as player {joined.Player.PlayerId}{(joined.Resumed ? " (resumed)" : "")}", _tick);
                     break;
                 case DungeonJoinRefused refused:
@@ -585,6 +593,7 @@ public partial class DungeonServer : Node
             return null;
         }
         var spawn = scene.GetNodeOrNull<Node3D>("SpawnPoint")?.Transform ?? player.Transform;
+        _floorMask = player.LedgeProbeMask;
         foreach (var child in scene.GetChildren())
         {
             if (child is not (PlayerController or PlayerInput or ThirdPersonCamera or CanvasLayer or ComboTracker or GroundDrops)) continue;
@@ -621,21 +630,70 @@ public partial class DungeonServer : Node
         }
     }
 
-    /// <summary>A player joined: its node at the spawn, its pose held from there (a resumed player's too: its client starts at the spawn).</summary>
-    private void Spawn(long playerId, Guid characterId, int peerId, string name)
+    /// <summary>A player joined: its node at <paramref name="at"/>, where its client starts too, and its pose held from there.</summary>
+    private void Spawn(long playerId, Guid characterId, int peerId, string name, PresencePose at)
     {
-        _presence!.Join(playerId, peerId, name, _tick);
+        _presence!.Join(playerId, peerId, name, _tick, at);
         if (_nodes.TryGetValue(playerId, out var known))
         {
-            if (_presence.PoseOf(playerId) is { } at) Place(known, at);
+            Place(known, at);
             return;
         }
         // The id is set before the node enters the tree, as every player node's is.
         var node = new TownPlayer { Name = TownPlayer.NodeName(playerId), PlayerId = playerId, CharacterId = characterId };
-        if (_presence.PoseOf(playerId) is { } pose) Place(node, pose);
+        Place(node, at);
         _nodes[playerId] = node;
         PlayerNodes.AddChild(node);
     }
+
+    /// <summary>
+    /// Where a joined player starts (<see cref="DungeonReturn"/>): a reconnect or a relogin takeover at the pose the dungeon held, unless
+    /// it is living and that pose has no floor below it; a first join at the entry.
+    /// </summary>
+    private DungeonStart Start(DungeonJoined joined)
+    {
+        var id = joined.Player.PlayerId;
+        var start = DungeonReturn.Choose(joined.Resumed, _presence!.PoseOf(id), _entry, joined.Player.Life, HasFloor);
+        var life = joined.Player.Life;
+        var lifeText = $"{life.State.ToString().ToLowerInvariant()}{(life.RevivesLeft is { } left ? $", {left} revives left" : "")}";
+        var p = start.Pose;
+        var at = FormattableString.Invariant($"({p.X:0.###}, {p.Y:0.###}, {p.Z:0.###})");
+        switch (start.Reason)
+        {
+            case StartReason.Held:
+                GD.Print($"{Tag} player {id} comes back at its held pose {at}, {lifeText}");
+                break;
+            case StartReason.NoFloor when _presence.PoseOf(id) is { } held:
+                GD.Print(FormattableString.Invariant($"{Tag} player {id}'s held pose ({held.X:0.###}, {held.Y:0.###}, {held.Z:0.###}) has no floor within {Config!.DungeonFloorCheckM} m below; ")
+                    + $"it comes back at the dungeon's entry {at}, {lifeText}");
+                break;
+            case StartReason.NoHeldPose:
+                GD.Print($"{Tag} player {id} has no held pose; it comes back at the dungeon's entry {at}, {lifeText}");
+                break;
+        }
+        return start;
+    }
+
+    // From just above the feet, so a body resting on the floor still finds it.
+    private const float FloorProbeLift = 0.05f;
+
+    /// <summary>Whether the dungeon's floor is within <see cref="ServerConfig.DungeonFloorCheckM"/> below <paramref name="pose"/>.</summary>
+    private bool HasFloor(PresencePose pose)
+    {
+        var at = new Vector3(pose.X, pose.Y, pose.Z);
+        using var query = PhysicsRayQueryParameters3D.Create(at + Vector3.Up * FloorProbeLift, at + Vector3.Down * Config!.DungeonFloorCheckM, _floorMask);
+        return _scene!.GetWorld3D().DirectSpaceState.IntersectRay(query).Count > 0;
+    }
+
+#if DEBUG
+    /// <summary>Test only: puts player <paramref name="playerId"/>'s held pose and node at <paramref name="pose"/>. False when it has no pose here.</summary>
+    public bool PlaceForTest(long playerId, PresencePose pose)
+    {
+        if (_presence?.Place(playerId, pose) != true) return false;
+        if (_nodes.TryGetValue(playerId, out var node)) Place(node, pose);
+        return true;
+    }
+#endif
 
     private void Despawn(long playerId)
     {

@@ -31,6 +31,6 @@ internal static class MotionSamples
                 [.. Enumerable.Range(0, ReportedInput.MaxPresses).Select(j => new ReportedPress(CommandKind.Skill, Direction.Back, 1 + j % 9))]))),
             new ValueList<ReportedStart>(Enumerable.Range(0, PlayerReportMessage.MaxStarts).Select(i =>
                 new ReportedStart(long.MaxValue - PlayerReportMessage.MaxStarts + i, StartKind.Attack, new string('a', ItemWire.MaxIdBytes))))),
-        new ForcedStateMessage(uint.MaxValue, long.MaxValue, long.MaxValue, PresenceSamples.Sprinting),
+        new ForcedStateMessage(uint.MaxValue, long.MaxValue, long.MaxValue, PresenceSamples.Sprinting, PlayerHitSamples.Longest),
     ];
 }

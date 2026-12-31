@@ -24,6 +24,16 @@ public enum MotionOutcome
 
     /// <summary>The sender has no player here.</summary>
     NotHere,
+
+    /// <summary>
+    /// Ignored during the player's hit reaction (<see cref="DungeonMotion.Hitstun"/>): an action state or start from the reaction's
+    /// tick on, or a walk state after its window. <see cref="MotionResult.Forced"/> is the reaction's one forced state when this
+    /// report sent it (a hitstun correction, not a limit break). Its input frames still count.
+    /// </summary>
+    Hitstun,
+
+    /// <summary>Ignored while the server holds the player dead or out (<see cref="DungeonMotion.SetDown"/>): its pose stays at its body.</summary>
+    Down,
 }
 
 /// <summary>The limit a report broke.</summary>
@@ -123,6 +133,16 @@ public readonly record struct MotionSend(long PlayerId, IMessage Message);
 /// <summary>A server tick's forced-state work: the re-sends, and the players to drop as dead connections.</summary>
 public sealed record MotionStep(IReadOnlyList<MotionSend> Sends, IReadOnlyList<long> Drops);
 
+/// <summary>A taken start as the history keeps it (<see cref="Start"/>, its own tick clamped) and as its client sent it (<see cref="Sent"/>).</summary>
+public readonly record struct TakenStart(ReportedStart Start, ReportedStart Sent);
+
+/// <summary>
+/// What a hit reaction took back (<see cref="DungeonMotion.Hitstun"/>): the starts taken with an own tick at or after its tick (refund
+/// their skills, close their activations), and the forced state sent when an action state from then on had been taken (the
+/// client goes back to the reaction's start point), or null.
+/// </summary>
+public sealed record HitstunResult(IReadOnlyList<TakenStart> RolledBack, ForcedStateMessage? Forced);
+
 /// <summary>
 /// The dungeon's copy of each player's movement (engine-free; question 1, answer (B)): the owner's reports are its pose, within
 /// limits. Each report is numbered (as in town) and names the last forced state its client applied; its own tick and view tick
@@ -133,6 +153,16 @@ public sealed record MotionStep(IReadOnlyList<MotionSend> Sends, IReadOnlyList<l
 /// clamp, so it is never after the server's; the gaps between ticks (own-tick rate, start spacing) are judged at ticks that may lead by
 /// the clock's tolerance and reach back by a stall's credit. A limit break's forced state keeps the start spacing.
 /// Accepted reports go into the player's <see cref="ReportHistory"/>.
+/// <para>
+/// <b>Hitstun</b> (plan M8.6e): while the server holds a player in a hit reaction from own tick T (<see cref="Hitstun"/>), starts and
+/// action states (dodge, attack, skill states) stamped from T on are ignored, as are walk, sprint and air states after the window
+/// (T plus the round trip plus <see cref="MotionTuning.HitstunJitterTicks"/>, at least as long after the reaction's event went out as
+/// its one-way delay plus the margin, at most the view-lag cap after it), answered by one forced state per reaction carrying it
+/// (a hitstun correction, not a limit break; once it is sent, later ones are ignored without another). Inside the window, walk,
+/// sprint and air poses newer than the last taken are judged as usual and move the reaction's start point; reports that show the
+/// reaction (knockback, knocked down) end the window and are taken within its knockback's metres from the start point, at the
+/// knockback's cap. Every forced state sent during a reaction carries it, with the start point as its pose.
+/// </para>
 /// A raised cap needs a taken start (an attack's, launch's or hover's one the lookup knows, within its action's duration) and
 /// holds only until the start's movement budget (the dodge's or the action's data's metres times <see cref="MotionTuning.SpeedSlack"/>)
 /// is used; a charge run's is held while its reports stay in it. The last report's speed covers at most a report's first tick, a speed
@@ -257,12 +287,42 @@ public sealed class DungeonMotion
         public long? LastBreakLine { get; set; }
         public long ClampsSinceLine { get; set; }
         public long? LastClampLine { get; set; }
+
+        /// <summary>The taken starts, the newest last (the newest <see cref="KeptStarts"/>), so a reaction can take back those after its tick.</summary>
+        public List<TakenStart> Taken { get; } = [];
+        public Reaction? Reaction { get; set; }
+        public bool Down { get; set; }
+        public long HitstunCorrections { get; set; }
     }
+
+    /// <summary>A hit reaction the server holds, from the own tick of its state on.</summary>
+    private sealed class Reaction(ReactionState state, PresencePose start, long windowEnd, long lastTick)
+    {
+        public ReactionState State { get; } = state;
+
+        /// <summary>Where the reaction starts: the latest accepted pose before it, or inside its window.</summary>
+        public PresencePose Start { get; set; } = start;
+
+        /// <summary>The first own tick after the window in which walk, sprint and air poses still move <see cref="Start"/>.</summary>
+        public long WindowEnd { get; } = windowEnd;
+
+        /// <summary>The newest own tick taken (a later report stamped earlier never moves the start point).</summary>
+        public long LastTick { get; set; } = lastTick;
+
+        /// <summary>The owner's reports showed the reaction, which ends the window.</summary>
+        public bool Shown { get; set; }
+
+        /// <summary>Its one forced state went out: later states it would answer are ignored without another.</summary>
+        public bool ForcedSent { get; set; }
+    }
+
+    private const int KeptStarts = 32;
 
     public const string ForcedLine = "broke a movement limit";
     public const string ResendLine = "re-sent forced state";
     public const string DropLine = "never acknowledged forced state";
     public const string ClampLine = "tick clamped to the view-lag cap";
+    public const string HitstunLine = "hitstun correction";
 
     private readonly Dictionary<long, Player> _players = [];
     private readonly MotionTuning _tuning;
@@ -304,6 +364,9 @@ public sealed class DungeonMotion
 
     public ForcedStates? ForcedOf(long playerId) => _players.TryGetValue(playerId, out var p) ? p.Forced : null;
 
+    /// <summary>Whether the server holds the player dead or out (<see cref="SetDown"/>).</summary>
+    public bool IsDown(long playerId) => _players.TryGetValue(playerId, out var p) && p.Down;
+
     /// <summary>Limit breaks (forced states sent for a report) of the player so far.</summary>
     public long BreaksOf(long playerId) => _players.TryGetValue(playerId, out var p) ? p.Breaks : 0;
 
@@ -312,6 +375,83 @@ public sealed class DungeonMotion
 
     /// <summary>Presses and starts of the player refused inside a forced state's window so far.</summary>
     public long RefusedActionsOf(long playerId) => _players.TryGetValue(playerId, out var p) ? p.RefusedActions : 0;
+
+    /// <summary>Forced states sent to the player for its hit reactions (hitstun corrections) so far; they don't count in <see cref="BreaksOf"/>.</summary>
+    public long HitstunCorrectionsOf(long playerId) => _players.TryGetValue(playerId, out var p) ? p.HitstunCorrections : 0;
+
+    /// <summary>The hit reaction the server holds the player in, if one is running or due, else null.</summary>
+    public ReactionState? ReactionOf(long playerId) => _players.TryGetValue(playerId, out var p) ? p.Reaction?.State : null;
+
+    /// <summary>The reaction's start point (the pose its forced states carry), if one is held, else null.</summary>
+    public PresencePose? ReactionStartOf(long playerId) => _players.TryGetValue(playerId, out var p) ? p.Reaction?.Start : null;
+
+    /// <summary>
+    /// A held hit landed on the player with <paramref name="reaction"/>, from its own tick <see cref="ReactionState.FromTick"/>, on
+    /// <paramref name="serverTick"/>: the reaction replaces any earlier one. Every running action ends (the hit interrupts it) and
+    /// spacing is forgotten; the starts taken from its tick on are taken back (returned), and the history keeps no dodge or raised
+    /// guard from then on (<see cref="ReportHistory.Rollback"/>). The start point is the latest accepted pose that isn't an action
+    /// state from its tick on; when such a state had been taken, the server's pose goes back there and the reaction's one forced state
+    /// goes out now. Null when the player isn't here.
+    /// </summary>
+    public HitstunResult? Hitstun(long playerId, ReactionState reaction, long serverTick)
+    {
+        if (!_players.TryGetValue(playerId, out var p)) return null;
+        var from = Math.Max(reaction.FromTick, 0);
+        var rolledBack = p.Taken.Where(t => t.Start.OwnTick >= from).ToList();
+        p.Taken.RemoveAll(t => t.Start.OwnTick >= from);
+        p.History.Rollback(from);
+        var start = p.History.NewestWhere(e => e.OwnTick < from || !IsAction(e.Motor));
+        var undone = p.History.Newest is { } newest && (start is null || newest.OwnTick != start.Value.OwnTick);
+        var pose = start?.Pose ?? p.Pose;
+        var rtt = p.RoundTripTicks;
+        var windowEnd = Math.Max(from + rtt, serverTick + (rtt + 1) / 2) + _tuning.HitstunJitterTicks;
+        windowEnd = Math.Max(Math.Min(windowEnd, serverTick + _tuning.ViewLagCapTicks), from);
+        p.Reaction = new Reaction(reaction with { FromTick = from }, pose, windowEnd, start?.OwnTick ?? long.MinValue);
+        p.Act = default;
+        p.Space = default;
+        p.Pose = pose;
+        ForcedStateMessage? forced = null;
+        if (undone)
+        {
+            forced = SendForced(p, serverTick, keepSpacing: false, cancelFrom: from);
+            LogHitstun(p, "an action state after the hit had been taken", forced.Id);
+        }
+        return new HitstunResult(rolledBack, forced);
+    }
+
+    /// <summary>
+    /// A fresh client process joined while the server holds the player in a reaction that is still running on
+    /// <paramref name="serverTick"/>: one forced state carrying it, from its start point (a dropped player keeps its reaction).
+    /// Null when it holds none.
+    /// </summary>
+    public ForcedStateMessage? ReactionOnJoin(long playerId, long serverTick)
+    {
+        if (!_players.TryGetValue(playerId, out var p) || p.Reaction is not { } r) return null;
+        if (serverTick >= r.State.EndTick)
+        {
+            p.Reaction = null;
+            return null;
+        }
+        var forced = SendForced(p, serverTick, keepSpacing: false, cancelFrom: r.State.FromTick);
+        LogHitstun(p, "joined during its reaction", forced.Id);
+        return forced;
+    }
+
+    /// <summary>
+    /// The server holds the player dead or out (<paramref name="down"/>), or living again (a revive): while down its reports are
+    /// ignored (<see cref="MotionOutcome.Down"/>), so a client can't walk its body away; back up, its next report is judged as a
+    /// join's first, from the body's pose.
+    /// </summary>
+    public void SetDown(long playerId, bool down)
+    {
+        if (!_players.TryGetValue(playerId, out var p) || p.Down == down) return;
+        p.Down = down;
+        p.Reaction = null;
+        EndActions(p);
+        if (down) return;
+        p.LastOwnTick = null;
+        p.JudgeFromServerTick = null;
+    }
 
     /// <summary>
     /// A player joined at <paramref name="pose"/> (its start or reconnect pose), or joined again with a fresh client: report numbers
@@ -342,6 +482,9 @@ public sealed class DungeonMotion
     /// </summary>
     public void Leave(long playerId) => _players.Remove(playerId);
 
+    /// <summary>The player's measured round trip in ticks as set (<see cref="SetRoundTrip"/>; the view-lag cap until then), or the cap for a player not here.</summary>
+    public int RoundTripOf(long playerId) => _players.TryGetValue(playerId, out var p) ? p.RoundTripTicks : _tuning.ViewLagCapTicks;
+
     /// <summary>The player's measured round trip, which sizes a forced state's cancel window (at most the view-lag cap).</summary>
     public void SetRoundTrip(long playerId, int ticks)
     {
@@ -356,6 +499,7 @@ public sealed class DungeonMotion
     {
         if (!_players.TryGetValue(playerId, out var p)) return null;
         p.Pose = pose;
+        if (p.Reaction is { } r) r.Start = pose;
         // The player broke nothing: its next starts aren't held to the spacing of the actions the move ended.
         var message = SendForced(p, serverTick, keepSpacing: false);
         _log($"player {p.Id} moved by the server ({reason}); forced state {message.Id}");
@@ -401,6 +545,11 @@ public sealed class DungeonMotion
         CountClamps(p, ownCounted, view.Clamped, report, serverTick);
         var tick = own.Tick;
         if (applied == AppliedIdCheck.Acknowledges) p.Forced.Acknowledge(tick);
+        if (p.Down)
+        {
+            p.LastSequence = report.Sequence;
+            return MotionResult.Of(MotionOutcome.Down);
+        }
 
         // Frames and starts the server hasn't seen yet (by their ticks as sent), judged at their clamped ticks; a press or start
         // inside a forced state's window is refused.
@@ -423,6 +572,13 @@ public sealed class DungeonMotion
             frames.Add(kept.Count == frame.Presses.Count && at == frame.Tick ? frame
                 : frame with { Tick = at, Presses = new ValueList<ReportedPress>(kept) });
         }
+
+        // A hit reaction from its tick on: action states and starts, and walk states after its window, are ignored.
+        var reaction = p.Reaction;
+        if (reaction is not null && tick >= reaction.State.EndTick) p.Reaction = reaction = null;
+        if (reaction is not null && tick < reaction.State.FromTick) reaction = null;
+        if (reaction is not null && Gate(p, reaction, report, tick) is { } why)
+            return Ignored(p, reaction, report, why, frames, dodgePresses, guardPress, refusedPresses, own, view, serverTick);
 
         var starts = new List<ReportedStart>();
         var startGaps = new List<long>();
@@ -493,6 +649,8 @@ public sealed class DungeonMotion
             starts.Add(start);
             startGaps.Add(gap);
             sentStarts.Add(sent);
+            p.Taken.Add(new TakenStart(start, sent));
+            if (p.Taken.Count > KeptStarts) p.Taken.RemoveAt(0);
             if (start.Kind == StartKind.Skill) (takenSkills ??= []).Add(new JudgedStart(start, gap));
         }
         // Every start this report carries is judged now: a start in a breaking report isn't judged again after the forced state.
@@ -545,7 +703,7 @@ public sealed class DungeonMotion
         var airDodge = report.Motor == MotorKind.Dodge && act.DodgeStart is not null && report.Pose.Y < act.DodgeY;
         var airborne = airDodge || report.Motor is MotorKind.Air or MotorKind.Launch or MotorKind.Hover;
         Carry(p, airborne, airDodge, report.Pose.Y, tick);
-        var motorCap = StateCap(report.Motor, judgeTick, act, span);
+        var motorCap = StateCap(report.Motor, judgeTick, act, span, reaction is not null);
         var falling = (FallingAt(p, from) + FallingAt(p, tick)) / 2;
         var rest = Math.Max(motorCap, Math.Max(CarriedAt(p, tick, report.Pose.Y), falling));
         // The last report's speed covers at most the first tick of this one.
@@ -593,7 +751,7 @@ public sealed class DungeonMotion
         p.Space = space;
         if (repeatAt is not null) p.LastRepeatTick = repeatAt;
         // An action's budget holds all of its movement, so only a speed outside one falls as the motor eases it.
-        var still = Math.Max(StateCap(report.Motor, judgeTick, act, 1), CarriedAt(p, tick, report.Pose.Y));
+        var still = Math.Max(StateCap(report.Motor, judgeTick, act, 1, reaction is not null), CarriedAt(p, tick, report.Pose.Y));
         if (!budgeted) still = Math.Max(still, FallingAt(p, tick));
         p.Momentum = ticks > 0 ? Math.Min(move.Distance * MotionRules.TicksPerSecond / ticks, still) : 0;
         p.FallCap = budgeted ? 0 : p.Momentum;
@@ -610,7 +768,14 @@ public sealed class DungeonMotion
         p.ClockBank = bank;
         p.SlackBank = slackBank - move.SlackUsed;
         var dodging = report.Motor == MotorKind.Dodge && !act.DodgeRefused ? act.DodgeStart : null;
-        p.History.Add(new HistoryEntry(tick, report.Pose, report.Motor, dodging, (report.Flags & MotionFlags.Guarding) != 0, p.GuardPressTick));
+        // In a reaction the player neither dodges nor guards.
+        var guarding = (report.Flags & MotionFlags.Guarding) != 0 && reaction is null;
+        p.History.Add(new HistoryEntry(tick, report.Pose, report.Motor, reaction is null ? dodging : null, guarding, p.GuardPressTick));
+        if (reaction is not null)
+        {
+            if (!IsShowing(report.Motor)) reaction.Start = report.Pose;
+            reaction.LastTick = Math.Max(reaction.LastTick, tick);
+        }
         return new MotionResult(MotionOutcome.Taken, MotionLimit.None, null, starts, refusedStarts, frames, refusedPresses, own, view, startGaps, sentStarts, report.OwnTick);
     }
 
@@ -636,9 +801,17 @@ public sealed class DungeonMotion
         return new MotionStep(sends ?? [], drops ?? []);
     }
 
-    private ForcedStateMessage SendForced(Player p, long serverTick, bool keepSpacing)
+    private ForcedStateMessage SendForced(Player p, long serverTick, bool keepSpacing, long? cancelFrom = null)
     {
-        var message = p.Forced.Force(p.Pose, serverTick, p.RoundTripTicks);
+        // During a reaction every forced state carries it, from its start point, and counts as its one.
+        var r = p.Reaction is { } running && serverTick < running.State.EndTick ? running : null;
+        if (r is not null)
+        {
+            p.Pose = r.Start;
+            r.ForcedSent = true;
+            cancelFrom = r.State.FromTick;
+        }
+        var message = p.Forced.Force(p.Pose, serverTick, p.RoundTripTicks, cancelFrom, r?.State);
         // Its next accepted report is the acknowledging one, from the forced pose: judged over the ticks since this one went out.
         p.LastOwnTick = null;
         p.JudgeFromServerTick = serverTick;
@@ -660,6 +833,65 @@ public sealed class DungeonMotion
         p.Grounded = true;
         p.RiseBudget = JumpBudget;
         p.Act = default;
+    }
+
+    private static bool IsAction(MotorKind motor) => motor is MotorKind.Dodge or MotorKind.Attack or MotorKind.ChargeRun or MotorKind.Launch or MotorKind.Hover;
+
+    private static bool IsShowing(MotorKind motor) => motor is MotorKind.Knockback or MotorKind.Other;
+
+    /// <summary>
+    /// Why a report from a running reaction's tick on is ignored, or null when it is judged as usual: an action state or a start not
+    /// seen yet stamped from the reaction's tick on; a walk, sprint or air state after the window, after the forced state, after the
+    /// reaction showed, or not newer than the last taken; a report showing the reaction further from the start point than its knockback.
+    /// </summary>
+    private string? Gate(Player p, Reaction r, PlayerReportMessage report, long tick)
+    {
+        var newStart = report.Starts.Any(s => s.OwnTick >= r.State.FromTick
+            && (!p.LastStartTick.TryGetValue(s.Kind, out var last) || s.OwnTick > last));
+        if (IsAction(report.Motor) || newStart) return "an action during its reaction";
+        if (IsShowing(report.Motor))
+        {
+            r.Shown = true;
+            var dx = report.Pose.X - r.Start.X;
+            var dz = report.Pose.Z - r.Start.Z;
+            var allowed = r.State.DistanceAt(tick) * _tuning.SpeedSlack + _tuning.SlackDistance;
+            return MathF.Sqrt(dx * dx + dz * dz) > allowed ? "moved past its knockback" : null;
+        }
+        if (tick <= r.LastTick) return "";
+        if (r.Shown || r.ForcedSent || tick >= r.WindowEnd) return "a walk state after its window";
+        return null;
+    }
+
+    // An ignored report during a reaction: its frames count, its starts are refused, and its pose is never taken; the reaction's
+    // one forced state goes out unless it went already (an empty reason never sends one: a late report stamped before the last).
+    private MotionResult Ignored(Player p, Reaction r, PlayerReportMessage report, string why, List<ReportedInput> frames, List<long> dodgePresses,
+        long? guardPress, int refusedPresses, ClampedTick own, ClampedTick view, long serverTick)
+    {
+        var refused = new List<ReportedStart>();
+        foreach (var sent in report.Starts)
+        {
+            if (p.LastStartTick.TryGetValue(sent.Kind, out var last) && sent.OwnTick <= last) continue;
+            refused.Add(sent with { OwnTick = Clamp(sent.OwnTick, serverTick) });
+            p.LastStartTick[sent.Kind] = sent.OwnTick;
+        }
+        p.LastSequence = report.Sequence;
+        p.RefusedActions += refusedPresses + refused.Count;
+        if (report.Frames.Count > 0) p.LastFrameTick = Math.Max(p.LastFrameTick, report.Frames[^1].Tick);
+        p.DodgePresses.AddRange(dodgePresses);
+        if (guardPress is not null) p.GuardPressTick = guardPress;
+        ForcedStateMessage? forced = null;
+        if (!r.ForcedSent && why.Length > 0)
+        {
+            forced = SendForced(p, serverTick, keepSpacing: false);
+            LogHitstun(p, why, forced.Id);
+        }
+        return new MotionResult(MotionOutcome.Hitstun, MotionLimit.None, forced, [], refused, frames, refusedPresses, own, view, [], [], report.OwnTick);
+    }
+
+    private void LogHitstun(Player p, string why, uint id)
+    {
+        p.HitstunCorrections++;
+        _log($"player {p.Id} {HitstunLine} ({why}); forced state {id}; {p.HitstunCorrections} in all");
     }
 
     /// <summary>
@@ -705,9 +937,9 @@ public sealed class DungeonMotion
     /// The cap of <paramref name="motor"/> at judged own tick <paramref name="tick"/> over <paramref name="ticks"/> own ticks: a raised one
     /// needs a taken start the lookup knows (a skill's whose data has the state for the skill states) and holds within its action's
     /// duration, as far as its budget left allows on top of the walk's; a charge run's is held while its reports stay in it. Else
-    /// the walk's. A knockback has the walk's until M8.6e's hit events say when one is due.
+    /// the walk's. A knockback has its own cap only during a reaction the server holds, else the walk's.
     /// </summary>
-    private float StateCap(MotorKind motor, long tick, in Actions a, int ticks)
+    private float StateCap(MotorKind motor, long tick, in Actions a, int ticks, bool inReaction)
     {
         var walk = _tuning.WalkSpeedCap;
         switch (motor)
@@ -723,7 +955,7 @@ public sealed class DungeonMotion
                 var state = motor == MotorKind.Launch ? ActionMotors.Launch : ActionMotors.Hover;
                 return within && (timing.Motors & state) != 0 ? Budgeted(_tuning.CapOf(motor), a.Budget, ticks) : walk;
             case MotorKind.Knockback:
-                return walk;
+                return inReaction ? _tuning.KnockbackSpeedCap : walk;
             default:
                 return _tuning.CapOf(motor);
         }

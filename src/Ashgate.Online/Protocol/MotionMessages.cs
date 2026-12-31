@@ -166,15 +166,18 @@ public sealed record PlayerReportMessage(
 /// <see cref="Id"/> (from 1, per player per run; a re-send keeps its id and pose). The client applies it at once: it ends every
 /// action that is running (a dodge, an attack, a skill, whenever it started) and stands at the pose with no velocity, takes back
 /// the actions it started from own tick <see cref="CancelFromTick"/> on (the server refuses them), and names the id in its
-/// reports from then on. The server judges the next report from that pose with no action running.
+/// reports from then on. The server judges the next report from that pose with no action running. With <see cref="Reaction"/> the
+/// player is in that hit reaction (hitstun): <see cref="Pose"/> is where the reaction starts, and the client plays it on from its
+/// <see cref="ReactionState.FromTick"/>.
 /// </summary>
-public sealed record ForcedStateMessage(uint Id, long ServerTick, long CancelFromTick, PresencePose Pose) : IMessage
+public sealed record ForcedStateMessage(uint Id, long ServerTick, long CancelFromTick, PresencePose Pose, ReactionState? Reaction = null) : IMessage
 {
-    public const int MaxBytes = 1 + 4 + 8 + 8 + PresencePose.Bytes;
+    public const int MaxBytes = 1 + 4 + 8 + 8 + PresencePose.Bytes + 1 + ReactionState.Bytes;
 
     public MessageKind Kind => MessageKind.ForcedState;
 
-    private bool IsInRange => Id >= 1 && ServerTick >= 0 && CancelFromTick >= 0 && CancelFromTick <= ServerTick;
+    private bool IsInRange => Id >= 1 && ServerTick >= 0 && CancelFromTick >= 0 && CancelFromTick <= ServerTick
+        && (Reaction is null || Reaction.Value.IsInRange);
 
     public void Write(PacketWriter w)
     {
@@ -183,12 +186,14 @@ public sealed record ForcedStateMessage(uint Id, long ServerTick, long CancelFro
         w.I64(ServerTick);
         w.I64(CancelFromTick);
         Pose.Write(w);
+        ReactionState.WriteOptional(w, Reaction);
     }
 
     public static IMessage? Read(PacketReader r)
     {
-        if (!r.U32(out var id) || !r.I64(out var tick) || !r.I64(out var cancelFrom) || !PresencePose.Read(r, out var pose)) return null;
-        var message = new ForcedStateMessage(id, tick, cancelFrom, pose);
+        if (!r.U32(out var id) || !r.I64(out var tick) || !r.I64(out var cancelFrom) || !PresencePose.Read(r, out var pose)
+            || !ReactionState.ReadOptional(r, out var reaction)) return null;
+        var message = new ForcedStateMessage(id, tick, cancelFrom, pose, reaction);
         if (!message.IsInRange) { r.Fail(RefusalReason.OutOfRange); return null; }
         return message;
     }

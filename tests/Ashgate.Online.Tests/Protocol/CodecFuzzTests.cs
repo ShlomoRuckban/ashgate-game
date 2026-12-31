@@ -20,6 +20,7 @@ public class CodecFuzzTests
         .. MotionSamples.Ordinary,
         .. RoomSamples.Ordinary,
         .. HitSamples.Ordinary,
+        .. PlayerHitSamples.Ordinary,
         .. SkillSamples.Ordinary,
         .. LootSamples.Ordinary,
     ];

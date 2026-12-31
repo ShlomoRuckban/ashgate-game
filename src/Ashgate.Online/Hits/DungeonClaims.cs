@@ -137,6 +137,9 @@ public sealed class DungeonClaims
 
         /// <summary>The cancel tick of a forced state that ended its swing (the start came before it): no claim from then on counts.</summary>
         public long? EndedAt { get; set; }
+
+        /// <summary>The own tick an enemy's hit put its player in a reaction (or killed it), the start came before it: no claim from then on counts.</summary>
+        public long? StunnedAt { get; set; }
     }
 
     /// <summary>A claim on one target: unbound while it waits for its start's activation, then on that activation's timeline.</summary>
@@ -164,6 +167,7 @@ public sealed class DungeonClaims
 
     private readonly HitTuning _tuning;
     private readonly DungeonMotion _motion;
+    private readonly Func<long, long, long, bool>? _hitPending;
     private readonly TargetHistory _targets;
     private readonly Func<long, StartKind, string, ActionHits?> _actions;
     private readonly Action<string> _log;
@@ -183,8 +187,12 @@ public sealed class DungeonClaims
     /// What a taken start of a player opens, from the server's own data and its record of that player; null for a start that opens
     /// nothing (an unknown id, or a skill the player can't use).
     /// </param>
-    public DungeonClaims(HitTuning tuning, DungeonMotion motion, TargetHistory targets, Func<long, StartKind, string, ActionHits?> actions, Action<string> log)
+    /// <param name="hitPending">Whether a held enemy hit on the player may come before its claim at (own tick, view tick)
+    /// (<see cref="HeldHits.HitPendingBefore"/>): the claim waits for it. Null: none.</param>
+    public DungeonClaims(HitTuning tuning, DungeonMotion motion, TargetHistory targets, Func<long, StartKind, string, ActionHits?> actions, Action<string> log,
+        Func<long, long, long, bool>? hitPending = null)
     {
+        _hitPending = hitPending;
         _tuning = tuning.Sanitized(out _);
         _motion = motion;
         _targets = targets;
@@ -278,6 +286,21 @@ public sealed class DungeonClaims
     }
 
     /// <summary>
+    /// An enemy's hit put the player in a reaction, or killed it, from its own tick <paramref name="fromTick"/> (plan M8.6e: claims
+    /// accepted from then on are rolled back): its activations whose start's clamped tick is at or after it close and their waiting
+    /// claims are dropped; its older ones end there, so their claims from then on are dropped as <see cref="ClaimVerdict.Hitstun"/>.
+    /// </summary>
+    public void Stunned(long playerId, long fromTick)
+    {
+        foreach (var a in _activations.Values)
+        {
+            if (a.PlayerId != playerId || a.Phase == Phase.Cancelled) continue;
+            if (a.StartAt >= fromTick) Cancel(a);
+            else a.StunnedAt = Math.Min(a.StunnedAt ?? long.MaxValue, fromTick);
+        }
+    }
+
+    /// <summary>
     /// The player left the run, dropped, or joined again with a fresh client: every activation of it closes, its waiting claims are
     /// dropped, and its starts are forgotten.
     /// </summary>
@@ -336,7 +359,7 @@ public sealed class DungeonClaims
     /// <summary>
     /// Server tick <paramref name="serverTick"/>'s work: activations past their cap close; each waiting claim is checked once its start's
     /// activation, its attacker's report and the forced-state gate allow (or dropped once the hold ran out); closed activations with
-    /// nothing waiting end.
+    /// nothing waiting end. Run it after <c>HeldHits.Step</c> in the same server tick: the held-hit wait reads the hits still held.
     /// </summary>
     public ClaimStep Step(long serverTick)
     {
@@ -364,6 +387,8 @@ public sealed class DungeonClaims
                 if (gate == RequestGate.Refuse) verdict = ClaimVerdict.ForcedWindow;
                 else if (gate == RequestGate.Hold) verdict = expired ? ClaimVerdict.ForcedWindow : null;
                 else if (w.Activation!.EndedAt is { } endedAt && w.OwnTick >= endedAt) verdict = ClaimVerdict.ForcedWindow;
+                else if (w.Activation.StunnedAt is { } stunnedAt && w.OwnTick >= stunnedAt) verdict = ClaimVerdict.Hitstun;
+                else if (_hitPending?.Invoke(player, w.Claim.OwnTick, w.Claim.ViewTick) == true) continue;
                 else if (_motion.HistoryOf(player) is { ForgottenThrough: { } forgotten } && w.OwnTick <= forgotten) verdict = ClaimVerdict.PastHistory;
                 else if ((pose = _motion.HistoryOf(player)?.At(w.OwnTick)) is null) verdict = expired ? ClaimVerdict.NoPose : null;
                 if (verdict is null && pose is null) continue;
@@ -458,6 +483,8 @@ public sealed class DungeonClaims
             var a = new Activation(playerId, _nextActivationId++, ids[hit], sentTick, hit, taken.OwnTick, window, cap, reach, hits.OutlivesLaterStarts);
             // A start from before a forced state's cancel tick first seen after it (held back until the acknowledgement) ends there too.
             if (_motion.ForcedOf(playerId)?.Latest is { } forced && forced.CancelFromTick > taken.OwnTick) a.EndedAt = forced.CancelFromTick;
+            // A start from before a held reaction first seen after it ends at the reaction's tick too.
+            if (_motion.ReactionOf(playerId) is { } reaction && reaction.FromTick > taken.OwnTick) a.StunnedAt = reaction.FromTick;
             _activations[(playerId, sentTick, hit)] = a;
             _openedByPlayer[playerId] = _openedByPlayer.GetValueOrDefault(playerId) + 1;
             opened.Add(new OpenedActivation(playerId, a.Id, a.AttackId, sentTick, hit));

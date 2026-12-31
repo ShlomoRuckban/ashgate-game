@@ -73,6 +73,9 @@ public enum ClaimVerdict : byte
 
     /// <summary>Its own or view tick is older than the server's history of the attacker or the target still keeps.</summary>
     PastHistory = 13,
+
+    /// <summary>An enemy's hit put its player in a reaction (or killed it) at or before the claim's own tick, which ended the swing.</summary>
+    Hitstun = 14,
 }
 
 /// <summary>One target of a claim: an enemy by room and id, and the posture the client showed it in at the claim's view tick.</summary>

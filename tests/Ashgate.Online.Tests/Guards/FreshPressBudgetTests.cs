@@ -142,4 +142,19 @@ public class FreshPressBudgetTests
             if (rng.Next(30) == 0) Assert.Equal(solo.SkillStart(), budget.SkillStart(t));
         }
     }
+
+    [Fact]
+    public void The_fresh_press_at_or_before_a_tick_is_the_one_the_player_had_made_by_then()
+    {
+        var budget = new FreshPressBudget(new GuardTuning());
+        Assert.True(budget.Frame(100, true, true));
+        for (var t = 101; t <= 105; t++) budget.Frame(t, true, false);
+        for (var t = 106; t <= 130; t++) budget.Frame(t, false, false);
+        Assert.True(budget.Frame(131, true, true));
+        Assert.Null(budget.FreshPressAtOrBefore(99));
+        Assert.Equal(100, budget.FreshPressAtOrBefore(130));
+        Assert.Equal(131, budget.FreshPressAtOrBefore(131));
+        budget.Reset();
+        Assert.Null(budget.FreshPressAtOrBefore(200));
+    }
 }

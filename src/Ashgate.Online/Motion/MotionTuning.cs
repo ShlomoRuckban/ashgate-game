@@ -141,6 +141,12 @@ public sealed record MotionTuning
     /// <summary>Local ticks between the client's pings in a dungeon, which keep its estimate of the server's tick.</summary>
     public int PingIntervalTicks { get; init; } = 30;
 
+    /// <summary>
+    /// Ticks of jitter margin on a hit reaction's window, after the reports already in flight (the player's round trip) when the
+    /// hit's event went out: walk and sprint poses inside it still move the reaction's start point (plan M8.6e, "Hitstun").
+    /// </summary>
+    public int HitstunJitterTicks { get; init; } = 2;
+
     public MotionTuning Sanitized(out List<string> problems)
     {
         var d = new MotionTuning();
@@ -213,6 +219,7 @@ public sealed record MotionTuning
             HistoryTicks = Ticks(HistoryTicks, 1, 6000, d.HistoryTicks, nameof(HistoryTicks)),
             LogIntervalTicks = Ticks(LogIntervalTicks, 1, 60 * 60, d.LogIntervalTicks, nameof(LogIntervalTicks)),
             PingIntervalTicks = Ticks(PingIntervalTicks, 1, 600, d.PingIntervalTicks, nameof(PingIntervalTicks)),
+            HitstunJitterTicks = Ticks(HitstunJitterTicks, 0, 60, d.HitstunJitterTicks, nameof(HitstunJitterTicks)),
         };
         // Shorter than these, a re-send would come before any report could acknowledge, and the hold would read ticks the history lost.
         if (result.ForcedAckLimitTicks < result.ViewLagCapTicks + 2)

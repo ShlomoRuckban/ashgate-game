@@ -117,7 +117,7 @@ public sealed record StartPoseMessage(PresencePose Pose, StartLife Life, int? Re
     /// <summary>The most revives a start pose carries; the byte above it means "not counted".</summary>
     public const int MaxRevives = 254;
 
-    private const byte NotCounted = 255;
+    internal const byte NotCounted = 255;
 
     public const int MaxBytes = 1 + PresencePose.Bytes + 1 + 1 + 4;
 

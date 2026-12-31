@@ -37,6 +37,34 @@ public class ReportHistoryTests
         Assert.False(history.Add(Entry(150)));
     }
 
+    [Fact]
+    public void Before_finds_the_newest_at_or_before_a_tick_and_newest_where_the_newest_that_matches()
+    {
+        var history = new ReportHistory(60);
+        history.Add(Entry(10, 1));
+        history.Add(Entry(13, 3) with { Motor = MotorKind.Dodge });
+        Assert.Null(history.Before(9));
+        Assert.Equal(1, history.Before(12)!.Value.Pose.X);
+        Assert.Equal(3, history.Before(13)!.Value.Pose.X);
+        Assert.Equal(3, history.Before(long.MaxValue)!.Value.Pose.X);
+        Assert.Equal(10, history.NewestWhere(e => e.Motor == MotorKind.Walk)!.Value.OwnTick);
+        Assert.Null(history.NewestWhere(e => e.Motor == MotorKind.Air));
+    }
+
+    [Fact]
+    public void A_rollback_takes_dodges_and_guards_off_the_entries_from_its_tick_and_keeps_their_poses()
+    {
+        var history = new ReportHistory(60);
+        history.Add(new HistoryEntry(10, MotionBot.Pose(1), MotorKind.Dodge, 9, true, null));
+        history.Add(new HistoryEntry(11, MotionBot.Pose(2), MotorKind.Dodge, 9, true, null));
+        history.Rollback(11);
+        Assert.Equal((9L, true), (history.At(10)!.Value.DodgeStartTick!.Value, history.At(10)!.Value.Guarding));
+        var rolled = history.At(11)!.Value;
+        Assert.Null(rolled.DodgeStartTick);
+        Assert.False(rolled.Guarding);
+        Assert.Equal(2, rolled.Pose.X);
+    }
+
     private static (DungeonMotion Motion, MotionBot Bot) Walked()
     {
         var motion = new DungeonMotion(new MotionTuning(), new DodgeTuning(), _ => null, _ => { });

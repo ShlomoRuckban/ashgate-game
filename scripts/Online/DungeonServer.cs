@@ -197,8 +197,8 @@ public partial class DungeonServer : Node
         _presence = new TownPresence(tuning, spawn, line => GD.Print($"{Tag} {line}"));
         var motionTuning = DungeonMotionData.Load(Tag);
         var (dodge, movement, attacks) = _playerData!.Value;
-        var actions = ActionTimings.Build([.. attacks.Left, .. attacks.Right, attacks.DownAttack, .. attacks.Air, attacks.Slam],
-            SkillCatalog.Current.Skills, movement);
+        var actions = ActionTimings.Build([.. attacks.Left, .. attacks.Right, attacks.DownAttack, .. attacks.Air], attacks.Slam,
+            [.. SkillCatalog.Current.Skills, .. RunedSkills()], movement);
         _motion = new DungeonMotion(motionTuning, dodge, id => actions.TryGetValue(id, out var timing) ? timing : null, line => GD.Print($"{Tag} {line}"));
         GD.Print($"{Tag} movement limits: view-lag cap {motionTuning.ViewLagCapTicks} ticks, {actions.Count} actions' frame data");
         GD.Print($"{Tag} scene {DungeonRun.DungeonScene}: {_scene!.Rooms.Count} rooms, quiet; players spawn at ({spawn.X:0.##}, {spawn.Y:0.##}, {spawn.Z:0.##}); "
@@ -774,6 +774,15 @@ public partial class DungeonServer : Node
     }
 
     /// <summary>Each tick: forced states still unacknowledged are sent again, and a player that never acknowledged one is dropped.</summary>
+    // Every rune copy of a skill the session's items can make: a use resolves from one of them while its rune counts.
+    private static IEnumerable<Ashgate.Combat.Skills.SkillData> RunedSkills()
+    {
+        var runes = LootSession.RuneSkills;
+        foreach (var item in LootSession.Current.Catalog.Items.Where(i => i.Rune is not null))
+            foreach (var rarity in Enum.GetValues<Ashgate.Combat.Items.Rarity>())
+                if (runes.SkillAt(item.Id, rarity) is { } skill) yield return skill;
+    }
+
     private void StepMotion()
     {
         var step = _motion!.Step(_tick);

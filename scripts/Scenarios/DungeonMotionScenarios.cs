@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using Ashgate.Characters;
+using Ashgate.Combat.Attacks;
 using Ashgate.Combat.Input;
 using Ashgate.Combat.Movement;
 using Ashgate.Combat.Skills;
@@ -70,11 +71,11 @@ internal sealed class HandReporter(ClientConnection connection)
 }
 
 /// <summary>
-/// Ana (the game, level 5 with the shield charge learned) and Bo (a bot connection), a party in one dungeon process, at real time.
-/// Ana runs, jumps, dodges, holsters and sprints, unholsters, does an L1 chain and a shield charge run. Bo's connection is shown each
-/// of her poses (moving, airborne, dodging, moving holstered, and in an action; he stands still, reporting) within the interpolation delay plus two snapshots of
-/// her game entering it; the dungeon process took her whole sweep with no limit broken and no tick clamped, so it sent her no forced
-/// state.
+/// Ana (the game, level 5 with the shield charge and Lunge rank 3 with its "far" pick learned) and Bo (a bot connection), a party in
+/// one dungeon process, at real time. Ana runs, jumps, dodges, holsters and sprints, unholsters, does an L1 chain, a shield charge
+/// run and a far Lunge. Bo's connection gets each of her poses (moving, airborne, dodging, moving holstered, and in an action; he
+/// stands still, reporting) within two snapshots of her game entering it, so his view shows it within the interpolation delay plus
+/// two snapshots; the dungeon process took her whole sweep with no limit broken and no tick clamped, so it sent her no forced state.
 /// </summary>
 public sealed class DungeonMovementSweepScenario : DungeonDropScenario
 {
@@ -87,7 +88,9 @@ public sealed class DungeonMovementSweepScenario : DungeonDropScenario
     private const int ChainAt = UnholsterAt + 30;
     private const int ChargeAt = ChainAt + 70;
     private const int ChargeEnd = ChargeAt + 60;
-    private const int Last = ChargeEnd + 40;
+    private const int LungeAt = ChargeEnd + 40;
+    private const int Last = LungeAt + 60;
+    private const string LungeId = "warrior.lunge";
     private readonly Dictionary<string, int> _anaFirst = [];
     private readonly Dictionary<string, int> _boFirst = [];
     private HandReporter? _boHand;
@@ -106,10 +109,18 @@ public sealed class DungeonMovementSweepScenario : DungeonDropScenario
                 var progress = PlayerController.Local!.SkillProgress ?? throw new ScenarioFailure("Ana has no skill progress");
                 var unlock = progress.Tree.Unlock(ChargeWatch.ChargeId, 5, progress.Tree.PointsSpent + progress.Tree.Data.PointsPerRank);
                 if (unlock != SkillTreeResult.Done) throw new ScenarioSetupError($"learning the shield charge at level 5: {unlock}");
+                var tree = progress.Tree;
+                if (!tree.IsLearned(LungeId) && tree.Unlock(LungeId, 5, tree.PointsSpent + tree.Data.PointsPerRank) is var learn and not SkillTreeResult.Done)
+                    throw new ScenarioSetupError($"learning Lunge at level 5: {learn}");
+                while (tree.Find(LungeId)?.Rank < 3)
+                    if (tree.RankUp(LungeId, 5, tree.PointsSpent + tree.Data.PointsPerRank) is var up and not SkillTreeResult.Done)
+                        throw new ScenarioSetupError($"raising Lunge to rank 3 at level 5: {up}");
+                if (tree.Pick(LungeId, "far") is var pick and not SkillTreeResult.Done) throw new ScenarioSetupError($"picking Lunge's far: {pick}");
+                if (progress.Bar.Assign(1, LungeId) is var slot and not SkillbarResult.Done) throw new ScenarioSetupError($"putting Lunge on slot 1: {slot}");
                 _bo.Connection!.MessageReceived += OnBoMessage;
                 _boHand = new HandReporter(_bo.Connection);
                 _boHand.Watch();
-            }, "Ana learns the shield charge; Bo stands and reports (a client is sent the others once it reported); watch what Bo is shown of her")
+            }, "Ana learns the shield charge and a far Lunge on slot 1; Bo stands and reports (a client is sent the others once it reported); watch what Bo is shown of her")
             .Press(Go, InputActions.MoveForward)
             .Tap(JumpAt, InputActions.Jump)
             .Tap(DodgeAt, InputActions.Dodge)
@@ -122,7 +133,8 @@ public sealed class DungeonMovementSweepScenario : DungeonDropScenario
             .Press(ChargeAt, InputActions.MoveForward)
             .Press(ChargeAt, InputActions.Dodge)
             .Release(ChargeEnd, InputActions.Dodge)
-            .Release(ChargeEnd, InputActions.MoveForward);
+            .Release(ChargeEnd, InputActions.MoveForward)
+            .Tap(LungeAt, InputActions.Skill(1));
         for (var f = 18; f <= Last; f++)
             s.At(f, _ =>
             {
@@ -134,16 +146,15 @@ public sealed class DungeonMovementSweepScenario : DungeonDropScenario
                 _bo.Connection!.MessageReceived -= OnBoMessage;
                 ctx.Log($"Ana entered {Describe(_anaFirst)}; Bo was shown {Describe(_boFirst)}");
             }, "log the sweep")
-            .Check(Last, "Ana went through every pose of the sweep", _ => new[] { "Moving", "Airborne", "Dodging", "Moving+holstered", "Attack", "ChargeRun" }.All(_anaFirst.ContainsKey));
+            .Check(Last, "Ana went through every pose of the sweep", _ => new[] { "Moving", "Airborne", "Dodging", "Moving+holstered", "Attack", "ChargeRun", "Lunge+far" }.All(_anaFirst.ContainsKey));
         foreach (var (pose, ana) in new[] { ("Moving", "Moving"), ("Airborne", "Airborne"), ("Dodging", "Dodging"), ("Moving+holstered", "Moving+holstered"),
                      ("Other", "Attack"), ("Other@charge", "ChargeRun") })
         {
-            s.Check(Last, $"Bo was shown Ana's {ana} pose within the interpolation delay plus two snapshots", ctx =>
+            s.Check(Last, $"Bo got Ana's {ana} pose within two snapshots, so his view shows it within the interpolation delay plus two snapshots", ctx =>
             {
-                var tuning = TownPresenceData.Load("[scenario]");
-                var most = tuning.InterpolationDelayTicks + 2 * tuning.SnapshotIntervalTicks;
+                var most = 2 * TownPresenceData.Load("[scenario]").SnapshotIntervalTicks;
                 if (!_boFirst.TryGetValue(pose, out var shown) || !_anaFirst.TryGetValue(ana, out var entered)) return false;
-                ctx.Measured($"Bo shown {ana} {shown - entered} frames after Ana entered it (most {most})");
+                ctx.Measured($"Bo got {ana} {shown - entered} frames after Ana entered it (most {most})");
                 return shown >= entered && shown - entered <= most;
             });
         }
@@ -171,6 +182,8 @@ public sealed class DungeonMovementSweepScenario : DungeonDropScenario
             _ => null,
         };
         if (name is not null) _anaFirst.TryAdd(name, _frame);
+        if ((PlayerController.Local.LastEvents & MotorEvents.SkillStarted) != 0 && motor.Chain.Skill is { Id: LungeId } lunge && lunge.Modifiers.Contains("far"))
+            _anaFirst.TryAdd("Lunge+far", _frame);
     }
 
     private void OnBoMessage(IMessage m)
@@ -274,5 +287,89 @@ public sealed class DungeonReportLimitsScenario : DungeonDropScenario
     private bool Resent() => DungeonLogged($"player {_boDungeonId} {DungeonMotion.ResendLine}");
 
     private static bool Near(PresencePose a, PresencePose b) => Math.Abs(a.X - b.X) < 0.01f && Math.Abs(a.Y - b.Y) < 0.01f && Math.Abs(a.Z - b.Z) < 0.01f;
+}
+/// <summary>
+/// Ana (the game) and Bo (a bot connection standing still, reporting), a party in one dungeon process, at real time. Ana jumps,
+/// slams with S+LMB once she is high enough, lands, and taps L1 on the tick after the slam's recovery ends, well inside the slam's
+/// whole length (its drop is only the longest it may last). The L1 starts, and the dungeon took it all with no limit broken and no
+/// tick clamped, so it sent her no forced state.
+/// </summary>
+public sealed class SlamThenAttackScenario : DungeonDropScenario
+{
+    private const int JumpAt = 30;
+    private const int Last = JumpAt + 150;
+    private HandReporter? _boHand;
+    private bool _slamSent;
+    private int _slamAt = -1;
+    private int _landedAt = -1;
+    private int _endedAt = -1;
+    private int _l1At = -1;
+    private bool _wasSlam;
+
+    public override string Name => "slam_then_attack";
+
+    private static PlayerController Ana => PlayerController.Local ?? throw new ScenarioFailure("no local player");
+
+    public override void Build(ScenarioScript s)
+    {
+        SetUpPartyInDungeon(s);
+        NoteDungeonIds(s);
+        s.At(17, _ =>
+            {
+                _boHand = new HandReporter(_bo.Connection!);
+                _boHand.Watch();
+            }, "Bo stands and reports")
+            .Check(JumpAt - 1, "Ana stands on the floor", _ => Ana.Motor.State == MotorState.Grounded)
+            .Tap(JumpAt, InputActions.Jump);
+        for (var f = 18; f <= Last; f++)
+            s.At(f, Drive, "Bo stands; slam once high enough, then L1 right after the slam's recovery");
+        s.Check(Last, "Ana slammed, landed, and her L1 started on the tick after the slam ended", ctx =>
+            {
+                ctx.Log($"slam on {_slamAt}, landed on {_landedAt}, ended on {_endedAt}, L1 on {_l1At}");
+                return _slamAt > 0 && _landedAt > _slamAt && _endedAt > _landedAt && _l1At > _endedAt && _l1At - _endedAt <= 3;
+            })
+            .Check(Last, "the L1 came well inside the slam's whole length", ctx =>
+            {
+                var slam = Ana.ReportData().Attacks.Slam;
+                ctx.Measured($"L1 {_l1At - _slamAt} frames after the slam started (its whole length {slam.TotalTicks})");
+                return _l1At - _slamAt < slam.TotalTicks;
+            })
+            .Check(Last, "Ana's game was sent no forced state", ctx => ctx.Tree.CurrentScene?.GetNodeOrNull<TownPresenceClient>(TownPresenceClient.NodeName)?.Dungeon is { ForcedApplied: 0, AppliedForcedId: 0 });
+        WaitDungeon(s, Last + 1, () => $"motion {Hero}", r => r.Split(' ') is ["ok", "0", "0", "0", "0", "0", ..], "the dungeon took the slam and the L1 with 0 limit breaks, 0 clamps and no forced state");
+        AnaLeavesRun(s, Last + 2);
+        WaitRoutine(s, Last + 5, () => $"dungeon_routine {InstanceId} send_back {_bo.Character}", r => r == "ok sent", "ask the dungeon to send Bo back");
+        WaitInstanceEnded(s, Last + 6);
+        s.At(Last + 7, _ => _bo.Connection?.QueueFree(), "close Bo")
+            .End(Last + 8);
+    }
+
+    private void Drive(ScenarioContext ctx)
+    {
+        _boHand!.Send();
+        var motor = Ana.Motor;
+        var chain = motor.Chain;
+        if ((Ana.LastEvents & MotorEvents.SlamStarted) != 0 && _slamAt < 0)
+        {
+            _slamAt = ctx.Frame;
+            ctx.SendNextFrame(InputActions.MoveBack, false);
+            ctx.SendNextFrame(InputActions.AttackLeft, false);
+        }
+        if (_slamAt > 0 && _landedAt < 0 && chain.IsSlam && chain.Phase == AttackPhase.Recovery) _landedAt = ctx.Frame;
+        if (_wasSlam && !chain.IsSlam && _endedAt < 0)
+        {
+            _endedAt = ctx.Frame;
+            ctx.SendNextFrame(InputActions.AttackLeft, true);
+        }
+        if (_endedAt > 0 && _l1At < 0 && (Ana.LastEvents & MotorEvents.AttackStarted) != 0 && chain.Attack?.Id == "L1")
+        {
+            _l1At = ctx.Frame;
+            ctx.SendNextFrame(InputActions.AttackLeft, false);
+        }
+        _wasSlam = chain.IsSlam;
+        if (_slamSent || ctx.Frame <= JumpAt || motor.State != MotorState.Airborne || !motor.CanSlam(Ana.FloorDistance)) return;
+        _slamSent = true;
+        ctx.SendNextFrame(InputActions.MoveBack, true);
+        ctx.SendNextFrame(InputActions.AttackLeft, true);
+    }
 }
 #endif

@@ -1,4 +1,5 @@
 using Ashgate.Combat.Attacks;
+using Ashgate.Combat.Damage;
 using Ashgate.Combat.Movement;
 using Ashgate.Combat.Skills;
 using Ashgate.Online.Motion;
@@ -26,8 +27,25 @@ public class ActionTimingsTests
     [Fact]
     public void A_chain_step_is_spaced_by_its_chain_window_and_lasts_its_length_plus_its_hit_stop()
     {
-        var t = ActionTimings.Of(Attack("L1"), Movement);
+        var t = ActionTimings.Of(Attack("L1"), Movement, hitStopAllowanceTicks: 0);
         Assert.Equal(new ActionTiming(9, 24 + 4, 0.3f), t);
+    }
+
+    [Fact]
+    public void Every_duration_also_covers_the_hit_stop_cap_for_the_freezes_it_takes_or_repeats()
+    {
+        Assert.Equal(24 + 4 + HitReaction.MaxHitStopTicks, ActionTimings.Of(Attack("L1"), Movement).DurationTicks);
+        Assert.Equal(24 + 4 + 7, ActionTimings.Of(Attack("L1"), Movement, hitStopAllowanceTicks: 7).DurationTicks);
+        Assert.Equal(42 + 10 + HitReaction.MaxHitStopTicks, ActionTimings.Of(Charge, Movement).DurationTicks);
+    }
+
+    [Fact]
+    public void The_slam_is_spaced_by_its_recovery_after_a_landing_on_its_first_tick_and_lasts_its_whole_drop()
+    {
+        var slam = Attack("Slam", startup: 4, active: 60, recovery: 18) with { ChainWindow = TickWindow.None, CancelWindow = TickWindow.None, HitStopTicks = 6 };
+        var all = ActionTimings.Build([Attack("A1")], slam, [], Movement, hitStopAllowanceTicks: 0);
+        Assert.Equal(new ActionTiming(1 + 18, 82 + 6, 0.3f), all["Slam"]);
+        Assert.Equal(9, all["A1"].SpacingTicks);
     }
 
     [Fact]
@@ -42,7 +60,7 @@ public class ActionTimingsTests
     public void Bad_data_never_turns_the_spacing_off_or_adds_distance()
     {
         var bad = Attack("x", startup: 0, active: 0, recovery: 0) with { ChainWindow = new TickWindow(0, 5), LungeDistance = float.NaN, HitStopTicks = -9 };
-        Assert.Equal(new ActionTiming(1, 1, 0), ActionTimings.Of(bad, Movement));
+        Assert.Equal(new ActionTiming(1, 1, 0), ActionTimings.Of(bad, Movement, hitStopAllowanceTicks: -5));
     }
 
     [Fact]
@@ -52,19 +70,29 @@ public class ActionTimingsTests
         Assert.Equal(0.5f * Movement.RunSpeed * 24 / 60f, t.Distance, 4);
     }
 
+    private static readonly SkillData Charge = new()
+    {
+        Id = "warrior.charge",
+        Role = SkillRole.Movement,
+        Frames = Attack("frames", startup: 10, active: 20, recovery: 12) with { ChainWindow = TickWindow.None, CancelWindow = TickWindow.None, LungeDistance = 0.5f },
+        Hits = [new SkillHit { HitStopTicks = 3 }, new SkillHit { HitStopTicks = 5 }],
+        Moves = [new SkillMove { Ticks = new TickWindow(10, 29), Distance = 4 }],
+        RunBlast = new SkillHit { HitStopTicks = 2 },
+    };
+
+    private static readonly SkillData Lunge = new()
+    {
+        Id = "warrior.lunge",
+        Frames = Attack("frames", startup: 8, active: 6, recovery: 16) with { LungeDistance = 3 },
+        Hits = [new SkillHit { HitStopTicks = 4 }],
+        Milestones = [new SkillMilestone { Rank = 3, Options = [new SkillModifier { Id = "far", LungeDistance = 1 }, new SkillModifier { Id = "flurry", ExtraHits = [new SkillHit { HitStopTicks = 6 }, new SkillHit { HitStopTicks = 6 }] }] }],
+    };
+
     [Fact]
     public void A_skill_counts_its_moves_and_every_hit_stop_and_its_run_raises_the_charge_cap()
     {
-        var skill = new SkillData
-        {
-            Id = "warrior.charge",
-            Role = SkillRole.Movement,
-            Frames = Attack("frames", startup: 10, active: 20, recovery: 12) with { ChainWindow = TickWindow.None, CancelWindow = TickWindow.None, LungeDistance = 0.5f },
-            Hits = [new SkillHit { HitStopTicks = 3 }, new SkillHit { HitStopTicks = 5 }],
-            Moves = [new SkillMove { Ticks = new TickWindow(10, 29), Distance = 4 }],
-            RunBlast = new SkillHit { HitStopTicks = 2 },
-        };
-        var t = ActionTimings.Of(skill, Movement);
+        var skill = Charge;
+        var t = ActionTimings.Of(skill, Movement, hitStopAllowanceTicks: 0);
         // A halt skips to the recovery: startup plus recovery is the soonest the next start can come.
         Assert.Equal(22, t.SpacingTicks);
         Assert.Equal(42 + 10, t.DurationTicks);
@@ -74,9 +102,26 @@ public class ActionTimingsTests
     }
 
     [Fact]
+    public void A_skill_takes_its_farthest_pick_and_the_extra_hits_of_its_picks_since_the_use_that_runs_is_resolved_from_them()
+    {
+        var t = ActionTimings.Of(Lunge, Movement, hitStopAllowanceTicks: 0);
+        Assert.Equal(3 + 1, t.Distance, 4);
+        Assert.Equal(30 + 4 + 6 + 6, t.DurationTicks);
+    }
+
+    [Fact]
+    public void A_rune_copy_under_the_skills_id_widens_its_timing()
+    {
+        var runed = Lunge.WithRune("rune.epic", new SkillModifier { Id = "rune", ExtraHits = [new SkillHit { HitStopTicks = 9 }] });
+        var all = ActionTimings.Build([], null, [Lunge, runed], Movement, hitStopAllowanceTicks: 0);
+        Assert.Equal(30 + 4 + 12 + 9, all["warrior.lunge"].DurationTicks);
+        Assert.Equal(3 + 1, all["warrior.lunge"].Distance, 4);
+    }
+
+    [Fact]
     public void The_lookup_names_attacks_and_skills_by_their_ids_and_leaves_passives_out()
     {
-        var all = ActionTimings.Build([Attack("L1"), Attack("R1")], [new SkillData { Id = "warrior.lunge" }, new SkillData { Id = "warrior.tough", Role = SkillRole.Passive }], Movement);
+        var all = ActionTimings.Build([Attack("L1"), Attack("R1")], null, [new SkillData { Id = "warrior.lunge" }, new SkillData { Id = "warrior.tough", Role = SkillRole.Passive }], Movement);
         Assert.Equal(["L1", "R1", "warrior.lunge"], all.Keys.Order(StringComparer.Ordinal));
     }
 

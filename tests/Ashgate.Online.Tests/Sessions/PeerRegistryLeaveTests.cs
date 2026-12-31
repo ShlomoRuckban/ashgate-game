@@ -70,6 +70,7 @@ public class PeerRegistryLeaveTests
         var poses = new Dictionary<MessageKind, int>
         {
             [MessageKind.PoseReport] = PresenceChannels.Reports,
+            [MessageKind.PlayerReport] = PresenceChannels.Reports,
             [MessageKind.TownSnapshot] = PresenceChannels.Snapshots,
             [MessageKind.EnemySnapshot] = RoomWire.SnapshotChannel,
         };

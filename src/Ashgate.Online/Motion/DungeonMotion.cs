@@ -1,0 +1,761 @@
+using Ashgate.Combat.Input;
+using Ashgate.Combat.Movement;
+using Ashgate.Online.Protocol;
+
+namespace Ashgate.Online.Motion;
+
+/// <summary>What the dungeon did with a player's report.</summary>
+public enum MotionOutcome
+{
+    /// <summary>Within every limit: its pose is the player's server pose.</summary>
+    Taken,
+
+    /// <summary>A limit broke: the server kept its pose and sent a forced state (<see cref="MotionResult.Forced"/>).</summary>
+    Forced,
+
+    /// <summary>Not newer than the last report numbered from the player (a late or repeated packet).</summary>
+    Stale,
+
+    /// <summary>Sent before its client applied the latest forced state: ignored whole, judged by nothing.</summary>
+    StaleForced,
+
+    /// <summary>Names a forced-state id never sent: refused and counted; the connection stays.</summary>
+    Refused,
+
+    /// <summary>The sender has no player here.</summary>
+    NotHere,
+}
+
+/// <summary>The limit a report broke.</summary>
+public enum MotionLimit
+{
+    None,
+
+    /// <summary>
+    /// Its own tick moved further than the server's time allows (<see cref="MotionTuning.ClockRateLimit"/>), or a report that moved
+    /// repeated its own tick as sent sooner than the client's slew may hold it (<see cref="MotionTuning.ClockSlewIntervalTicks"/>).
+    /// </summary>
+    OwnTickRate,
+
+    /// <summary>It moved further than <see cref="MotionTuning.TeleportDistance"/> in one report.</summary>
+    Teleport,
+
+    /// <summary>It moved faster than its motor state's cap over its own ticks.</summary>
+    Speed,
+
+    /// <summary>A dodge state past the dodge's data.</summary>
+    DodgeLength,
+
+    /// <summary>A dodge state with no dodge start taken.</summary>
+    DodgeWithoutStart,
+
+    /// <summary>A dodge start with no dodge press before it.</summary>
+    DodgeWithoutPress,
+
+    /// <summary>A dodge start inside the last dodge.</summary>
+    DodgeTooSoon,
+
+    /// <summary>An attack or skill start closer to the last one than the frame data allows.</summary>
+    AttackTooSoon,
+
+    /// <summary>An airborne report higher above the last ground report than a jump and its skills' data allow.</summary>
+    Rise,
+}
+
+/// <summary>The skill states an action's data has: only these may raise their state's cap.</summary>
+[Flags]
+public enum ActionMotors : byte
+{
+    None = 0,
+
+    /// <summary>A movement skill's run: held at its cap while the reports stay in it (design.md: holding keeps charging).</summary>
+    ChargeRun = 1 << 0,
+    Launch = 1 << 1,
+    Hover = 1 << 2,
+}
+
+/// <summary>
+/// A report's result: the outcome, the limit it broke and the forced state sent for it, the starts taken and refused, the new
+/// input frames taken (presses refused by a forced state's window removed, counted in <see cref="RefusedPresses"/>), and its
+/// own and view ticks after the clamp.
+/// </summary>
+public sealed record MotionResult(
+    MotionOutcome Outcome,
+    MotionLimit Broken,
+    ForcedStateMessage? Forced,
+    IReadOnlyList<ReportedStart> Starts,
+    IReadOnlyList<ReportedStart> RefusedStarts,
+    IReadOnlyList<ReportedInput> Frames,
+    int RefusedPresses,
+    ClampedTick OwnTick,
+    ClampedTick ViewTick)
+{
+    internal static MotionResult Of(MotionOutcome outcome) => new(outcome, MotionLimit.None, null, [], [], [], 0, default, default);
+}
+
+/// <summary>
+/// An attack's or skill's frame data as the motion checks read it: the fewest own ticks from its start to the next start, the own
+/// ticks after its start that it may hold its motor state's raised cap, the most metres it moves its user sideways (lunge,
+/// modifiers, skill moves) and up (a launch's or hover's rise), and the skill states its data has.
+/// </summary>
+public readonly record struct ActionTiming(int SpacingTicks, int DurationTicks, float Distance = 0, float Rise = 0, ActionMotors Motors = ActionMotors.None);
+
+/// <summary>A message for one player (the caller maps the player to its connection).</summary>
+public readonly record struct MotionSend(long PlayerId, IMessage Message);
+
+/// <summary>A server tick's forced-state work: the re-sends, and the players to drop as dead connections.</summary>
+public sealed record MotionStep(IReadOnlyList<MotionSend> Sends, IReadOnlyList<long> Drops);
+
+/// <summary>
+/// The dungeon's copy of each player's movement (engine-free; question 1, answer (B)): the owner's reports are its pose, within
+/// limits. Each report is numbered (as in town) and names the last forced state its client applied; its own tick and view tick
+/// are clamped to the view-lag cap. A report is judged against its own-tick rate (<see cref="MotionTuning.ClockRateLimit"/>), the
+/// teleport distance, its motor state's speed cap over its own ticks, the dodge's data (length, spacing, a press before each
+/// start) and the attack spacing; a report that breaks one isn't taken, and the owner is moved back to the server's pose with a
+/// forced state and a log line. Every tick a report carries (its own, its frames', its starts') is judged and kept after the
+/// clamp, so it is never after the server's; the gaps between ticks (own-tick rate, start spacing) are judged at ticks that may lead by
+/// the clock's tolerance and reach back by a stall's credit. A limit break's forced state keeps the start spacing.
+/// Accepted reports go into the player's <see cref="ReportHistory"/>.
+/// A raised cap needs a taken start (an attack's, launch's or hover's one the lookup knows, within its action's duration) and
+/// holds only until the start's movement budget (the dodge's or the action's data's metres times <see cref="MotionTuning.SpeedSlack"/>)
+/// is used; a charge run's is held while its reports stay in it. The last report's speed covers at most a report's first tick, a speed
+/// that goes down (but an action's) falls at <see cref="MotionTuning.CapFallRate"/>, and an airborne span rises at most a jump
+/// and its skills' rise above the last ground report.
+/// Cost per report: a few distance checks and a scan of at most <see cref="PlayerReportMessage.MaxFrames"/> frames (estimate, unmeasured).
+/// </summary>
+public sealed class DungeonMotion
+{
+    /// <summary>The running dodge and attack or skill: their starts, the lookup's data and the metres of their budgets left.</summary>
+    private struct Actions
+    {
+        public long? DodgeStart;
+
+        /// <summary>The dodge's and the action's start ticks as gaps are judged (<see cref="DungeonMotion.Judged"/>): their length and duration count from these.</summary>
+        public long DodgeAt;
+        public long StartAt;
+
+        /// <summary>The running dodge's start was refused (inside a carried spacing): it moves as a dodge but has no i-frames.</summary>
+        public bool DodgeRefused;
+        public float DodgeBudget;
+
+        /// <summary>The height the dodge started at: a dodge below it has left the floor (off a ledge).</summary>
+        public float DodgeY;
+        public long? Start;
+        public StartKind Kind;
+        public ActionTiming? Timing;
+        public float Budget;
+
+        /// <summary>A skill start whose data has a run; <see cref="RunSeen"/> once a charge-run report followed it.</summary>
+        public bool RunArmed;
+        public bool RunSeen;
+    }
+
+    /// <summary>
+    /// The spacing ticks of the last taken dodge start and attack or skill start, and that action's spacing. A forced state ends
+    /// the actions but keeps these after a limit break, marked carried: a start inside a carried spacing is refused instead of
+    /// breaking a limit, and keeps only its movement (a refused dodge has no i-frames). A move by the server (<see cref="Force"/>)
+    /// clears them.
+    /// </summary>
+    private struct Spacing
+    {
+        public long? Dodge;
+
+        /// <summary>The last taken dodge's clamped start tick, as the history keeps it (its i-frames count from it).</summary>
+        public long? DodgeFrames;
+        public bool DodgeCarried;
+        public long? Action;
+        public int ActionSpacing;
+        public bool ActionCarried;
+    }
+
+    private sealed class Player(long id, PresencePose pose, MotionTuning tuning)
+    {
+        public long Id { get; } = id;
+        public PresencePose Pose { get; set; } = pose;
+        public MotorKind Motor { get; set; } = MotorKind.Walk;
+        public uint LastSequence { get; set; }
+
+        /// <summary>
+        /// The own tick the last report taken was judged at (<see cref="DungeonMotion.Judged"/>), never going back; null before the first, and
+        /// again after a forced state or a join.
+        /// </summary>
+        public long? LastOwnTick { get; set; }
+
+        /// <summary>The newest own tick as sent of the reports taken since <see cref="LastOwnTick"/> was set.</summary>
+        public long LastSentOwnTick { get; set; }
+
+        /// <summary>The own tick, as sent, of the last report allowed to repeat an own tick over one tick.</summary>
+        public long? LastRepeatTick { get; set; }
+
+        /// <summary>The server tick of the last report that arrived, and the stall credit given at <see cref="StallCreditTick"/>.</summary>
+        public long LastArrivalTick { get; set; }
+        public long StallCredit { get; set; }
+        public long StallCreditTick { get; set; }
+
+        /// <summary>The send tick of the forced state the next accepted report acknowledges (it is judged from then); null otherwise.</summary>
+        public long? JudgeFromServerTick { get; set; }
+        public long LastServerTick { get; set; }
+        public double ClockBank { get; set; }
+        public float SlackBank { get; set; }
+
+        /// <summary>The speed the last taken report moved at, at most what its state still allowed for one more tick.</summary>
+        public float Momentum { get; set; }
+
+        /// <summary>A speed that goes down, falling from <see cref="FallCap"/> at own tick <see cref="FallFrom"/> (none after an action).</summary>
+        public float FallCap { get; set; }
+        public long FallFrom { get; set; }
+
+        /// <summary>
+        /// The speed of a fast move carried into the air, held while airborne away from the take-off height (at most
+        /// <see cref="MotionTuning.MaxAirCarryTicks"/> after <see cref="CarryFrom"/>) and, once it left that height, until <see cref="CarryUntil"/>.
+        /// </summary>
+        public float CarryCap { get; set; }
+        public bool InAir { get; set; }
+        public float TakeOffY { get; set; }
+        public bool CarryLeft { get; set; }
+        public long CarryFrom { get; set; }
+        public long CarryUntil { get; set; } = long.MinValue;
+        public long LastFrameTick { get; set; } = long.MinValue;
+
+        /// <summary>The last ground report's height, whether the last report was on the ground, and the metres the span may rise.</summary>
+        public float BaseY { get; set; }
+        public bool Grounded { get; set; } = true;
+        public float RiseBudget { get; set; }
+
+        /// <summary>Own ticks of the dodge presses taken, the newest last (only the dodge buffer's span is kept).</summary>
+        public List<long> DodgePresses { get; } = [];
+        public long? GuardPressTick { get; set; }
+        public Actions Act;
+        public Spacing Space;
+
+        /// <summary>The newest start tick seen per kind, as sent (a start is judged once, taken or not).</summary>
+        public Dictionary<StartKind, long> LastStartTick { get; } = [];
+        public int RoundTripTicks { get; set; } = tuning.ViewLagCapTicks;
+        public ForcedStates Forced { get; } = new(tuning);
+        public ReportHistory History { get; } = new(tuning.HistoryTicks);
+        public long Breaks { get; set; }
+        public long Clamps { get; set; }
+        public long RefusedActions { get; set; }
+        public long BreaksSinceLine { get; set; }
+        public long? LastBreakLine { get; set; }
+        public long ClampsSinceLine { get; set; }
+        public long? LastClampLine { get; set; }
+    }
+
+    public const string ForcedLine = "broke a movement limit";
+    public const string ResendLine = "re-sent forced state";
+    public const string DropLine = "never acknowledged forced state";
+    public const string ClampLine = "tick clamped to the view-lag cap";
+
+    private readonly Dictionary<long, Player> _players = [];
+    private readonly MotionTuning _tuning;
+    private readonly DodgeTuning _dodge;
+    private readonly Func<string, ActionTiming?> _actions;
+    private readonly Action<string> _log;
+
+    /// <param name="actions">
+    /// The frame data of an attack or skill id; null for an id it doesn't know (spaced by <see cref="MotionTuning.MinAttackSpacingTicks"/>,
+    /// raising no cap).
+    /// </param>
+    public DungeonMotion(MotionTuning tuning, DodgeTuning dodge, Func<string, ActionTiming?> actions, Action<string> log)
+    {
+        _tuning = tuning.Sanitized(out _);
+        _dodge = dodge.Sanitized(out _);
+        _actions = actions;
+        _log = log;
+    }
+
+    public MotionTuning Tuning => _tuning;
+
+    /// <summary>Reports refused for naming a forced-state id never sent, all players.</summary>
+    public long RefusedReports { get; private set; }
+
+    /// <summary>Reports ignored as stale, by sequence or by forced-state id, all players.</summary>
+    public long StaleReports { get; private set; }
+
+    public PresencePose? PoseOf(long playerId) => _players.TryGetValue(playerId, out var p) ? p.Pose : null;
+
+    public ReportHistory? HistoryOf(long playerId) => _players.TryGetValue(playerId, out var p) ? p.History : null;
+
+    public ForcedStates? ForcedOf(long playerId) => _players.TryGetValue(playerId, out var p) ? p.Forced : null;
+
+    /// <summary>Limit breaks (forced states sent for a report) of the player so far.</summary>
+    public long BreaksOf(long playerId) => _players.TryGetValue(playerId, out var p) ? p.Breaks : 0;
+
+    /// <summary>Own or view ticks of the player clamped so far.</summary>
+    public long ClampsOf(long playerId) => _players.TryGetValue(playerId, out var p) ? p.Clamps : 0;
+
+    /// <summary>Presses and starts of the player refused inside a forced state's window so far.</summary>
+    public long RefusedActionsOf(long playerId) => _players.TryGetValue(playerId, out var p) ? p.RefusedActions : 0;
+
+    /// <summary>
+    /// A player joined at <paramref name="pose"/> (its start or reconnect pose), or joined again with a fresh client: report numbers
+    /// start again, and an unacknowledged forced state counts as applied, since the welcome carries the pose. Returns the latest
+    /// forced-state id for the welcome (ids count per player per run).
+    /// </summary>
+    public uint Join(long playerId, PresencePose pose, long serverTick)
+    {
+        if (!_players.TryGetValue(playerId, out var p)) _players[playerId] = p = new Player(playerId, pose, _tuning);
+        p.Pose = pose;
+        p.Motor = MotorKind.Walk;
+        p.LastSequence = 0;
+        p.LastOwnTick = null;
+        p.JudgeFromServerTick = null;
+        p.LastServerTick = serverTick;
+        p.LastFrameTick = long.MinValue;
+        p.LastStartTick.Clear();
+        p.LastArrivalTick = serverTick;
+        p.StallCredit = 0;
+        p.Space = default;
+        EndActions(p);
+        return p.Forced.Welcomed(serverTick);
+    }
+
+    /// <summary>
+    /// The player left the run for good (Leave run, its reconnect window ended, the run ended). A drop (<see cref="MotionStep.Drops"/>,
+    /// a lost connection) keeps the player, so its forced-state ids go on when it joins again.
+    /// </summary>
+    public void Leave(long playerId) => _players.Remove(playerId);
+
+    /// <summary>The player's measured round trip, which sizes a forced state's cancel window (at most the view-lag cap).</summary>
+    public void SetRoundTrip(long playerId, int ticks)
+    {
+        if (_players.TryGetValue(playerId, out var p)) p.RoundTripTicks = Math.Clamp(ticks, 0, _tuning.ViewLagCapTicks);
+    }
+
+    /// <summary>
+    /// The server moves the player to <paramref name="pose"/> (a sealed room's entry, a teleport): its server pose is that pose at
+    /// once, and the forced state for its owner is returned. Null when the player isn't here.
+    /// </summary>
+    public ForcedStateMessage? Force(long playerId, PresencePose pose, long serverTick, string reason)
+    {
+        if (!_players.TryGetValue(playerId, out var p)) return null;
+        p.Pose = pose;
+        // The player broke nothing: its next starts aren't held to the spacing of the actions the move ended.
+        var message = SendForced(p, serverTick, keepSpacing: false);
+        _log($"player {p.Id} moved by the server ({reason}); forced state {message.Id}");
+        return message;
+    }
+
+    /// <summary>
+    /// A request stamped with own tick <paramref name="ownTick"/> (clamped here) against the player's forced state; a player not
+    /// here is refused.
+    /// </summary>
+    public RequestGate JudgeRequest(long playerId, long ownTick, long serverTick)
+    {
+        if (!_players.TryGetValue(playerId, out var p)) return RequestGate.Refuse;
+        return p.Forced.Judge(TickClamp.Clamp(ownTick, serverTick, _tuning.ViewLagCapTicks).Tick, serverTick);
+    }
+
+    /// <summary>Takes a report from <paramref name="playerId"/>'s client on server tick <paramref name="serverTick"/>.</summary>
+    public MotionResult Report(long playerId, PlayerReportMessage report, long serverTick)
+    {
+        if (!_players.TryGetValue(playerId, out var p)) return MotionResult.Of(MotionOutcome.NotHere);
+        var credit = StallCreditOf(p, serverTick);
+        var applied = p.Forced.Check(report.AppliedForcedId);
+        if (applied == AppliedIdCheck.Refused)
+        {
+            RefusedReports++;
+            return MotionResult.Of(MotionOutcome.Refused);
+        }
+        if (report.Sequence <= p.LastSequence)
+        {
+            StaleReports++;
+            return MotionResult.Of(MotionOutcome.Stale);
+        }
+        if (applied == AppliedIdCheck.Stale)
+        {
+            StaleReports++;
+            return MotionResult.Of(MotionOutcome.StaleForced);
+        }
+
+        var own = TickClamp.Clamp(report.OwnTick, serverTick, _tuning.ViewLagCapTicks);
+        var view = TickClamp.Clamp(report.ViewTick, serverTick, _tuning.ViewLagCapTicks);
+        // A lead within the clock's tolerance is an honest estimate: clamped, but not counted.
+        var ownCounted = own.Clamped && !(report.OwnTick > serverTick && report.OwnTick - serverTick <= _tuning.OwnTickToleranceTicks);
+        CountClamps(p, ownCounted, view.Clamped, report, serverTick);
+        var tick = own.Tick;
+        if (applied == AppliedIdCheck.Acknowledges) p.Forced.Acknowledge(tick);
+
+        // Frames and starts the server hasn't seen yet (by their ticks as sent), judged at their clamped ticks; a press or start
+        // inside a forced state's window is refused.
+        var frames = new List<ReportedInput>();
+        var refusedPresses = 0;
+        var dodgePresses = new List<long>();
+        long? guardPress = null;
+        foreach (var frame in report.Frames)
+        {
+            if (frame.Tick <= p.LastFrameTick) continue;
+            var at = Clamp(frame.Tick, serverTick);
+            var kept = new List<ReportedPress>();
+            foreach (var press in frame.Presses)
+            {
+                if (p.Forced.Refuses(at)) { refusedPresses++; continue; }
+                kept.Add(press);
+                if (press.Kind == CommandKind.Dodge) dodgePresses.Add(at);
+                if (press.Kind == CommandKind.Guard) guardPress = at;
+            }
+            frames.Add(kept.Count == frame.Presses.Count && at == frame.Tick ? frame
+                : frame with { Tick = at, Presses = new ValueList<ReportedPress>(kept) });
+        }
+
+        var starts = new List<ReportedStart>();
+        var refusedStarts = new List<ReportedStart>();
+        var broken = MotionLimit.None;
+        var act = p.Act;
+        var space = p.Space;
+        var startRise = 0f;
+        foreach (var sent in report.Starts)
+        {
+            if (p.LastStartTick.TryGetValue(sent.Kind, out var last) && sent.OwnTick <= last) continue;
+            var start = sent with { OwnTick = Clamp(sent.OwnTick, serverTick) };
+            if (p.Forced.Refuses(start.OwnTick)) { refusedStarts.Add(start); continue; }
+            var at = Judged(sent.OwnTick, serverTick, credit);
+            var inDodge = space.Dodge is { } dodgeAt && at - dodgeAt < _dodge.TotalTicks - _tuning.DodgeSlackTicks;
+            if (start.Kind == StartKind.Dodge)
+            {
+                var refused = false;
+                if (!TakeDodgePress(p, dodgePresses, start.OwnTick)) broken = MotionLimit.DodgeWithoutPress;
+                else if (inDodge && space.DodgeCarried) refused = true;
+                else if (inDodge) broken = MotionLimit.DodgeTooSoon;
+                // Starts the stall credit judged apart can clamp closer: the later one gets no i-frames, as a refused start.
+                else if (space.DodgeFrames is { } framesFrom && start.OwnTick - framesFrom < _dodge.TotalTicks - _tuning.DodgeSlackTicks) refused = true;
+                if (!refused) space.DodgeFrames = start.OwnTick;
+                // A refused start's motion still plays on the client (the forced state is already applied), so it keeps its movement.
+                act.DodgeStart = start.OwnTick;
+                act.DodgeAt = at;
+                act.DodgeRefused = refused;
+                act.DodgeBudget = _dodge.Distance * _tuning.SpeedSlack;
+                act.DodgeY = p.Pose.Y;
+                // Even refused, it is the spacing a next start is held to, so starts inside it can't refresh the budget.
+                space.Dodge = at;
+                space.DodgeCarried = false;
+                if (refused) { refusedStarts.Add(start); continue; }
+            }
+            else
+            {
+                var timing = _actions(start.ActionId);
+                var tooSoon = space.Action is { } previous && at - previous < space.ActionSpacing - _tuning.AttackSlackTicks;
+                // Only the movement skill's long press (a run) starts out of a dodge (CharacterMotor: CanAttack needs the ground).
+                var outOfDodge = inDodge && !space.DodgeCarried
+                    && !(start.Kind == StartKind.Skill && timing is { } run && (run.Motors & ActionMotors.ChargeRun) != 0);
+                if (outOfDodge || (tooSoon && !space.ActionCarried)) broken = MotionLimit.AttackTooSoon;
+                act.Start = start.OwnTick;
+                act.StartAt = at;
+                act.Kind = start.Kind;
+                act.Timing = timing;
+                act.Budget = Metres(timing?.Distance) * _tuning.SpeedSlack;
+                act.RunArmed = start.Kind == StartKind.Skill && timing is { } t && (t.Motors & ActionMotors.ChargeRun) != 0;
+                act.RunSeen = false;
+                startRise += Metres(timing?.Rise) * _tuning.SpeedSlack;
+                space.Action = at;
+                space.ActionSpacing = timing?.SpacingTicks ?? _tuning.MinAttackSpacingTicks;
+                space.ActionCarried = false;
+                if (broken == MotionLimit.None && tooSoon) { refusedStarts.Add(start); continue; }
+            }
+            if (broken != MotionLimit.None) break;
+            starts.Add(start);
+        }
+        // Every start this report carries is judged now: a start in a breaking report isn't judged again after the forced state.
+        foreach (var sent in report.Starts)
+            if (!p.LastStartTick.TryGetValue(sent.Kind, out var last) || sent.OwnTick > last) p.LastStartTick[sent.Kind] = sent.OwnTick;
+
+        // Own ticks the move is judged over, at most what the bank of server time allows. Ticks the clamp merged that differ as
+        // sent are judged by their gap as sent. An own tick repeated as sent gets 1 at most once per slew interval of own ticks (the
+        // client's slew hold), else none. A join gets a fixed span; the acknowledging report the ticks since the forced state went out.
+        var judgeTick = Judged(report.OwnTick, serverTick, credit);
+        long? repeatAt = null;
+        var repeatRefused = false;
+        int ticks;
+        double bank;
+        if (p.LastOwnTick is { } lastOwn)
+        {
+            bank = Refill(p, serverTick);
+            long judged = judgeTick - lastOwn;
+            var sentGap = report.OwnTick - p.LastSentOwnTick;
+            if (judged <= 0 && sentGap > 0) judged = sentGap;
+            else if (judged <= 0)
+            {
+                var allowed = p.LastRepeatTick is not { } lastRepeat || report.OwnTick - lastRepeat >= _tuning.ClockSlewIntervalTicks - 1;
+                judged = allowed ? 1 : 0;
+                repeatRefused = !allowed;
+                if (allowed) repeatAt = report.OwnTick;
+            }
+            if (judged > bank && broken == MotionLimit.None) broken = MotionLimit.OwnTickRate;
+            ticks = (int)Math.Min(judged, Math.Floor(bank));
+            bank -= ticks;
+        }
+        else if (p.JudgeFromServerTick is { } sentTick)
+        {
+            bank = Refill(p, serverTick);
+            ticks = (int)Math.Clamp(serverTick - sentTick, 1, _tuning.FirstReportTicks);
+            bank = Math.Max(bank - ticks, 0);
+        }
+        else
+        {
+            ticks = _tuning.FirstReportTicks;
+            bank = _tuning.ClockBankTicks;
+        }
+        var slackBank = p.LastOwnTick is null ? _tuning.SlackDistance
+            : Math.Min(p.SlackBank + Math.Max(serverTick - p.LastServerTick, 0) * _tuning.SlackDistance / 60f, _tuning.SlackDistance);
+
+        var from = p.LastOwnTick ?? tick - ticks;
+        var span = Math.Max(ticks, 1);
+        // A dodge off a ledge keeps its speed through the recovery while it falls (CharacterMotor.StepDodge): judged as airborne,
+        // carrying the dodge's speed even when it left the floor before its invulnerable ticks sped it up.
+        var airDodge = report.Motor == MotorKind.Dodge && act.DodgeStart is not null && report.Pose.Y < act.DodgeY;
+        var airborne = airDodge || report.Motor is MotorKind.Air or MotorKind.Launch or MotorKind.Hover;
+        Carry(p, airborne, airDodge, report.Pose.Y, tick);
+        var motorCap = StateCap(report.Motor, judgeTick, act, span);
+        var falling = (FallingAt(p, from) + FallingAt(p, tick)) / 2;
+        var rest = Math.Max(motorCap, Math.Max(CarriedAt(p, tick, report.Pose.Y), falling));
+        // The last report's speed covers at most the first tick of this one.
+        var cap = (Math.Max(p.Momentum, rest) + (span - 1) * rest) / span;
+        var move = MotionRules.CheckMove(p.Pose, report.Pose, ticks, cap, _tuning, slackBank);
+        var grounded = report.Motor switch
+        {
+            MotorKind.Walk or MotorKind.Sprint or MotorKind.Dodge or MotorKind.ChargeRun => true,
+            MotorKind.Air or MotorKind.Launch or MotorKind.Hover => false,
+            _ => p.Grounded,
+        };
+        var riseBudget = p.RiseBudget + startRise;
+        if (broken == MotionLimit.None)
+        {
+            if (move.Teleport) broken = MotionLimit.Teleport;
+            else if (move.Broken) broken = repeatRefused ? MotionLimit.OwnTickRate : MotionLimit.Speed;
+            else if (report.Motor == MotorKind.Dodge)
+            {
+                if (act.DodgeStart is null) broken = MotionLimit.DodgeWithoutStart;
+                else if (judgeTick - act.DodgeAt >= _dodge.TotalTicks + _tuning.DodgeSlackTicks) broken = MotionLimit.DodgeLength;
+            }
+            if (broken == MotionLimit.None && !grounded && report.Pose.Y - p.BaseY > riseBudget + _tuning.SlackDistance) broken = MotionLimit.Rise;
+        }
+
+        p.LastSequence = report.Sequence;
+        p.RefusedActions += refusedPresses + refusedStarts.Count;
+        if (broken != MotionLimit.None)
+        {
+            p.Breaks++;
+            var forced = SendForced(p, serverTick, keepSpacing: true);
+            LogBreak(p, broken, move, serverTick, forced.Id);
+            return new MotionResult(MotionOutcome.Forced, broken, forced, [], refusedStarts, [], refusedPresses, own, view);
+        }
+
+        if (report.Frames.Count > 0) p.LastFrameTick = Math.Max(p.LastFrameTick, report.Frames[^1].Tick);
+        p.DodgePresses.AddRange(dodgePresses);
+        p.DodgePresses.RemoveAll(t => t < tick - _dodge.BufferTicks - _tuning.DodgeSlackTicks);
+        if (guardPress is not null) p.GuardPressTick = guardPress;
+        var budgeted = report.Motor is MotorKind.Dodge or MotorKind.Attack or MotorKind.Launch or MotorKind.Hover;
+        if (report.Motor == MotorKind.Dodge) act.DodgeBudget = Math.Max(act.DodgeBudget - move.Distance, 0);
+        else if (budgeted) act.Budget = Math.Max(act.Budget - move.Distance, 0);
+        if (report.Motor == MotorKind.ChargeRun && act.RunArmed) act.RunSeen = true;
+        else if (act.RunSeen) act.RunArmed = act.RunSeen = false;
+        p.Act = act;
+        p.Space = space;
+        if (repeatAt is not null) p.LastRepeatTick = repeatAt;
+        // An action's budget holds all of its movement, so only a speed outside one falls as the motor eases it.
+        var still = Math.Max(StateCap(report.Motor, judgeTick, act, 1), CarriedAt(p, tick, report.Pose.Y));
+        if (!budgeted) still = Math.Max(still, FallingAt(p, tick));
+        p.Momentum = ticks > 0 ? Math.Min(move.Distance * MotionRules.TicksPerSecond / ticks, still) : 0;
+        p.FallCap = budgeted ? 0 : p.Momentum;
+        p.FallFrom = tick;
+        p.BaseY = grounded ? report.Pose.Y : p.BaseY;
+        p.RiseBudget = grounded ? JumpBudget + startRise : riseBudget;
+        p.Grounded = grounded;
+        p.Pose = report.Pose;
+        p.Motor = report.Motor;
+        p.LastSentOwnTick = p.LastOwnTick is null ? report.OwnTick : Math.Max(report.OwnTick, p.LastSentOwnTick);
+        p.LastOwnTick = Math.Max(judgeTick, p.LastOwnTick ?? long.MinValue);
+        p.JudgeFromServerTick = null;
+        p.LastServerTick = serverTick;
+        p.ClockBank = bank;
+        p.SlackBank = slackBank - move.SlackUsed;
+        var dodging = report.Motor == MotorKind.Dodge && !act.DodgeRefused ? act.DodgeStart : null;
+        p.History.Add(new HistoryEntry(tick, report.Pose, report.Motor, dodging, (report.Flags & MotionFlags.Guarding) != 0, p.GuardPressTick));
+        return new MotionResult(MotionOutcome.Taken, MotionLimit.None, null, starts, refusedStarts, frames, refusedPresses, own, view);
+    }
+
+    /// <summary>The re-sends and drops due on server tick <paramref name="serverTick"/>.</summary>
+    public MotionStep Step(long serverTick)
+    {
+        List<MotionSend>? sends = null;
+        List<long>? drops = null;
+        foreach (var p in _players.Values)
+        {
+            switch (p.Forced.Step(serverTick))
+            {
+                case ForcedStep.Resend:
+                    (sends ??= []).Add(new MotionSend(p.Id, p.Forced.Latest!));
+                    _log($"player {p.Id} {ResendLine} {p.Forced.LatestId} ({p.Forced.Resends} of {_tuning.ForcedResendCap})");
+                    break;
+                case ForcedStep.Drop:
+                    (drops ??= []).Add(p.Id);
+                    _log($"player {p.Id} {DropLine} {p.Forced.LatestId} after {_tuning.ForcedResendCap} re-sends; dropped as a dead connection");
+                    break;
+            }
+        }
+        return new MotionStep(sends ?? [], drops ?? []);
+    }
+
+    private ForcedStateMessage SendForced(Player p, long serverTick, bool keepSpacing)
+    {
+        var message = p.Forced.Force(p.Pose, serverTick, p.RoundTripTicks);
+        // Its next accepted report is the acknowledging one, from the forced pose: judged over the ticks since this one went out.
+        p.LastOwnTick = null;
+        p.JudgeFromServerTick = serverTick;
+        EndActions(p);
+        if (keepSpacing) p.Space.DodgeCarried = p.Space.ActionCarried = true;
+        else p.Space = default;
+        return message;
+    }
+
+    // A forced state, a join: the client ends every action and stands still at the pose (ForcedStateMessage's contract).
+    private void EndActions(Player p)
+    {
+        p.Motor = MotorKind.Walk;
+        p.Momentum = 0;
+        p.FallCap = 0;
+        p.InAir = false;
+        p.CarryUntil = long.MinValue;
+        p.BaseY = p.Pose.Y;
+        p.Grounded = true;
+        p.RiseBudget = JumpBudget;
+        p.Act = default;
+    }
+
+    /// <summary>
+    /// A tick as the gaps between ticks (own-tick rate, start spacing) are judged: as sent, at most the clock's tolerance ahead of the
+    /// server and the view-lag cap plus a stall's credit behind. Starts and reports held back together keep their gaps, while far-past
+    /// or far-ahead claims still bunch at the ends.
+    /// </summary>
+    private long Judged(long tick, long serverTick, long credit) =>
+        Math.Clamp(tick, serverTick - _tuning.ViewLagCapTicks - credit, serverTick + _tuning.OwnTickToleranceTicks);
+
+    /// <summary>
+    /// The stall credit on this report's arrival: after a silence longer than the view-lag cap, the whole silence (at most
+    /// <see cref="MotionTuning.ClockBankTicks"/>), going down by the server ticks since it was given. The floor then sits a cap before
+    /// the last arrival, covering the held reports' one-way delay.
+    /// </summary>
+    private long StallCreditOf(Player p, long serverTick)
+    {
+        var silence = serverTick - p.LastArrivalTick;
+        p.LastArrivalTick = Math.Max(p.LastArrivalTick, serverTick);
+        var credit = Math.Max(p.StallCredit - Math.Max(serverTick - p.StallCreditTick, 0), 0);
+        if (silence > _tuning.ViewLagCapTicks && Math.Min(silence, _tuning.ClockBankTicks) > credit)
+        {
+            credit = Math.Min(silence, _tuning.ClockBankTicks);
+            p.StallCredit = credit;
+            p.StallCreditTick = serverTick;
+        }
+        return credit;
+    }
+
+    private float JumpBudget => _tuning.JumpRise * _tuning.SpeedSlack;
+
+    // Metres from the action data, which comes from outside: missing or bad is none.
+    private static float Metres(float? value) => value is { } v && float.IsFinite(v) && v > 0 ? v : 0;
+
+    private static long Clamp(long tick, long serverTick, int capTicks) => TickClamp.Clamp(tick, serverTick, capTicks).Tick;
+
+    private long Clamp(long tick, long serverTick) => Clamp(tick, serverTick, _tuning.ViewLagCapTicks);
+
+    private double Refill(Player p, long serverTick) =>
+        Math.Min(p.ClockBank + Math.Max(serverTick - p.LastServerTick, 0) * (double)_tuning.ClockRateLimit, _tuning.ClockBankTicks);
+
+    /// <summary>
+    /// The cap of <paramref name="motor"/> at judged own tick <paramref name="tick"/> over <paramref name="ticks"/> own ticks: a raised one
+    /// needs a taken start the lookup knows (a skill's whose data has the state for the skill states) and holds within its action's
+    /// duration, as far as its budget left allows on top of the walk's; a charge run's is held while its reports stay in it. Else
+    /// the walk's. A knockback has the walk's until M8.6e's hit events say when one is due.
+    /// </summary>
+    private float StateCap(MotorKind motor, long tick, in Actions a, int ticks)
+    {
+        var walk = _tuning.WalkSpeedCap;
+        switch (motor)
+        {
+            case MotorKind.Dodge:
+                return Budgeted(_tuning.DodgeSpeedCap, a.DodgeBudget, ticks);
+            case MotorKind.Attack or MotorKind.ChargeRun or MotorKind.Launch or MotorKind.Hover:
+                if (a.Timing is not { } timing || a.Start is null) return walk;
+                var within = tick - a.StartAt <= timing.DurationTicks + _tuning.AttackSlackTicks;
+                if (motor == MotorKind.Attack) return within ? Budgeted(_tuning.AttackSpeedCap, a.Budget, ticks) : walk;
+                if (a.Kind != StartKind.Skill) return walk;
+                if (motor == MotorKind.ChargeRun) return a.RunArmed && (a.RunSeen || within) ? _tuning.ChargeRunSpeedCap : walk;
+                var state = motor == MotorKind.Launch ? ActionMotors.Launch : ActionMotors.Hover;
+                return within && (timing.Motors & state) != 0 ? Budgeted(_tuning.CapOf(motor), a.Budget, ticks) : walk;
+            case MotorKind.Knockback:
+                return walk;
+            default:
+                return _tuning.CapOf(motor);
+        }
+    }
+
+    private float Budgeted(float cap, float budget, int ticks) =>
+        Math.Min(cap, _tuning.WalkSpeedCap + budget * MotionRules.TicksPerSecond / (_tuning.SpeedSlack * Math.Max(ticks, 1)));
+
+    private float FallingAt(Player p, long tick) => p.FallCap <= 0 ? 0
+        : Math.Max(p.FallCap - _tuning.CapFallRate * Math.Max(tick - p.FallFrom, 0) / MotionRules.TicksPerSecond, 0);
+
+    private float CarriedAt(Player p, long tick, float y) =>
+        p.InAir ? (tick - p.CarryFrom <= _tuning.MaxAirCarryTicks && y != p.TakeOffY ? p.CarryCap : 0)
+        : tick < p.CarryUntil ? p.CarryCap : 0;
+
+    // Uses up a dodge press within the buffer before the start: one press backs one start.
+    private bool TakeDodgePress(Player p, List<long> fresh, long startTick)
+    {
+        var earliest = startTick - _dodge.BufferTicks - _tuning.DodgeSlackTicks;
+        var kept = p.DodgePresses.FindIndex(t => t >= earliest && t <= startTick);
+        if (kept >= 0) { p.DodgePresses.RemoveAt(kept); return true; }
+        var sent = fresh.FindIndex(t => t >= earliest && t <= startTick);
+        if (sent >= 0) { fresh.RemoveAt(sent); return true; }
+        return false;
+    }
+
+    // A fast move carried into the air keeps the speed it moved at while airborne away from the take-off height (up to the longest
+    // air time from the first take-off) and, once it left that height, for the landing's ticks after; a jump in them carries it on,
+    // still counted from that first take-off. Run before the report is judged: a forced state resets it.
+    private void Carry(Player p, bool airborne, bool airDodge, float y, long ownTick)
+    {
+        if (airborne && p.InAir && airDodge) p.CarryCap = Math.Max(p.CarryCap, p.Momentum);
+        if (airborne && !p.InAir)
+        {
+            if (ownTick < p.CarryUntil) p.CarryCap = Math.Max(p.CarryCap, p.Momentum);
+            else
+            {
+                p.CarryCap = p.Momentum;
+                p.CarryFrom = ownTick;
+            }
+            p.TakeOffY = p.Pose.Y;
+            p.CarryLeft = false;
+            p.InAir = true;
+        }
+        else if (!airborne && p.InAir)
+        {
+            p.InAir = false;
+            p.CarryUntil = p.CarryLeft && ownTick - p.CarryFrom <= _tuning.MaxAirCarryTicks ? ownTick + _tuning.LandingCarryTicks : long.MinValue;
+        }
+        if (p.InAir && y != p.TakeOffY) p.CarryLeft = true;
+    }
+
+    private void CountClamps(Player p, bool ownClamped, bool viewClamped, PlayerReportMessage report, long serverTick)
+    {
+        if (!ownClamped && !viewClamped) return;
+        p.Clamps++;
+        p.ClampsSinceLine++;
+        if (p.LastClampLine is { } last && serverTick - last < _tuning.LogIntervalTicks) return;
+        _log($"player {p.Id} {ClampLine} (own {report.OwnTick}, view {report.ViewTick}, server {serverTick}); "
+            + $"{p.ClampsSinceLine} since the last line, {p.Clamps} in all");
+        p.LastClampLine = serverTick;
+        p.ClampsSinceLine = 0;
+    }
+
+    private void LogBreak(Player p, MotionLimit broken, MoveCheck move, long serverTick, uint id)
+    {
+        p.BreaksSinceLine++;
+        if (p.LastBreakLine is { } last && serverTick - last < _tuning.LogIntervalTicks) return;
+        var detail = broken is MotionLimit.Speed or MotionLimit.Teleport ? $" ({move.Distance:0.00} m, allowed {move.Allowed:0.00})" : "";
+        _log($"player {p.Id} {ForcedLine}: {broken}{detail}; forced state {id}; {p.BreaksSinceLine} since the last line, {p.Breaks} in all");
+        p.LastBreakLine = serverTick;
+        p.BreaksSinceLine = 0;
+    }
+}

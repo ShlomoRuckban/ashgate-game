@@ -41,10 +41,10 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 ## 2026-12-31: M8 twenty-seventh task chat handover
 
 - Merged this chat: M8.5e2a (#377, 81135b8, `OnlineProtocol.Version` 31), M8.6d1 (#389, b90db41, version 32) and M8.6f1 (#390, 02510fd, version 33). Dev CI on 06fb6f5, 81135b8 and b90db41 is green; dev CI on 02510fd was running at handover (the next chat checks it; one rerun of failed jobs before red, #302). Their worktrees and branches are removed.
-- Hand-offs: M8.6d1's later claim-ending edges moved to M8.6d2 (#262, comment 8257263502, with the reason); M8.6f1's banked hit-stop grants (a part-2 blocker) and two should-fixes moved to M8.6f2 (#264, comment 8257359335), plus round 5 and 6 lows (#264). Lows also on #318 and #260. M8.5e2a's dungeon-lost-mid-hop should-fix is on #375 (shared row "M8.5d2b2, M8.5e2").
+- Hand-offs: M8.6d1's later claim-ending edges moved to M8.6d2 (#262, comment 8257263502, with the reason); M8.6f1's banked hit-stop grants (a part-2 blocker) and two should-fixes moved to M8.6f2 (#264, comment 8257359335), plus round 5 and 6 lows (#264). Lows also on #318 and #260. M8.5e2a's dungeon-lost-mid-hop should-fix is on #375 (shared row "M8.5d2b2, M8.5e2a").
 - **Agents in T3 Code (SR, 2026-12-31):** run every long agent (workers, test-runner, plan-reviewer, designer, pr-reviewer) through T3's `delegate_task`, not the built-in Agent tool. A built-in Agent ran in the background even when asked to wait, and its completion did not wake the thread (two or three stalls). A `delegate_task` child has no agent type, so its brief says "act as the `<name>` agent, read `.claude/agents/<name>.md` and follow it exactly", plus the target worktree, head and scope. Call `orchestrator_capabilities` once per thread first. Watch PRs with `watch_pull_request` rather than polling.
-- Hand over earlier: this chat hit an automatic compaction before handing over. The next chat hands over after two or three merged tasks.
-- Next by the parallel order: M8.6e1 (#371). Questions from this chat are on #52 (M8.6d1 and M8.6f1 working assumptions; none blocks). M8.6h2 (#266) still waits on SR.
+- Hand over earlier (orchestrator's choice, under SR's long-chat rule in `CLAUDE.md`): this chat hit an automatic compaction before handing over. The next chat hands over after two or three merged tasks.
+- Next by the parallel order: M8.6e1 (#371). Questions from this chat are on #52 (M8.5e2a: how long the dungeon-failure notice shows; M8.6d1 and M8.6f1 working assumptions; none blocks). M8.6h2 (#266) still waits on SR.
 
 ## 2026-12-31: M8.6f1 Skill requests, MP, cooldowns and Wrath rules (engine-free)
 

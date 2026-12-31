@@ -76,8 +76,9 @@ public enum ActionMotors : byte
 
 /// <summary>
 /// A report's result: the outcome, the limit it broke and the forced state sent for it, the starts taken and refused, the new
-/// input frames taken (presses refused by a forced state's window removed, counted in <see cref="RefusedPresses"/>), and its
-/// own and view ticks after the clamp.
+/// input frames taken (presses refused by a forced state's window removed, counted in <see cref="RefusedPresses"/>), its
+/// own and view ticks after the clamp, and the gap tick of each taken start (<see cref="JudgedStart.GapTick"/>, one per entry of
+/// <see cref="Starts"/>).
 /// </summary>
 public sealed record MotionResult(
     MotionOutcome Outcome,
@@ -88,10 +89,21 @@ public sealed record MotionResult(
     IReadOnlyList<ReportedInput> Frames,
     int RefusedPresses,
     ClampedTick OwnTick,
-    ClampedTick ViewTick)
+    ClampedTick ViewTick,
+    IReadOnlyList<long> StartGapTicks)
 {
-    internal static MotionResult Of(MotionOutcome outcome) => new(outcome, MotionLimit.None, null, [], [], [], 0, default, default);
+    internal static MotionResult Of(MotionOutcome outcome) => new(outcome, MotionLimit.None, null, [], [], [], 0, default, default, []);
+
+    /// <summary>The taken starts with their gap ticks.</summary>
+    public IEnumerable<JudgedStart> JudgedStarts => Starts.Select((s, i) => new JudgedStart(s, StartGapTicks[i]));
 }
+
+/// <summary>
+/// A start as <see cref="DungeonMotion"/> judged it: <see cref="Start"/> with its own tick clamped to the view-lag cap (where it
+/// happened, for hits and guard windows), and <see cref="GapTick"/>, the tick the gaps between starts are judged at (cooldowns,
+/// spacing): as sent, reaching back by a stall's credit, never before the last report taken.
+/// </summary>
+public readonly record struct JudgedStart(ReportedStart Start, long GapTick);
 
 /// <summary>
 /// An attack's or skill's frame data as the motion checks read it: the fewest own ticks from its start to the next start, the own
@@ -251,7 +263,7 @@ public sealed class DungeonMotion
     private readonly MotionTuning _tuning;
     private readonly DodgeTuning _dodge;
     private readonly Func<string, ActionTiming?> _actions;
-    private readonly Func<long, ReportedStart, bool>? _canStartSkill;
+    private readonly Func<long, JudgedStart, IReadOnlyList<JudgedStart>, bool>? _canStartSkill;
     private readonly Action<string> _log;
 
     /// <param name="actions">
@@ -259,11 +271,12 @@ public sealed class DungeonMotion
     /// raising no cap).
     /// </param>
     /// <param name="canStartSkill">
-    /// Whether the player (first argument) may start the reported skill on the server's record (<c>ServerSkills.CanStart</c>: learned,
-    /// cooldown, Wrath, MP); a skill start it refuses goes to <see cref="MotionResult.RefusedStarts"/> and raises no cap. Null checks none.
+    /// Whether the player (first argument) may start the reported skill (second) on the server's record after the skill starts this
+    /// report already took (third, oldest first) (<c>ServerSkills.CanStart</c>: learned, cooldown, Wrath, MP); a skill start it refuses
+    /// goes to <see cref="MotionResult.RefusedStarts"/> and raises no cap. Null checks none.
     /// </param>
     public DungeonMotion(MotionTuning tuning, DodgeTuning dodge, Func<string, ActionTiming?> actions, Action<string> log,
-        Func<long, ReportedStart, bool>? canStartSkill = null)
+        Func<long, JudgedStart, IReadOnlyList<JudgedStart>, bool>? canStartSkill = null)
     {
         _tuning = tuning.Sanitized(out _);
         _dodge = dodge.Sanitized(out _);
@@ -407,6 +420,8 @@ public sealed class DungeonMotion
         }
 
         var starts = new List<ReportedStart>();
+        var startGaps = new List<long>();
+        List<JudgedStart>? takenSkills = null;
         var refusedStarts = new List<ReportedStart>();
         var broken = MotionLimit.None;
         var act = p.Act;
@@ -418,6 +433,8 @@ public sealed class DungeonMotion
             var start = sent with { OwnTick = Clamp(sent.OwnTick, serverTick) };
             if (p.Forced.Refuses(start.OwnTick)) { refusedStarts.Add(start); continue; }
             var at = Judged(sent.OwnTick, serverTick, credit);
+            // A start stamped before the last report taken would shorten its cooldown by that much: it counts from that report.
+            var gap = p.LastOwnTick is { } lastTaken ? Math.Max(at, lastTaken) : at;
             var inDodge = space.Dodge is { } dodgeAt && at - dodgeAt < _dodge.TotalTicks - _tuning.DodgeSlackTicks;
             if (start.Kind == StartKind.Dodge)
             {
@@ -442,7 +459,11 @@ public sealed class DungeonMotion
             else
             {
                 // A skill the server's record refuses is no start at all: no cap, budget or spacing.
-                if (start.Kind == StartKind.Skill && _canStartSkill is { } canStart && !canStart(p.Id, start)) { refusedStarts.Add(start); continue; }
+                if (start.Kind == StartKind.Skill && _canStartSkill is { } canStart && !canStart(p.Id, new JudgedStart(start, gap), takenSkills ?? []))
+                {
+                    refusedStarts.Add(start);
+                    continue;
+                }
                 var timing = _actions(start.ActionId);
                 var tooSoon = space.Action is { } previous && at - previous < space.ActionSpacing - _tuning.AttackSlackTicks;
                 // Only the movement skill's long press (a run) starts out of a dodge (CharacterMotor: CanAttack needs the ground).
@@ -464,6 +485,8 @@ public sealed class DungeonMotion
             }
             if (broken != MotionLimit.None) break;
             starts.Add(start);
+            startGaps.Add(gap);
+            if (start.Kind == StartKind.Skill) (takenSkills ??= []).Add(new JudgedStart(start, gap));
         }
         // Every start this report carries is judged now: a start in a breaking report isn't judged again after the forced state.
         foreach (var sent in report.Starts)
@@ -547,7 +570,7 @@ public sealed class DungeonMotion
             p.Breaks++;
             var forced = SendForced(p, serverTick, keepSpacing: true);
             LogBreak(p, broken, move, serverTick, forced.Id);
-            return new MotionResult(MotionOutcome.Forced, broken, forced, [], refusedStarts, [], refusedPresses, own, view);
+            return new MotionResult(MotionOutcome.Forced, broken, forced, [], refusedStarts, [], refusedPresses, own, view, []);
         }
 
         if (report.Frames.Count > 0) p.LastFrameTick = Math.Max(p.LastFrameTick, report.Frames[^1].Tick);
@@ -581,7 +604,7 @@ public sealed class DungeonMotion
         p.SlackBank = slackBank - move.SlackUsed;
         var dodging = report.Motor == MotorKind.Dodge && !act.DodgeRefused ? act.DodgeStart : null;
         p.History.Add(new HistoryEntry(tick, report.Pose, report.Motor, dodging, (report.Flags & MotionFlags.Guarding) != 0, p.GuardPressTick));
-        return new MotionResult(MotionOutcome.Taken, MotionLimit.None, null, starts, refusedStarts, frames, refusedPresses, own, view);
+        return new MotionResult(MotionOutcome.Taken, MotionLimit.None, null, starts, refusedStarts, frames, refusedPresses, own, view, startGaps);
     }
 
     /// <summary>The re-sends and drops due on server tick <paramref name="serverTick"/>.</summary>

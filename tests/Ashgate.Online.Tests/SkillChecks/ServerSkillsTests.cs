@@ -15,6 +15,8 @@ public class ServerSkillsTests
 {
     private static ReportedStart Start(string skillId, long tick) => new(tick, StartKind.Skill, skillId);
 
+    private static JudgedStart Judged(ReportedStart start, long? gapTick = null) => new(start, gapTick ?? start.OwnTick);
+
     private static SkillRefusalReason? Check(ServerSkills skills, string skillId, long tick = 1000, RequestGate gate = RequestGate.Accept) =>
         skills.Check(skillId, tick, gate, out _);
 
@@ -164,12 +166,44 @@ public class ServerSkillsTests
     {
         var world = new SkillWorld();
         world.Learn(Strike);
-        Assert.True(world.Skills.CanStart(Start(Strike, 1000)));
-        Assert.True(world.Skills.CanStart(Start(Strike, 1000)));
+        Assert.True(world.Skills.CanStart(Judged(Start(Strike, 1000))));
+        Assert.True(world.Skills.CanStart(Judged(Start(Strike, 1000))));
         Assert.Equal(world.Skills.Mp.Max, world.Skills.Mp.Current);
-        Assert.False(world.Skills.CanStart(Start(Ward, 1000)));
-        Assert.True(world.Skills.CanStart(new ReportedStart(1000, StartKind.Attack, "warrior.l1")));
-        Assert.True(world.Skills.CanStart(new ReportedStart(1000, StartKind.Dodge, "")));
+        Assert.False(world.Skills.CanStart(Judged(Start(Ward, 1000))));
+        Assert.True(world.Skills.CanStart(Judged(new ReportedStart(1000, StartKind.Attack, "warrior.l1"))));
+        Assert.True(world.Skills.CanStart(Judged(new ReportedStart(1000, StartKind.Dodge, ""))));
+    }
+
+    [Fact]
+    public void CanStart_counts_the_mp_and_cooldowns_of_the_skill_starts_its_report_already_took()
+    {
+        var world = new SkillWorld();
+        world.Learn(Strike);
+        world.Learn(Ward);
+        var first = Judged(Start(Strike, 1000));
+        Assert.True(world.Skills.CanStart(first));
+        Assert.False(world.Skills.CanStart(Judged(Start(Strike, 1011)), [first]));
+        Assert.True(world.Skills.CanStart(Judged(Start(Strike, 1300)), [first]));
+
+        world.Skills.Mp.Set(25);
+        Assert.True(world.Skills.CanStart(Judged(Start(Ward, 1011)), []));
+        Assert.False(world.Skills.CanStart(Judged(Start(Ward, 1011)), [first]));
+        Assert.Equal(25, world.Skills.Mp.Current);
+    }
+
+    [Fact]
+    public void A_cooldown_counts_from_the_gap_tick_so_an_honest_press_after_a_stall_is_not_refused()
+    {
+        var world = new SkillWorld();
+        world.Learn(Strike);
+        // Stamped 1000, it arrived at 1060 after a stall: its own tick clamps to 1043, its gap tick stays 1000.
+        var use = world.Skills.Start(Judged(Start(Strike, 1043), 1000), RequestGate.Accept, out _)!;
+        Assert.Equal(1043, use.StartTick);
+        Assert.Equal(1300, use.CooldownReadyAt);
+        world.Skills.Mp.Refill();
+        Assert.Equal(SkillRefusalReason.Cooldown, Check(world.Skills, Strike, 1299));
+        Assert.Null(Check(world.Skills, Strike, 1300));
+        Assert.Equal(240, world.Skills.Resources(1060).Cooldowns.Single().TicksLeft);
     }
 
     // The use snapshot.
@@ -358,6 +392,47 @@ public class ServerSkillsTests
         Assert.Null(hit.Skills.Running);
     }
 
+    [Fact]
+    public void An_ultimate_start_and_an_own_cancel_in_its_startup_in_one_arrival_empty_the_gauge()
+    {
+        var world = WithUltimate();
+        world.Skills.Wrath.Gauge.DevSet(1000);
+        world.Skills.Step(999);
+        Take(world.Skills, UltA, 1000);
+        world.Skills.Interrupt(1003, ownAction: true);
+        var events = WrathEvents.None;
+        for (var t = 1000; t < 1020; t++) events |= world.Skills.Step(t);
+        Assert.Equal(WrathEvents.StartupCancelled, events);
+        Assert.Equal(0, world.Skills.Wrath.Gauge.Current);
+    }
+
+    [Fact]
+    public void An_ultimate_start_and_a_hit_in_its_startup_in_one_arrival_keep_the_gauge()
+    {
+        var world = WithUltimate();
+        world.Skills.Wrath.Gauge.DevSet(1000);
+        world.Skills.Step(999);
+        Take(world.Skills, UltA, 1000);
+        world.Skills.Interrupt(1003, ownAction: false);
+        world.Skills.Interrupt(1004, ownAction: true);
+        for (var t = 1000; t < 1020; t++) Assert.Equal(WrathEvents.None, world.Skills.Step(t));
+        Assert.True(world.Skills.Wrath.Gauge.IsFull);
+    }
+
+    [Fact]
+    public void An_ultimate_start_and_an_own_cancel_past_its_first_active_tick_in_one_arrival_fire_it()
+    {
+        var world = WithUltimate();
+        world.Skills.Wrath.Gauge.DevSet(1000);
+        world.Skills.Step(999);
+        var use = Take(world.Skills, UltA, 1000);
+        world.Skills.Interrupt(1010, ownAction: true);
+        Assert.Equal(WrathEvents.UltimateFired | WrathEvents.BuffStarted, world.Skills.Step(1000));
+        Assert.True(use.FiredWrath);
+        Assert.Equal(0, world.Skills.Wrath.Gauge.Current);
+        Assert.Equal(20, world.Player.Tree.BuffDamagePercent);
+    }
+
     // Rollbacks.
 
     [Fact]
@@ -413,6 +488,38 @@ public class ServerSkillsTests
         Assert.True(world.Skills.Refund(use));
         for (var t = 1004; t <= 1012; t++) Assert.Equal(WrathEvents.None, world.Skills.Step(t));
         Assert.True(world.Skills.Wrath.Gauge.IsFull);
+    }
+
+    [Fact]
+    public void A_refunded_ultimate_in_its_startup_keeps_the_gauge_when_an_own_action_arrives_with_the_refund()
+    {
+        var world = WithUltimate();
+        world.Skills.Wrath.Gauge.DevSet(1000);
+        var use = Take(world.Skills, UltA, 1000);
+        world.Skills.Step(1000);
+        world.Skills.Step(1001);
+        Assert.True(world.Skills.Refund(use));
+        world.Skills.Interrupt(1002, ownAction: true);
+        Assert.Equal(WrathEvents.None, world.Skills.Step(1002));
+        Assert.True(world.Skills.Wrath.Gauge.IsFull);
+    }
+
+    [Fact]
+    public void A_refund_keeps_the_partial_mp_point_toward_the_next()
+    {
+        var world = new SkillWorld();
+        world.Learn(Strike);
+        world.Learn(Ward);
+        world.Skills.Step(999);
+        Take(world.Skills, Ward, 990);
+        var use = Take(world.Skills, Strike, 1000);
+        // Six MP a second is a point per ten ticks: five ticks store half a point, which the refund keeps.
+        for (var t = 1000; t <= 1004; t++) world.Skills.Step(t);
+        var before = world.Skills.Mp.Current;
+        Assert.True(world.Skills.Refund(use));
+        Assert.Equal(before + 20, world.Skills.Mp.Current);
+        for (var t = 1005; t <= 1009; t++) world.Skills.Step(t);
+        Assert.Equal(before + 21, world.Skills.Mp.Current);
     }
 
     // Skill guards and the fresh-press budget.

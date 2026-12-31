@@ -118,6 +118,17 @@ public sealed class MpPool
         _units = 0;
     }
 
+    /// <summary>
+    /// Gives back <paramref name="points"/> MP (the authority undid a paid use), up to <see cref="Max"/>, keeping the partial point
+    /// toward the next unless it reaches max. Zero or less gives nothing.
+    /// </summary>
+    public void GiveBack(int points)
+    {
+        if (points <= 0) return;
+        Current = (int)Math.Min((long)Current + points, Max);
+        if (Current >= Max) _units = 0;
+    }
+
     /// <summary>Back to <see cref="Max"/> (a revive, a boss room).</summary>
     public void Refill()
     {

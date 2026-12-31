@@ -1,6 +1,7 @@
 using Ashgate.Combat.Movement;
 using Ashgate.Online.Motion;
 using Ashgate.Online.Protocol;
+using Ashgate.Online.Requests;
 using Ashgate.Online.Tests.SkillChecks;
 
 namespace Ashgate.Online.Tests.Motion;
@@ -28,9 +29,9 @@ public class SkillStartCheckTests
     public void A_skill_start_the_record_refuses_raises_no_cap_and_is_reported_refused()
     {
         var asked = new List<(long Player, ReportedStart Start)>();
-        var motion = new DungeonMotion(Tuning, new DodgeTuning(), Lookup, _ => { }, (player, start) =>
+        var motion = new DungeonMotion(Tuning, new DodgeTuning(), Lookup, _ => { }, (player, start, _) =>
         {
-            asked.Add((player, start));
+            asked.Add((player, start.Start));
             return false;
         });
         var bot = Walked(motion);
@@ -48,7 +49,7 @@ public class SkillStartCheckTests
     public void A_skill_start_the_record_allows_raises_its_cap_and_attack_starts_are_not_asked()
     {
         var asked = 0;
-        var motion = new DungeonMotion(Tuning, new DodgeTuning(), Lookup, _ => { }, (_, _) =>
+        var motion = new DungeonMotion(Tuning, new DodgeTuning(), Lookup, _ => { }, (_, _, _) =>
         {
             asked++;
             return true;
@@ -67,17 +68,64 @@ public class SkillStartCheckTests
     public void With_the_servers_skills_a_skill_not_learned_or_short_of_mp_raises_no_cap()
     {
         var world = new SkillWorld();
-        var motion = new DungeonMotion(Tuning, new DodgeTuning(), Lookup, _ => { }, (_, start) => world.Skills.CanStart(start));
+        var motion = new DungeonMotion(Tuning, new DodgeTuning(), Lookup, _ => { }, (_, start, earlier) => world.Skills.CanStart(start, earlier));
         var bot = Walked(motion);
         Assert.Single(bot.Step(0, MotorKind.ChargeRun, ticks: 10, start: StartKind.Skill, actionId: SkillWorld.Strike).RefusedStarts);
         Assert.Equal(MotionLimit.Speed, bot.Step(Distance(16f, 10), MotorKind.ChargeRun, ticks: 10).Broken);
 
         world.Learn(SkillWorld.Strike);
         world.Skills.Mp.Set(0);
-        var learned = Walked(new DungeonMotion(Tuning, new DodgeTuning(), Lookup, _ => { }, (_, start) => world.Skills.CanStart(start)));
+        var learned = Walked(new DungeonMotion(Tuning, new DodgeTuning(), Lookup, _ => { }, (_, start, earlier) => world.Skills.CanStart(start, earlier)));
         Assert.Single(learned.Step(0, MotorKind.ChargeRun, ticks: 10, start: StartKind.Skill, actionId: SkillWorld.Strike).RefusedStarts);
         world.Skills.Mp.Refill();
-        var paid = Walked(new DungeonMotion(Tuning, new DodgeTuning(), Lookup, _ => { }, (_, start) => world.Skills.CanStart(start)));
+        var paid = Walked(new DungeonMotion(Tuning, new DodgeTuning(), Lookup, _ => { }, (_, start, earlier) => world.Skills.CanStart(start, earlier)));
         Assert.Single(paid.Step(0, MotorKind.ChargeRun, ticks: 10, start: StartKind.Skill, actionId: SkillWorld.Strike).Starts);
+    }
+
+    [Fact]
+    public void A_second_skill_start_in_one_report_that_the_first_put_on_cooldown_is_refused_and_raises_no_cap()
+    {
+        var world = new SkillWorld();
+        world.Learn(SkillWorld.Strike);
+        var asked = new List<int>();
+        var motion = new DungeonMotion(Tuning, new DodgeTuning(), Lookup, _ => { }, (_, start, earlier) =>
+        {
+            asked.Add(earlier.Count);
+            return world.Skills.CanStart(start, earlier);
+        });
+        var bot = Walked(motion);
+        var report = bot.Build(0, MotorKind.ChargeRun, ticks: 12);
+        var first = new ReportedStart(bot.Own - 11, StartKind.Skill, SkillWorld.Strike);
+        var second = new ReportedStart(bot.Own, StartKind.Skill, SkillWorld.Strike);
+        var result = bot.Send(report with { Starts = new ValueList<ReportedStart>([first, second]) });
+        Assert.Equal(MotionOutcome.Taken, result.Outcome);
+        Assert.Equal([first], result.Starts);
+        Assert.Equal([second], result.RefusedStarts);
+        Assert.Equal([0, 1], asked);
+        // The server's record takes the same starts in the same order.
+        Assert.Equal([true], result.JudgedStarts.Select(s => world.Skills.Start(s, RequestGate.Accept, out _) is not null));
+    }
+
+    [Fact]
+    public void After_a_stall_a_start_keeps_its_tick_as_sent_for_its_gaps_while_its_own_tick_is_clamped()
+    {
+        var bot = Walked(new DungeonMotion(Tuning, new DodgeTuning(), Lookup, _ => { }, (_, _, _) => true));
+        var result = bot.Step(0, MotorKind.ChargeRun, ticks: 1, serverTicks: 61, start: StartKind.Skill, actionId: Charge);
+        var judged = Assert.Single(result.JudgedStarts);
+        Assert.Equal(bot.Own, judged.GapTick);
+        Assert.Equal(bot.Server - Tuning.ViewLagCapTicks, judged.Start.OwnTick);
+    }
+
+    [Fact]
+    public void A_start_stamped_before_the_last_report_taken_counts_its_gaps_from_that_report()
+    {
+        var bot = Walked(new DungeonMotion(Tuning, new DodgeTuning(), Lookup, _ => { }, (_, _, _) => true));
+        var lastTaken = bot.Own;
+        var report = bot.Build(0, MotorKind.ChargeRun, ticks: 1);
+        var stamped = new ReportedStart(lastTaken - 15, StartKind.Skill, Charge);
+        var result = bot.Send(report with { Starts = new ValueList<ReportedStart>([stamped]) });
+        var judged = Assert.Single(result.JudgedStarts);
+        Assert.Equal(lastTaken - 15, judged.Start.OwnTick);
+        Assert.Equal(lastTaken, judged.GapTick);
     }
 }

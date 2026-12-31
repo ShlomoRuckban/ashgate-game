@@ -219,6 +219,38 @@ public class PlayerWrathTests
     }
 
     [Fact]
+    public void Ending_a_startup_empties_the_gauge_for_an_own_action_only_and_no_later_step_cancels_it()
+    {
+        var own = FullWrath();
+        Run(own, Ultimate(), 3);
+        Assert.Equal(WrathEvents.StartupCancelled, own.EndStartup(ownAction: true));
+        Assert.Equal(0, own.Gauge.Current);
+
+        var hit = FullWrath();
+        Run(hit, Ultimate(), 3);
+        Assert.Equal(WrathEvents.None, hit.EndStartup(ownAction: false));
+        Assert.Equal(WrathEvents.None, hit.Step(null, 0, ownAction: true));
+        Assert.True(hit.Gauge.IsFull);
+    }
+
+    [Fact]
+    public void Firing_late_empties_the_gauge_starts_the_buff_and_the_use_does_not_fire_again()
+    {
+        var wrath = FullWrath();
+        var ult = Ultimate();
+        Run(wrath, ult, 3);
+        Assert.Equal(WrathEvents.UltimateFired | WrathEvents.BuffStarted, wrath.Fire(ult));
+        Assert.Equal(0, wrath.Gauge.Current);
+        Assert.Equal((Buff, ult.Id, Buff.DurationTicks), (wrath.Buff, wrath.BuffSkillId, wrath.BuffTicksLeft));
+        wrath.Gauge.DevSet(wrath.Gauge.Max);
+        Assert.Equal(WrathEvents.None, wrath.Step(ult, 11, ownAction: false));
+        Assert.Equal(WrathEvents.None, wrath.Fire(Normal()));
+        Assert.Equal(WrathEvents.UltimateRefused, FreshFire());
+
+        static WrathEvents FreshFire() => Wrath().Fire(Ultimate());
+    }
+
+    [Fact]
     public void Undoing_an_ultimate_while_the_gauge_is_locked_changes_nothing()
     {
         var wrath = new PlayerWrath(Tuning, (min, _) => min);

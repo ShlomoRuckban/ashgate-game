@@ -19,7 +19,8 @@ namespace Ashgate.Online.SkillChecks;
 /// guard windows counted from each use's start with the shared fresh-press budget, and the party-size Wrath multiplier.
 /// The owner's motor still decides where a skill may start (ground, air, once per airtime): the server checks resources and record.
 /// Cooldowns and MP count server ticks: the owner's hit-stop, which holds solo's clock, isn't counted, so the server is never stricter
-/// than the client. A start is judged at its own tick after the clamp (cooldowns) with the MP and Wrath of its arrival.
+/// than the client. A start's cooldown is judged at its gap tick (<see cref="JudgedStart.GapTick"/>: as sent, with a stall's credit),
+/// its MP and Wrath at its arrival; its use runs from its own tick after the clamp.
 /// </summary>
 public sealed class ServerSkills
 {
@@ -38,6 +39,7 @@ public sealed class ServerSkills
     private readonly ItemTuning _itemTuning;
     private readonly ServerSkillTuning _tuning;
     private readonly LootRng _rolls;
+    private WrathEvents _pendingEvents;
     private bool _ownAction;
     private bool _started;
     private long? _lastStep;
@@ -129,41 +131,68 @@ public sealed class ServerSkills
     }
 
     /// <summary>
-    /// Why <paramref name="skillId"/> can't start on own tick <paramref name="tick"/>, or null when it can, with the use snapshot it
-    /// would start with. <paramref name="gate"/> is the forced-state check of that tick (<see cref="DungeonMotion.JudgeRequest"/>);
-    /// anything but accept refuses. Then, in this order: not learned (a passive, an id the class lacks, a skill of the branch not
-    /// chosen), the cooldown at that tick, an ultimate without a full gauge, MP short of this use's cost.
+    /// Why <paramref name="skillId"/> can't start at gap tick <paramref name="gapTick"/> (<see cref="JudgedStart.GapTick"/>), or null
+    /// when it can, with the use snapshot it would start with. <paramref name="gate"/> is the forced-state check of the start's own tick
+    /// (<see cref="DungeonMotion.JudgeRequest"/>); anything but accept refuses. Then, in this order: not learned (a passive, an id the
+    /// class lacks, a skill of the branch not chosen), the cooldown at that tick, an ultimate without a full gauge, MP short of this
+    /// use's cost.
     /// </summary>
-    public SkillRefusalReason? Check(string skillId, long tick, RequestGate gate, out ResolvedSkill? skill)
+    public SkillRefusalReason? Check(string skillId, long gapTick, RequestGate gate, out ResolvedSkill? skill) =>
+        Judge(skillId, gapTick, gate, Mp.Current, null, out skill);
+
+    /// <summary>
+    /// Whether a start the owner reported may raise its movement caps (<see cref="DungeonMotion"/>'s skill check): a skill start passes
+    /// <see cref="Check"/> at its gap tick after the MP and cooldowns of the skill starts its report already took
+    /// (<paramref name="earlier"/>, oldest first); other starts aren't skills' and pass. Changes nothing: <see cref="Start"/> takes
+    /// each start once its report is taken, in the same order, so the two agree.
+    /// </summary>
+    public bool CanStart(JudgedStart start, IReadOnlyList<JudgedStart>? earlier = null)
+    {
+        if (start.Start.Kind != StartKind.Skill) return true;
+        var mp = Mp.Current;
+        Dictionary<string, long>? pending = null;
+        foreach (var e in earlier ?? [])
+        {
+            if (e.Start.Kind != StartKind.Skill || Judge(e.Start.ActionId, e.GapTick, RequestGate.Accept, mp, pending, out var taken) is not null) continue;
+            mp -= taken!.MpCost;
+            if (taken.CooldownTicks > 0) (pending ??= new(StringComparer.Ordinal))[taken.Id] = e.GapTick + taken.CooldownTicks;
+        }
+        return Judge(start.Start.ActionId, start.GapTick, RequestGate.Accept, mp, pending, out _) is null;
+    }
+
+    private SkillRefusalReason? Judge(string skillId, long gapTick, RequestGate gate, int mp, Dictionary<string, long>? pending, out ResolvedSkill? skill)
     {
         skill = null;
         if (gate != RequestGate.Accept) return SkillRefusalReason.ForcedState;
         Sync();
         if (!Player.Tree.TryResolve(skillId, out var use)) return SkillRefusalReason.NotLearned;
-        if (CooldownTicksLeft(skillId, tick) > 0) return SkillRefusalReason.Cooldown;
+        if (CooldownTicksLeft(skillId, gapTick) > 0 || (pending is not null && pending.TryGetValue(skillId, out var readyAt) && readyAt > gapTick))
+            return SkillRefusalReason.Cooldown;
         if (use.Data.Role == SkillRole.Ultimate && !Wrath.Gauge.IsFull) return SkillRefusalReason.WrathNotFull;
-        if (!Mp.CanPay(use.MpCost)) return SkillRefusalReason.ShortMp;
+        if (use.MpCost < 0 || use.MpCost > mp) return SkillRefusalReason.ShortMp;
         skill = use;
         return null;
     }
 
-    /// <summary>
-    /// Whether a start the owner reported may raise its movement caps (<see cref="DungeonMotion"/>'s skill check): a skill start passes
-    /// <see cref="Check"/> at its tick; other starts aren't skills' and pass. Changes nothing: <see cref="Start"/> takes it once its report is taken.
-    /// </summary>
-    public bool CanStart(ReportedStart start) =>
-        start.Kind != StartKind.Skill || Check(start.ActionId, start.OwnTick, RequestGate.Accept, out _) is null;
-
-    /// <summary>
-    /// Takes the skill start of a taken report (its own tick already clamped) when <see cref="Check"/> allows: ends the running use as
-    /// the player's own action, pays this use's MP, starts its cooldown from the start's tick, asks the fresh-press budget for a
-    /// perfect-guard skill (the start counts as a Q press), and returns the use. Null with the reason when refused.
-    /// </summary>
+    /// <summary>A start whose gap tick is its own tick (no stall, no clamp): as <see cref="Start(JudgedStart, RequestGate, out SkillRefusalReason?)"/>.</summary>
     public SkillUse? Start(ReportedStart start, RequestGate gate, out SkillRefusalReason? refusal)
     {
         ArgumentNullException.ThrowIfNull(start);
-        if (start.Kind != StartKind.Skill) throw new ArgumentException("not a skill start", nameof(start));
-        refusal = Check(start.ActionId, start.OwnTick, gate, out var skill);
+        return Start(new JudgedStart(start, start.OwnTick), gate, out refusal);
+    }
+
+    /// <summary>
+    /// Takes the skill start of a taken report (<see cref="MotionResult.JudgedStarts"/>) when <see cref="Check"/> allows: ends the running
+    /// use at the start's own tick as the player's own action, pays this use's MP, starts its cooldown from the start's gap tick (so a
+    /// stall's late arrival doesn't push it back), asks the fresh-press budget for a perfect-guard skill (the start counts as a Q press),
+    /// and returns the use. Null with the reason when refused.
+    /// </summary>
+    public SkillUse? Start(JudgedStart judged, RequestGate gate, out SkillRefusalReason? refusal)
+    {
+        var start = judged.Start;
+        ArgumentNullException.ThrowIfNull(start);
+        if (start.Kind != StartKind.Skill) throw new ArgumentException("not a skill start", nameof(judged));
+        refusal = Check(start.ActionId, judged.GapTick, gate, out var skill);
         if (refusal is not null) return null;
         var tick = start.OwnTick;
         Interrupt(tick, ownAction: true);
@@ -171,7 +200,7 @@ public sealed class ServerSkills
         long? readyAt = null;
         if (skill.CooldownTicks > 0)
         {
-            readyAt = tick + skill.CooldownTicks;
+            readyAt = judged.GapTick + skill.CooldownTicks;
             _cooldowns[skill.Id] = (readyAt.Value, skill.CooldownTicks);
         }
         var perfect = skill.Data.PerfectGuardTicks > 0 && FreshPress.SkillStart(tick);
@@ -185,12 +214,23 @@ public sealed class ServerSkills
 
     /// <summary>
     /// Something ended the running use on own tick <paramref name="tick"/>: the player's own action (a dodge, an attack, a guard press,
-    /// a jump; <paramref name="ownAction"/>) or not (a hit's reaction, a forced state, death). An ultimate cut short in its startup by
-    /// the player's own action empties the gauge at the next <see cref="Step"/>; one something else stopped keeps it.
+    /// a jump; <paramref name="ownAction"/>) or not (a hit's reaction, a forced state, death). Decided on the use's own ticks, whether or
+    /// not a <see cref="Step"/> saw it run: an ultimate cut short in its startup by the player's own action empties the gauge, one
+    /// something else stopped keeps it, and one that already passed its first active tick unfired fires now. The next
+    /// <see cref="Step"/> reports what this did.
     /// </summary>
     public void Interrupt(long tick, bool ownAction)
     {
-        if (Running is { } use && use.SkillTickAt(tick) is not null) use.EndedTick = tick;
+        if (Running is { } use && use.SkillTickAt(tick) is { } skillTick)
+        {
+            use.EndedTick = tick;
+            if (use.Skill.Data.Role == SkillRole.Ultimate && !use.FiredWrath)
+            {
+                var events = skillTick < use.Skill.Data.ActiveTicks.Start ? Wrath.EndStartup(ownAction) : Wrath.Fire(use.Skill);
+                if ((events & WrathEvents.UltimateFired) != 0) use.FiredWrath = true;
+                _pendingEvents |= events;
+            }
+        }
         Running = null;
         _ownAction |= ownAction;
     }
@@ -210,7 +250,8 @@ public sealed class ServerSkills
         var use = Running;
         var skillTick = use?.SkillTickAt(serverTick);
         if (skillTick is null) use = Running = null;
-        var events = Wrath.Step(use?.Skill, skillTick ?? 0, _ownAction, _started);
+        var events = _pendingEvents | Wrath.Step(use?.Skill, skillTick ?? 0, _ownAction, _started);
+        _pendingEvents = WrathEvents.None;
         _ownAction = _started = false;
         if (use is not null && (events & WrathEvents.UltimateFired) != 0) use.FiredWrath = true;
         if (use is not null && (events & WrathEvents.UltimateRefused) != 0)
@@ -232,11 +273,16 @@ public sealed class ServerSkills
         ArgumentNullException.ThrowIfNull(use);
         if (use.Refunded || !_uses.Contains(use)) return false;
         use.Refunded = true;
-        Mp.Set((int)Math.Min((long)Mp.Current + use.MpPaid, int.MaxValue));
+        Mp.GiveBack(use.MpPaid);
         if (use.CooldownReadyAt is { } readyAt && _cooldowns.TryGetValue(use.SkillId, out var running) && running.ReadyAt == readyAt)
             _cooldowns.Remove(use.SkillId);
         if (use.FiredWrath) Wrath.UndoUltimate();
-        if (ReferenceEquals(Running, use)) Running = null;
+        if (ReferenceEquals(Running, use))
+        {
+            // An ultimate given back in its startup never ran, so a later own action doesn't cancel it.
+            if (!use.FiredWrath && use.Skill.Data.Role == SkillRole.Ultimate) Wrath.EndStartup(ownAction: false);
+            Running = null;
+        }
         Player.Tree.SetBuffDamagePercent(Wrath.DamagePercent);
         return true;
     }

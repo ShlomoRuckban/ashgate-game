@@ -138,6 +138,9 @@ public sealed record MotionTuning
     /// <summary>At most one line per player and kind (limit, clamp) per this many server ticks; the line counts the rest.</summary>
     public int LogIntervalTicks { get; init; } = 60;
 
+    /// <summary>Local ticks between the client's pings in a dungeon, which keep its estimate of the server's tick.</summary>
+    public int PingIntervalTicks { get; init; } = 30;
+
     public MotionTuning Sanitized(out List<string> problems)
     {
         var d = new MotionTuning();
@@ -209,7 +212,19 @@ public sealed record MotionTuning
             MinOneWayDelayTicks = Ticks(MinOneWayDelayTicks, 0, 60, d.MinOneWayDelayTicks, nameof(MinOneWayDelayTicks)),
             HistoryTicks = Ticks(HistoryTicks, 1, 6000, d.HistoryTicks, nameof(HistoryTicks)),
             LogIntervalTicks = Ticks(LogIntervalTicks, 1, 60 * 60, d.LogIntervalTicks, nameof(LogIntervalTicks)),
+            PingIntervalTicks = Ticks(PingIntervalTicks, 1, 600, d.PingIntervalTicks, nameof(PingIntervalTicks)),
         };
+        // Shorter than these, a re-send would come before any report could acknowledge, and the hold would read ticks the history lost.
+        if (result.ForcedAckLimitTicks < result.ViewLagCapTicks + 2)
+        {
+            found.Add($"{nameof(ForcedAckLimitTicks)} {result.ForcedAckLimitTicks} must be at least {nameof(ViewLagCapTicks)} plus 2; using {result.ViewLagCapTicks + 2}");
+            result = result with { ForcedAckLimitTicks = result.ViewLagCapTicks + 2 };
+        }
+        if (result.HistoryTicks < result.ViewLagCapTicks)
+        {
+            found.Add($"{nameof(HistoryTicks)} {result.HistoryTicks} must be at least {nameof(ViewLagCapTicks)}; using {result.ViewLagCapTicks}");
+            result = result with { HistoryTicks = result.ViewLagCapTicks };
+        }
         problems = found;
         return result;
     }

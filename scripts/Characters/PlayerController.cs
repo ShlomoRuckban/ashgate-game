@@ -1820,6 +1820,10 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     /// <summary>Hurtbox radius used when the hurtbox shape can't be read (the shipped capsule's).</summary>
     public const float DefaultHurtboxRadius = 0.35f;
 
+    /// <summary>This player's dodge, movement and attack data, sanitized, from its exports only (the dungeon server judges reports by it).</summary>
+    public (DodgeTuning Dodge, MovementTuning Movement, AttackChainTuning Attacks) ReportData() =>
+        ((DodgeFrames?.ToTuning() ?? new DodgeTuning()).Sanitized(out _), ReadTuning().Sanitized(out _), (Attacks?.ToTuning([]) ?? new AttackChainTuning()).Sanitized(out _));
+
     /// <summary>
     /// The boss avoidability check's player numbers from this player's data (dodge, run, reactions, attack and skill
     /// hit-stops, hurtbox radius) and a boss body of <paramref name="bossBodyRadius"/>. Reads only exports and resources

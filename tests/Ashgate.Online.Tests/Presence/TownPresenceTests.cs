@@ -656,3 +656,27 @@ public class SnapshotTimelineTests
         Assert.Equal(99f, track.Sample(1000)!.Value.X);
     }
 }
+
+public class TownPresenceTakenTests
+{
+    private static readonly PresencePose Spawn = new(0, 0, 0, 0, PoseState.Idle, PoseFlags.None);
+
+    [Fact]
+    public void A_pose_taken_elsewhere_is_held_and_counts_as_heard_so_its_client_is_sent_the_others()
+    {
+        var presence = new TownPresence(new PresenceTuning(), Spawn, _ => { });
+        presence.Join(1, 11, "Ana", 0);
+        presence.Join(2, 22, "Bo", 0);
+        // Neither has reported: no one listens yet.
+        Assert.Empty(presence.Update(10));
+        var moved = Spawn with { X = 3, State = PoseState.Moving };
+        Assert.True(presence.Taken(1, moved, 5, 12));
+        Assert.Equal(moved, presence.PoseOf(1));
+        Assert.Equal(5u, presence.LastSequenceOf(1));
+        var sends = presence.Update(20);
+        // Ana is shown Bo; Bo hasn't been heard, so he is sent nothing.
+        Assert.All(sends, s => Assert.Equal(11, s.PeerId));
+        Assert.Contains(sends, s => s.Message is TownSnapshotMessage);
+        Assert.False(presence.Taken(3, moved, 1, 20));
+    }
+}

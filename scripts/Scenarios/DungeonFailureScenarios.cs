@@ -132,6 +132,9 @@ public sealed class DungeonProcessHungScenario : DungeonHandoffScenario
 public sealed class TravelLegsQuickRunsScenario : EnterWorldScenario
 {
     private const int Runs = 3;
+
+    // In the dungeon the game's reports are judged against the server's real-time ticks.
+    public override bool RealTime => true;
     private int _firstPort;
 
     public override string Name => "travel_legs_quick_runs";

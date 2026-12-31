@@ -43,6 +43,21 @@ public class MotionTuningTests
     }
 
     [Fact]
+    public void The_acknowledgement_limit_and_the_history_follow_a_longer_view_lag_cap()
+    {
+        var fixedUp = new MotionTuning { ViewLagCapTicks = 30, ForcedAckLimitTicks = 19, HistoryTicks = 25 }.Sanitized(out var problems);
+        Assert.Equal(32, fixedUp.ForcedAckLimitTicks);
+        Assert.Equal(30, fixedUp.HistoryTicks);
+        Assert.Equal(2, problems.Count);
+        Assert.Contains(problems, p => p.StartsWith(nameof(MotionTuning.ForcedAckLimitTicks), StringComparison.Ordinal));
+        Assert.Contains(problems, p => p.StartsWith(nameof(MotionTuning.HistoryTicks), StringComparison.Ordinal));
+        // At or above them, nothing changes.
+        var fine = new MotionTuning { ViewLagCapTicks = 30, ForcedAckLimitTicks = 40, HistoryTicks = 30 };
+        Assert.Equal(fine, fine.Sanitized(out var none));
+        Assert.Empty(none);
+    }
+
+    [Fact]
     public void Each_motor_state_has_its_own_cap()
     {
         var t = new MotionTuning();

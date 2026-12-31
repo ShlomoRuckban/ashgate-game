@@ -26,6 +26,9 @@ public abstract class DungeonPartyScenario : DungeonHandoffScenario
     protected virtual string AnaExtra => "-";
     protected virtual string BoExtra => "-";
 
+    /// <summary>Ana's level as seeded.</summary>
+    protected virtual int AnaLevel => 3;
+
     private protected static PartyHud Hud(ScenarioContext ctx) => StartBench.Hud(ctx);
 
     private protected static bool InDungeonScene(ScenarioContext ctx) =>
@@ -58,7 +61,7 @@ public abstract class DungeonPartyScenario : DungeonHandoffScenario
     {
         var link = ServerProcess.FreeUdpPort();
         do DungeonPort = ServerProcess.FreeUdpPort(); while (DungeonPort == link);
-        SetUpAndLogIn(s, "ana", "Ana", 3, 0, extra: AnaExtra, config: $$"""
+        SetUpAndLogIn(s, "ana", "Ana", AnaLevel, 0, extra: AnaExtra, config: $$"""
             { "port": {port}, "store": "memory", "dungeons": true, "link_port": {{link}}, "dungeon_first_port": {{DungeonPort}},
               "dungeon_last_port": {{DungeonPort}}, "party_start_countdown_ticks": 240{{ExtraConfig}} }
             """);

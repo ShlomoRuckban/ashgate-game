@@ -109,15 +109,17 @@ public enum StartLife : byte
 /// takeover at the pose the dungeon held (for a living player, the entry when that pose has no floor below it; a dead or out
 /// player stays at its body's pose), with the <see cref="Life"/> the dungeon holds and its <see cref="RevivesLeft"/> as
 /// <see cref="StartLife"/> counts them (null: the dungeon doesn't count them). Out with revives left above 0 is refused.
+/// <see cref="ForcedId"/> is the latest forced state sent to the player in this run (0 for none, plan M8.6b): the pose here stands for
+/// it, so the client names it in its reports from the start.
 /// </summary>
-public sealed record StartPoseMessage(PresencePose Pose, StartLife Life, int? RevivesLeft) : IMessage
+public sealed record StartPoseMessage(PresencePose Pose, StartLife Life, int? RevivesLeft, uint ForcedId = 0) : IMessage
 {
     /// <summary>The most revives a start pose carries; the byte above it means "not counted".</summary>
     public const int MaxRevives = 254;
 
     private const byte NotCounted = 255;
 
-    public const int MaxBytes = 1 + PresencePose.Bytes + 1 + 1;
+    public const int MaxBytes = 1 + PresencePose.Bytes + 1 + 1 + 4;
 
     public MessageKind Kind => MessageKind.StartPose;
 
@@ -134,13 +136,14 @@ public sealed record StartPoseMessage(PresencePose Pose, StartLife Life, int? Re
         Pose.Write(w);
         w.U8((byte)Life);
         w.U8(RevivesLeft is { } left ? (byte)Math.Clamp(left, 0, MaxRevives) : NotCounted);
+        w.U32(ForcedId);
     }
 
     public static IMessage? Read(PacketReader r)
     {
-        if (!PresencePose.Read(r, out var pose) || !r.U8(out var life) || !r.U8(out var revives)) return null;
+        if (!PresencePose.Read(r, out var pose) || !r.U8(out var life) || !r.U8(out var revives) || !r.U32(out var forcedId)) return null;
         int? left = revives == NotCounted ? null : revives;
         if (!Fits((StartLife)life, left)) { r.Fail(RefusalReason.OutOfRange); return null; }
-        return new StartPoseMessage(pose, (StartLife)life, left);
+        return new StartPoseMessage(pose, (StartLife)life, left, forcedId);
     }
 }

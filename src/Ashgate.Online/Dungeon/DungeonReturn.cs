@@ -59,5 +59,5 @@ public static class DungeonReturn
     }
 
     /// <summary>The message telling the client <paramref name="start"/> and <paramref name="life"/>.</summary>
-    public static StartPoseMessage Message(DungeonStart start, DungeonLife life) => new(start.Pose, life.State, life.RevivesLeft);
+    public static StartPoseMessage Message(DungeonStart start, DungeonLife life, uint forcedId = 0) => new(start.Pose, life.State, life.RevivesLeft, forcedId);
 }

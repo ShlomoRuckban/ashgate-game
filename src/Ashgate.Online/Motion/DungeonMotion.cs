@@ -300,6 +300,9 @@ public sealed class DungeonMotion
 
     public PresencePose? PoseOf(long playerId) => _players.TryGetValue(playerId, out var p) ? p.Pose : null;
 
+    /// <summary>The number of the player's last report taken since it joined (0 before the first), or null when it isn't here.</summary>
+    public uint? LastSequenceOf(long playerId) => _players.TryGetValue(playerId, out var p) ? p.LastSequence : null;
+
     public ReportHistory? HistoryOf(long playerId) => _players.TryGetValue(playerId, out var p) ? p.History : null;
 
     public ForcedStates? ForcedOf(long playerId) => _players.TryGetValue(playerId, out var p) ? p.Forced : null;

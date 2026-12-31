@@ -100,4 +100,58 @@ public partial class TownDungeonsTests
         w.Take();
         Assert.DoesNotContain(w.LinkSends, s => s.Message is DropPlayer);
     }
+
+    // A dungeon going away while its link stays up: failed for silence (its process being stopped), or one that announced its shutdown.
+    private static World GoingAway(bool failed)
+    {
+        var w = new World(limits: Silence(ping: 20, silence: 50));
+        w.InDungeon();
+        if (failed)
+        {
+            w.AnswerPings = false;
+            w.StepUntil(() => w.Instance.State == InstanceState.Failed, 100);
+        }
+        else w.Packet(new ShuttingDown(ShutdownReason.RunOver));
+        Assert.True(w.Dungeons.Manager.HolderOf(w.Heroes[0]) is { } holder && (holder.State == InstanceState.Failed || holder.ShutdownAnnounced));
+        Assert.Equal(w.Heroes[0], w.Dungeons.FindHeld("hero0")?.CharacterId);
+        w.Take();
+        w.LinkSends.Clear();
+        return w;
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_kick_whose_dungeon_is_going_away_is_refused_with_no_action_line_and_sends_nothing(bool failed)
+    {
+        using var w = GoingAway(failed);
+        var printed = new List<string>();
+        var moderation = new TownModeration(w.Town.Joins, print: printed.Add) { Dungeons = w.Dungeons };
+
+        var answer = moderation.Kick(Moderator, ModeratorAccount, "Hero0", "afk", w.Town.Tick);
+
+        Assert.False(answer.Ok);
+        Assert.Contains("can't be reached now", answer.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(printed, l => l.Contains("kick by", StringComparison.Ordinal));
+        w.Take();
+        Assert.DoesNotContain(w.LinkSends, s => s.Message is DropPlayer);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_mute_doesnt_count_or_tell_a_dungeon_going_away_but_stays_kept_by_account(bool failed)
+    {
+        using var w = GoingAway(failed);
+        var printed = new List<string>();
+        var moderation = new TownModeration(w.Town.Joins, print: printed.Add) { Dungeons = w.Dungeons };
+
+        Assert.True(moderation.Mute(Moderator, ModeratorAccount, "Hero0", null, w.Town.Tick).Ok);
+
+        var line = Assert.Single(printed, l => l.Contains("mute by", StringComparison.Ordinal));
+        Assert.DoesNotContain("told", line, StringComparison.Ordinal);
+        w.Take();
+        Assert.DoesNotContain(w.LinkSends, s => s.Message is MuteChanged);
+        Assert.True(moderation.IsAccountMuted(w.Accounts[0].AccountId, w.Town.Tick));
+    }
 }

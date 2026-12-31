@@ -155,7 +155,7 @@ public sealed class TownDungeons
         Manager.Released += r => Guarded("a character's release", () => OnReleased(r));
         // A released character whose dungeon's store calls haven't ended yet stays the dungeon's until they did.
         _joins.HeldByDungeon = id => Manager.HolderOf(id) is not null || StoreCallsLeft(id);
-        _joins.DungeonLettingGo = id => Manager.HolderOf(id) is { State: InstanceState.Failed } or { ShutdownAnnounced: true }
+        _joins.DungeonLettingGo = id => Manager.HolderOf(id) is { } holder && GoingAway(holder)
             || (Manager.HolderOf(id) is null && StoreCallsLeft(id));
         _joins.ReturningPlayerId = id => _returning.TryGetValue(id, out var r) ? r.Player : null;
         _joins.RouteToDungeon = id => Guarded("a join routed to its dungeon", () => RouteJoin(id), false);
@@ -683,13 +683,13 @@ public sealed class TownDungeons
 
     /// <summary>
     /// Asks the dungeon holding <paramref name="characterId"/> to save and let it go (<see cref="DropPlayer"/>): a same-account join
-    /// here, a Moderator kick from M8.8b. Nothing is sent to a dungeon without a link; its failure lets the character go instead.
+    /// here, a Moderator kick from M8.8b. Nothing is sent to a dungeon without a link, or to one going away (<see cref="GoingAway"/>), which lets the character go on its own.
     /// </summary>
     public bool Drop(Guid characterId, DropReason reason)
     {
-        if (Manager.HolderOf(characterId) is not { } instance || LinkOf(instance) is not { } link)
+        if (Manager.HolderOf(characterId) is not { } instance || GoingAway(instance) || LinkOf(instance) is not { } link)
         {
-            Log($"character {characterId} can't be dropped ({reason}): no linked dungeon holds it");
+            Log($"character {characterId} can't be dropped ({reason}): no linked dungeon that stays up holds it");
             return false;
         }
         Log($"{instance} is asked to save and let go of character {characterId} ({reason})");
@@ -697,19 +697,22 @@ public sealed class TownDungeons
         return true;
     }
 
-    // Each live instance's character of the account: a run's members and an adopted instance's held characters.
+    // Failed (its process is being stopped) or shut down on its own: it lets its characters go without being asked.
+    private static bool GoingAway(DungeonInstance instance) => instance is { State: InstanceState.Failed } or { ShutdownAnnounced: true };
+
+    // Each live instance's character of the account, leaving out instances going away: a run's members and an adopted instance's held characters.
     private List<(DungeonInstance Instance, Guid Character)> HeldOfAccount(Guid accountId)
     {
         var held = new List<(DungeonInstance, Guid)>();
         foreach (var run in _runs.Values)
         {
-            if (run.Cancelled || run.Instance.ProcessGone) continue;
+            if (run.Cancelled || run.Instance.ProcessGone || GoingAway(run.Instance)) continue;
             foreach (var (character, account) in run.Accounts)
                 if (account == accountId && run.Instance.Holds(character)) held.Add((run.Instance, character));
         }
         foreach (var (id, accounts) in _adoptedAccounts)
         {
-            if (Manager.Find(id) is not { ProcessGone: false } instance) continue;
+            if (Manager.Find(id) is not { ProcessGone: false } instance || GoingAway(instance)) continue;
             foreach (var (character, account) in accounts)
                 if (account == accountId && instance.Holds(character)) held.Add((instance, character));
         }

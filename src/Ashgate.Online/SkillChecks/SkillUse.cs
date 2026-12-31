@@ -41,6 +41,12 @@ public sealed class SkillUse
     /// <summary>Its ultimate's first active tick emptied the gauge (and started its buff).</summary>
     public bool FiredWrath { get; internal set; }
 
+    /// <summary>
+    /// The player's own action ended its ultimate in the startup and emptied the gauge; an earlier stop by something else or a
+    /// rollback found later gives the gauge back.
+    /// </summary>
+    public bool CancelledByOwnAction { get; internal set; }
+
     /// <summary>Given back by a rollback: it never ran.</summary>
     public bool Refunded { get; internal set; }
 

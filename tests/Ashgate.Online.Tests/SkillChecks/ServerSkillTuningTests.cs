@@ -14,6 +14,18 @@ public class ServerSkillTuningTests
         Assert.Empty(problems);
     }
 
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(ServerSkillTuning.MaxHitStopSlackTicks + 1)]
+    public void A_hit_stop_slack_out_of_range_is_replaced_with_the_default_and_a_line(int slack)
+    {
+        var clean = new ServerSkillTuning { HitStopSlackTicks = slack }.Sanitized(out var problems);
+        Assert.Equal(new ServerSkillTuning().HitStopSlackTicks, clean.HitStopSlackTicks);
+        Assert.Contains(problems, p => p.Contains(nameof(ServerSkillTuning.HitStopSlackTicks)));
+        var withList = new ServerSkillTuning { HitStopSlackTicks = slack, WrathFillByPartySize = null! }.Sanitized(out _);
+        Assert.Equal(new ServerSkillTuning().HitStopSlackTicks, withList.HitStopSlackTicks);
+    }
+
     [Fact]
     public void A_size_past_the_list_uses_its_last_entry_and_an_empty_list_is_one()
     {

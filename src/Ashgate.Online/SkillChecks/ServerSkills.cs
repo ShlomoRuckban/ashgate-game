@@ -45,6 +45,8 @@ public sealed class ServerSkills
     private readonly LootRng _rolls;
     private WrathEvents _pendingEvents;
     private SkillUse? _steppedUse;
+    // Hit-stop the server granted minus what the reports used: they may run ahead by the tuning's slack.
+    private long _hitStopBalance;
     private long? _progress;
     private long? _lastStep;
     private bool _itemMaxSet;
@@ -111,8 +113,8 @@ public sealed class ServerSkills
     public IReadOnlyList<SkillUse> Uses => _uses;
 
     /// <summary>
-    /// Brings the record's outside effects into the skill tree, as solo's player does every tick (<c>PlayerController.SyncPassives</c>,
-    /// <c>ApplyItems</c>, <c>SyncWrath</c>): the learned passives' max MP, the equipped items' and the rune board's capped totals into
+    /// Brings the record's outside effects into the skill tree, as solo's player does every tick (<c>PlayerController.ApplyLevelGains</c>,
+    /// <c>SyncPassives</c>, <c>ApplyItems</c>, <c>SyncWrath</c>): the level's max MP, the learned passives' max MP, the equipped items' and the rune board's capped totals into
     /// the use snapshot and the MP pool's item max (the first time also a full refill), the counted runes' skill versions, the Wrath
     /// gauge unlocked with the branch, and a running buff's damage. Does nothing when none of them changed. Called before every check.
     /// </summary>
@@ -123,6 +125,8 @@ public sealed class ServerSkills
         var board = Player.Items.RuneBoard;
         Wrath.SyncBranch(tree.Branch is not null);
         tree.SetBuffDamagePercent(Wrath.DamagePercent);
+        // Solo applies the level's MP every tick (PlayerController.ApplyLevelGains): a level from anywhere counts at once.
+        Mp.SetMaxBonus(Player.Level.MaxMpBonus);
         if (equipment.Revision == _equipmentRevision && board.Revision == _boardRevision && tree.Revision == _treeRevision && _itemMaxSet) return;
         Passives = tree.Passives;
         Mp.SetPassiveMax(Passives.MaxMp);
@@ -225,9 +229,7 @@ public sealed class ServerSkills
         var perfect = skill.Data.PerfectGuardTicks > 0 && FreshPress.SkillStart(tick);
         var use = new SkillUse(skill, tick, perfect, skill.MpCost, readyAt);
         _uses.Add(use);
-        _uses.RemoveAll(u => !ReferenceEquals(u, use) && u.StartTick + Math.Max(u.Skill.TotalTicks, 1) + KeptUseTicks < tick);
-        var oldest = _uses.Min(u => u.StartTick);
-        _frozen.RemoveAll(f => f.To < oldest);
+        Prune(tick);
         return use;
     }
 
@@ -236,7 +238,8 @@ public sealed class ServerSkills
     /// the player's own action (a dodge, an attack, a guard press, a jump; <paramref name="ownAction"/>) or not (a hit's reaction, a
     /// forced state, death). Decided on the use's own ticks, whatever <see cref="Advance"/> has covered: an ultimate cut short in its
     /// startup by the player's own action empties the gauge, one something else stopped keeps it (either way one already fired early is
-    /// undone first), and one that passed its first active tick unfired fires now. The next <see cref="Advance"/> reports what this did.
+    /// undone first; something else stopping it before an own action that already emptied the gauge gives the gauge back, through
+    /// <see cref="Resources"/>, without an event), and one that passed its first active tick unfired fires now. The next <see cref="Advance"/> reports what this did.
     /// </summary>
     public void Interrupt(long tick, bool ownAction)
     {
@@ -246,7 +249,11 @@ public sealed class ServerSkills
         if (skillTick < use.Skill.Data.ActiveTicks.Start)
         {
             if (use.FiredWrath && Wrath.UndoUltimate()) use.FiredWrath = false;
-            _pendingEvents |= Wrath.EndStartup(ownAction);
+            // Something else stopped it before the own action that emptied the gauge: in solo's order the gauge stays full.
+            if (!ownAction && use.CancelledByOwnAction && Wrath.Gauge.Refill()) use.CancelledByOwnAction = false;
+            var events = Wrath.EndStartup(ownAction);
+            if ((events & WrathEvents.StartupCancelled) != 0) use.CancelledByOwnAction = true;
+            _pendingEvents |= events;
         }
         else if (!use.FiredWrath)
         {
@@ -268,7 +275,8 @@ public sealed class ServerSkills
 
     /// <summary>
     /// The owner's reports now cover its own ticks up to <paramref name="ownTick"/>, the last <paramref name="frozenTicks"/> of the
-    /// newly covered ones held by its hit-stop. The Wrath record steps once per covered tick that isn't held (solo's gameplay ticks, at
+    /// newly covered ones held by its hit-stop, as far as the server granted hit-stop (<see cref="GrantHitStop"/>, ahead of it by
+    /// <see cref="ServerSkillTuning.HitStopSlackTicks"/>; the rest count as gameplay ticks). The Wrath record steps once per covered tick that isn't held (solo's gameplay ticks, at
     /// most <see cref="MaxCatchUpTicks"/>) with the use running on it: an ultimate's first active tick empties the gauge and starts the
     /// buff, the buff counts down, and a running buff's damage joins the next use snapshots. An ultimate that reaches its first active
     /// tick without a full gauge ends (<see cref="WrathEvents.UltimateRefused"/>: the caller closes its activations). The first call
@@ -281,11 +289,14 @@ public sealed class ServerSkills
         var from = Math.Max(_progress is { } p ? p + 1 : ownTick, ownTick - MaxCatchUpTicks + 1);
         if (ownTick >= from)
         {
-            var frozen = (int)Math.Clamp(frozenTicks, 0, ownTick - from + 1);
+            var allowed = Math.Max(_hitStopBalance + _tuning.HitStopSlackTicks, 0);
+            var frozen = (int)Math.Min(Math.Clamp(frozenTicks, 0, ownTick - from + 1), allowed);
+            _hitStopBalance -= frozen;
             if (frozen > 0) Freeze(ownTick - frozen + 1, ownTick);
             _progress = ownTick;
             for (var t = from; t <= ownTick - frozen; t++) events |= StepWrathAt(t);
             events |= FireSkipped(ownTick);
+            Prune(ownTick);
         }
         Player.Tree.SetBuffDamagePercent(Wrath.DamagePercent);
         return events;
@@ -320,6 +331,27 @@ public sealed class ServerSkills
         return events;
     }
 
+    /// <summary>
+    /// The server resolved a hit that froze this player <paramref name="ticks"/> own ticks (its swing's hit-stop, or a hit it took):
+    /// that much more of the hit-stop its reports claim holds its clocks (<see cref="Advance"/>). At most <see cref="MaxCatchUpTicks"/>
+    /// stay banked.
+    /// </summary>
+    public void GrantHitStop(int ticks)
+    {
+        if (ticks > 0) _hitStopBalance = Math.Min(_hitStopBalance + ticks, MaxCatchUpTicks);
+    }
+
+    /// <summary>The own-tick spans of hit-stop kept for the kept uses' clocks (a bounded count; for checks and logs).</summary>
+    public int HitStopSpans => _frozen.Count;
+
+    // Uses past every question's reach go, then the hit-stop spans no kept use (or the rollback reach, without one) can still read.
+    private void Prune(long tick)
+    {
+        _uses.RemoveAll(u => u.StartTick + Math.Max(u.Skill.TotalTicks, 1) + FrozenSince(u.StartTick, tick) + KeptUseTicks < tick);
+        var oldest = _uses.Count > 0 ? Math.Min(_uses.Min(u => u.StartTick), tick - KeptUseTicks) : tick - KeptUseTicks;
+        _frozen.RemoveAll(f => f.To < oldest);
+    }
+
     private void Freeze(long from, long to)
     {
         if (_frozen.Count > 0 && _frozen[^1].To >= from - 1) _frozen[^1] = (_frozen[^1].From, Math.Max(_frozen[^1].To, to));
@@ -339,8 +371,8 @@ public sealed class ServerSkills
 
     /// <summary>
     /// Gives back a use that never ran (a hit held for the player's lag landed at or before its start, or stopped an ultimate in its
-    /// startup): its MP, its cooldown (when no later use started it again), and, when its ultimate already fired, the full gauge with its
-    /// buff ended, so the player ends as solo's would. The use opens no more guard windows. False when it was already given back.
+    /// startup): its MP, its cooldown (when no later use started it again), and, when its ultimate already fired or an own action
+    /// emptied the gauge in its startup, the full gauge with any buff ended, so the player ends as solo's would. The use opens no more guard windows. False when it was already given back.
     /// </summary>
     public bool Refund(SkillUse use)
     {
@@ -353,6 +385,7 @@ public sealed class ServerSkills
         if (use.CooldownReadyAt is { } readyAt && _cooldowns.TryGetValue(use.SkillId, out var running) && running.ReadyAt == readyAt)
             _cooldowns.Remove(use.SkillId);
         if (use.FiredWrath) Wrath.UndoUltimate();
+        else if (use.CancelledByOwnAction && Wrath.Gauge.Refill()) use.CancelledByOwnAction = false;
         else if (inStartup) Wrath.EndStartup(ownAction: false);
         Player.Tree.SetBuffDamagePercent(Wrath.DamagePercent);
         return true;

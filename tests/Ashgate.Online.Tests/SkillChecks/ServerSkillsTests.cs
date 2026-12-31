@@ -284,11 +284,35 @@ public class ServerSkillsTests
         world.Learn(Focus);
         world.Wear(Helm);
         world.Skills.Sync();
-        Assert.Equal(100 + 15 + 10, world.Skills.Mp.Max);
+        Assert.True(world.Player.Level.MaxMpBonus > 0);
+        Assert.Equal(SoloMaxMp(world), world.Skills.Mp.Max);
         // A fresh record (no item max set yet) starts full.
         var fresh = new ServerSkills(world.Player, world.Runes, Mp, Wrath, Guard, new ServerSkillTuning(), RunSeed);
         Assert.Equal(fresh.Mp.Max, fresh.Mp.Current);
-        Assert.Equal(125, fresh.Mp.Max);
+        Assert.Equal(SoloMaxMp(world), fresh.Mp.Max);
+    }
+
+    [Fact]
+    public void A_level_up_raises_max_mp_and_mp_by_the_levels_gain_at_the_next_sync()
+    {
+        var world = new SkillWorld();
+        world.Skills.Mp.Set(50);
+        var before = world.Skills.Mp.Max;
+        Assert.True(world.Player.SetLevel(12, 0));
+        world.Skills.Sync();
+        Assert.Equal(SoloMaxMp(world), world.Skills.Mp.Max);
+        Assert.True(world.Skills.Mp.Max > before);
+        Assert.Equal(50 + world.Skills.Mp.Max - before, world.Skills.Mp.Current);
+    }
+
+    // Max MP as solo's PlayerController composes it: the level's gain, the learned passives and the equipped items.
+    private static int SoloMaxMp(SkillWorld world)
+    {
+        var solo = new MpPool(Mp);
+        solo.SetMaxBonus(world.Player.Level.MaxMpBonus);
+        solo.SetPassiveMax(world.Player.Tree.Passives.MaxMp);
+        solo.SetItemMax(world.Skills.Items.Stats.MaxMp);
+        return solo.Max;
     }
 
     // MP, cooldowns and Wrath over server ticks.
@@ -467,6 +491,39 @@ public class ServerSkillsTests
     }
 
     [Fact]
+    public void A_held_hit_before_an_own_cancel_that_already_emptied_the_gauge_gives_the_gauge_back()
+    {
+        var world = WithUltimate();
+        world.Learn(Strike);
+        world.Skills.Wrath.Gauge.DevSet(1000);
+        var ult = Take(world.Skills, UltA, 1000);
+        for (var t = 1000; t <= 1004; t++) world.Skills.Advance(t);
+        Take(world.Skills, Strike, 1005);
+        Assert.Equal(WrathEvents.StartupCancelled, world.Skills.Advance(1005));
+        Assert.Equal(0, world.Skills.Wrath.Gauge.Current);
+        world.Skills.Interrupt(1003, ownAction: false);
+        world.Skills.Advance(1006);
+        Assert.Equal(world.Skills.Wrath.Gauge.Max, world.Skills.Wrath.Gauge.Current);
+        Assert.Equal(1003, ult.EndedTick);
+        Assert.False(ult.CancelledByOwnAction);
+    }
+
+    [Fact]
+    public void A_refund_of_an_ultimate_an_own_action_cancelled_in_its_startup_gives_the_gauge_back()
+    {
+        var world = WithUltimate();
+        world.Learn(Strike);
+        world.Skills.Wrath.Gauge.DevSet(1000);
+        var ult = Take(world.Skills, UltA, 1000);
+        for (var t = 1000; t <= 1004; t++) world.Skills.Advance(t);
+        Take(world.Skills, Strike, 1005);
+        world.Skills.Advance(1005);
+        Assert.Equal(0, world.Skills.Wrath.Gauge.Current);
+        Assert.True(world.Skills.Refund(ult));
+        Assert.Equal(world.Skills.Wrath.Gauge.Max, world.Skills.Wrath.Gauge.Current);
+    }
+
+    [Fact]
     public void An_interrupt_stamped_before_the_running_start_leaves_it_running_and_it_still_fires()
     {
         var world = WithUltimate();
@@ -530,7 +587,8 @@ public class ServerSkillsTests
         Take(world.Skills, UltA, 1000);
         for (var t = 1000; t <= 1008; t++) world.Skills.Advance(t);
         Assert.Equal(120, world.Skills.Wrath.BuffTicksLeft);
-        // 92 own ticks, the last 50 held: 42 gameplay ticks.
+        // 92 own ticks, the last 50 held by hit-stop the server granted: 42 gameplay ticks.
+        world.Skills.GrantHitStop(50);
         world.Skills.Advance(1100, frozenTicks: 50);
         Assert.Equal(78, world.Skills.Wrath.BuffTicksLeft);
     }
@@ -542,10 +600,62 @@ public class ServerSkillsTests
         world.Skills.Wrath.Gauge.DevSet(1000);
         Take(world.Skills, UltA, 1000);
         for (var t = 1000; t <= 1008; t++) world.Skills.Advance(t);
+        world.Skills.GrantHitStop(10);
         world.Skills.Advance(1030, frozenTicks: 10);
         // Own tick 1035 is the ultimate's tick 25 of 30.
         Assert.False(world.Skills.OnHitTaken(HitOutcome.Hit, 50, killed: false, tick: 1035));
         Assert.Equal(0, world.Skills.Wrath.Gauge.Current);
+    }
+
+    [Fact]
+    public void Hit_stop_the_server_never_granted_holds_nothing_so_the_buff_and_a_skill_guard_end_on_time()
+    {
+        var world = new SkillWorld(new ServerSkillTuning { HitStopSlackTicks = 0 });
+        world.ChooseBranch(SkillSection.BranchA);
+        world.Learn(UltA);
+        world.Learn(Ward);
+        world.Skills.Sync();
+        world.Skills.Wrath.Gauge.DevSet(1000);
+        Take(world.Skills, UltA, 1000);
+        for (var t = 1000; t <= 1008; t++) world.Skills.Advance(t);
+        Assert.Equal(120, world.Skills.Wrath.BuffTicksLeft);
+        for (var t = 1009; t <= 1128; t++) world.Skills.Advance(t, frozenTicks: 1);
+        Assert.Equal(0, world.Skills.Wrath.BuffTicksLeft);
+        Assert.Equal(0, world.Skills.Wrath.DamagePercent);
+
+        Take(world.Skills, Ward, 1200);
+        for (var t = 1129; t <= 1205; t++) world.Skills.Advance(t);
+        // Ward's guard runs on its ticks 2 to 20: claimed hit-stop from its tick 5 on would hold it open.
+        for (var t = 1206; t <= 1300; t++) world.Skills.Advance(t, frozenTicks: 1);
+        Assert.Null(world.Skills.SkillGuardAt(1260));
+        Assert.Null(world.Skills.Running);
+    }
+
+    [Fact]
+    public void Granted_hit_stop_holds_the_buff_and_claims_past_it_get_only_the_slack()
+    {
+        var world = WithUltimate();
+        world.Skills.Wrath.Gauge.DevSet(1000);
+        Take(world.Skills, UltA, 1000);
+        for (var t = 1000; t <= 1008; t++) world.Skills.Advance(t);
+        world.Skills.GrantHitStop(30);
+        for (var t = 1009; t <= 1038; t++) world.Skills.Advance(t, frozenTicks: 1);
+        Assert.Equal(120, world.Skills.Wrath.BuffTicksLeft);
+        // Nothing more granted: the default slack of 4 ticks holds, then every claimed tick counts.
+        for (var t = 1039; t <= 1138; t++) world.Skills.Advance(t, frozenTicks: 1);
+        Assert.Equal(120 - (100 - new ServerSkillTuning().HitStopSlackTicks), world.Skills.Wrath.BuffTicksLeft);
+    }
+
+    [Fact]
+    public void Hit_stop_spans_stay_bounded_over_a_long_run_of_hits_without_skill_starts()
+    {
+        var world = new SkillWorld();
+        for (var t = 1000; t <= 11000; t++)
+        {
+            if (t % 2 == 0) world.Skills.GrantHitStop(1);
+            world.Skills.Advance(t, frozenTicks: t % 2 == 0 ? 1 : 0);
+        }
+        Assert.InRange(world.Skills.HitStopSpans, 1, ServerSkills.KeptUseTicks / 2 + 1);
     }
 
     // Rollbacks.

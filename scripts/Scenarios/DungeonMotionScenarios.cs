@@ -73,7 +73,7 @@ internal sealed class HandReporter(ClientConnection connection)
 /// <summary>
 /// Ana (the game, level 5 with the shield charge and Lunge rank 3 with its "far" pick learned) and Bo (a bot connection), a party in
 /// one dungeon process, at real time. Ana runs, jumps, dodges, holsters and sprints, unholsters, does an L1 chain, a shield charge
-/// run and a far Lunge. Bo's connection gets each of her poses (moving, airborne, dodging, moving holstered, and in an action; he
+/// run, then walks back and does a far Lunge. Bo's connection gets each of her poses (moving, airborne, dodging, moving holstered, and in an action; he
 /// stands still, reporting) within two snapshots of her game entering it, so his view shows it within the interpolation delay plus
 /// two snapshots; the dungeon process took her whole sweep with no limit broken and no tick clamped, so it sent her no forced state.
 /// </summary>
@@ -88,13 +88,16 @@ public sealed class DungeonMovementSweepScenario : DungeonDropScenario
     private const int ChainAt = UnholsterAt + 30;
     private const int ChargeAt = ChainAt + 70;
     private const int ChargeEnd = ChargeAt + 60;
-    private const int LungeAt = ChargeEnd + 40;
+    private const int TurnAt = ChargeEnd + 20;
+    private const int LungeAt = TurnAt + 60;
     private const int Last = LungeAt + 60;
     private const string LungeId = "warrior.lunge";
     private readonly Dictionary<string, int> _anaFirst = [];
     private readonly Dictionary<string, int> _boFirst = [];
     private HandReporter? _boHand;
     private int _frame;
+    private Godot.Vector3? _lungeFrom;
+    private float _lungeTravel = -1;
 
     public override string Name => "dungeon_movement_sweep";
 
@@ -134,6 +137,8 @@ public sealed class DungeonMovementSweepScenario : DungeonDropScenario
             .Press(ChargeAt, InputActions.Dodge)
             .Release(ChargeEnd, InputActions.Dodge)
             .Release(ChargeEnd, InputActions.MoveForward)
+            .Press(TurnAt, InputActions.MoveBack)
+            .Release(TurnAt + 45, InputActions.MoveBack)
             .Tap(LungeAt, InputActions.Skill(1));
         for (var f = 18; f <= Last; f++)
             s.At(f, _ =>
@@ -145,7 +150,9 @@ public sealed class DungeonMovementSweepScenario : DungeonDropScenario
             {
                 _bo.Connection!.MessageReceived -= OnBoMessage;
                 ctx.Log($"Ana entered {Describe(_anaFirst)}; Bo was shown {Describe(_boFirst)}");
+                ctx.Measured($"Ana's far Lunge carried her {_lungeTravel:0.00} m");
             }, "log the sweep")
+            .Check(Last, "Ana's far Lunge, turned away from the wall she charged at, went further than a plain Lunge's 3 m", _ => _lungeTravel > 3.5f)
             .Check(Last, "Ana went through every pose of the sweep", _ => new[] { "Moving", "Airborne", "Dodging", "Moving+holstered", "Attack", "ChargeRun", "Lunge+far" }.All(_anaFirst.ContainsKey));
         foreach (var (pose, ana) in new[] { ("Moving", "Moving"), ("Airborne", "Airborne"), ("Dodging", "Dodging"), ("Moving+holstered", "Moving+holstered"),
                      ("Other", "Attack"), ("Other@charge", "ChargeRun") })
@@ -182,8 +189,12 @@ public sealed class DungeonMovementSweepScenario : DungeonDropScenario
             _ => null,
         };
         if (name is not null) _anaFirst.TryAdd(name, _frame);
-        if ((PlayerController.Local.LastEvents & MotorEvents.SkillStarted) != 0 && motor.Chain.Skill is { Id: LungeId } lunge && lunge.Modifiers.Contains("far"))
-            _anaFirst.TryAdd("Lunge+far", _frame);
+        var at = PlayerController.Local.GlobalPosition;
+        if ((PlayerController.Local.LastEvents & MotorEvents.SkillStarted) != 0 && motor.Chain.Skill is { Id: LungeId } lunge && lunge.Modifiers.Contains("far")
+            && _anaFirst.TryAdd("Lunge+far", _frame))
+            _lungeFrom = at;
+        if (_lungeFrom is { } from && _lungeTravel < 0 && motor.State != MotorState.Attacking)
+            _lungeTravel = new Godot.Vector2(at.X - from.X, at.Z - from.Z).Length();
     }
 
     private void OnBoMessage(IMessage m)

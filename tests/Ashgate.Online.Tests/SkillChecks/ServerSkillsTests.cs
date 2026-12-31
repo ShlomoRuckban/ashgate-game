@@ -191,6 +191,60 @@ public class ServerSkillsTests
         Assert.Equal(25, world.Skills.Mp.Current);
     }
 
+    // CanStart asked first, then Start on the same state: the sync inside moves MP, and both must see the moved pool.
+    private static void AssertCanStartAgreesWithStart(SkillWorld world, JudgedStart start, bool expected, IReadOnlyList<JudgedStart>? earlier = null)
+    {
+        var can = world.Skills.CanStart(start, earlier);
+        foreach (var e in earlier ?? []) Assert.NotNull(world.Skills.Start(e, RequestGate.Accept, out _));
+        var taken = world.Skills.Start(start, RequestGate.Accept, out _) is not null;
+        Assert.Equal(taken, can);
+        Assert.Equal(expected, taken);
+    }
+
+    private static SkillWorld StrikeAt19()
+    {
+        var world = new SkillWorld();
+        world.Learn(Strike);
+        world.Skills.Sync();
+        world.Skills.Mp.Set(19);
+        return world;
+    }
+
+    [Fact]
+    public void A_level_up_since_the_last_sync_counts_its_mp_in_CanStart_and_Start_alike()
+    {
+        var world = StrikeAt19();
+        Assert.True(world.Player.SetLevel(11, 0));
+        AssertCanStartAgreesWithStart(world, Judged(Start(Strike, 100)), expected: true);
+
+        // Start alone, with no CanStart before it to sync, sees the level's MP too.
+        var alone = StrikeAt19();
+        Assert.True(alone.Player.SetLevel(11, 0));
+        Assert.NotNull(alone.Skills.Start(Start(Strike, 100), RequestGate.Accept, out _));
+    }
+
+    [Fact]
+    public void A_passive_learned_since_the_last_sync_counts_its_mp_in_CanStart_and_Start_alike()
+    {
+        var world = StrikeAt19();
+        world.Learn(Focus);
+        AssertCanStartAgreesWithStart(world, Judged(Start(Strike, 100)), expected: true);
+    }
+
+    [Fact]
+    public void Mp_gear_taken_off_since_the_last_sync_lowers_mp_in_CanStart_and_Start_alike()
+    {
+        var world = new SkillWorld();
+        world.Learn(Strike);
+        world.Wear(Helm);
+        world.Skills.Sync();
+        world.Skills.Mp.Refill();
+        Assert.Equal(ItemRefusal.None, world.Player.Items.Equipment.TryUnequip(Helm.Slot!));
+        // Five Strikes at 20 MP leave 28 of the helm's full pool, 18 of the pool without it.
+        var earlier = Enumerable.Range(0, 5).Select(i => Judged(Start(Strike, 1000 + 300 * i))).ToList();
+        AssertCanStartAgreesWithStart(world, Judged(Start(Strike, 2500)), expected: false, earlier);
+    }
+
     [Fact]
     public void A_cooldown_counts_from_the_gap_tick_so_an_honest_press_after_a_stall_is_not_refused()
     {

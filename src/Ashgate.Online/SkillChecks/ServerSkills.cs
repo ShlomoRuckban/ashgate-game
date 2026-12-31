@@ -154,7 +154,7 @@ public sealed class ServerSkills
     /// that hasn't fired or ended has already spent it), MP short of this use's cost.
     /// </summary>
     public SkillRefusalReason? Check(string skillId, long gapTick, RequestGate gate, out ResolvedSkill? skill) =>
-        Judge(skillId, gapTick, gate, Mp.Current, null, false, out skill);
+        Judge(skillId, gapTick, gate, 0, null, false, out skill);
 
     /// <summary>
     /// Whether a start the owner reported may raise its movement caps (<see cref="DungeonMotion"/>'s skill check): a skill start passes
@@ -165,20 +165,20 @@ public sealed class ServerSkills
     public bool CanStart(JudgedStart start, IReadOnlyList<JudgedStart>? earlier = null)
     {
         if (start.Start.Kind != StartKind.Skill) return true;
-        var mp = Mp.Current;
+        var mpSpent = 0;
         var gaugeSpent = false;
         Dictionary<string, long>? pending = null;
         foreach (var e in earlier ?? [])
         {
-            if (e.Start.Kind != StartKind.Skill || Judge(e.Start.ActionId, e.GapTick, RequestGate.Accept, mp, pending, gaugeSpent, out var taken) is not null) continue;
-            mp -= taken!.MpCost;
+            if (e.Start.Kind != StartKind.Skill || Judge(e.Start.ActionId, e.GapTick, RequestGate.Accept, mpSpent, pending, gaugeSpent, out var taken) is not null) continue;
+            mpSpent += taken!.MpCost;
             gaugeSpent |= taken.Data.Role == SkillRole.Ultimate;
             if (taken.CooldownTicks > 0) (pending ??= new(StringComparer.Ordinal))[taken.Id] = e.GapTick + taken.CooldownTicks;
         }
-        return Judge(start.Start.ActionId, start.GapTick, RequestGate.Accept, mp, pending, gaugeSpent, out _) is null;
+        return Judge(start.Start.ActionId, start.GapTick, RequestGate.Accept, mpSpent, pending, gaugeSpent, out _) is null;
     }
 
-    private SkillRefusalReason? Judge(string skillId, long gapTick, RequestGate gate, int mp, Dictionary<string, long>? pending, bool gaugeSpent,
+    private SkillRefusalReason? Judge(string skillId, long gapTick, RequestGate gate, int mpSpent, Dictionary<string, long>? pending, bool gaugeSpent,
         out ResolvedSkill? skill)
     {
         skill = null;
@@ -189,7 +189,8 @@ public sealed class ServerSkills
             return SkillRefusalReason.Cooldown;
         if (use.Data.Role == SkillRole.Ultimate && (!Wrath.Gauge.IsFull || gaugeSpent || UltimatePending))
             return SkillRefusalReason.WrathNotFull;
-        if (use.MpCost < 0 || use.MpCost > mp) return SkillRefusalReason.ShortMp;
+        // MP is read after the sync, which can move it (a level, a passive, gear): Check and CanStart see the same pool.
+        if (use.MpCost < 0 || use.MpCost > Mp.Current - mpSpent) return SkillRefusalReason.ShortMp;
         skill = use;
         return null;
     }

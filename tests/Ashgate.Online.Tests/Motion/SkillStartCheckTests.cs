@@ -83,6 +83,24 @@ public class SkillStartCheckTests
     }
 
     [Fact]
+    public void A_skill_start_paid_by_a_level_up_since_the_last_sync_is_taken_and_raises_its_cap()
+    {
+        var world = new SkillWorld();
+        world.Learn(SkillWorld.Strike);
+        world.Skills.Sync();
+        var bot = Walked(new DungeonMotion(Tuning, new DodgeTuning(), Lookup, _ => { }, (_, start, earlier) => world.Skills.CanStart(start, earlier)));
+        world.Skills.Mp.Set(19);
+        Assert.True(world.Player.SetLevel(11, 0));
+        var result = bot.Step(0, MotorKind.ChargeRun, ticks: 10, start: StartKind.Skill, actionId: SkillWorld.Strike);
+        Assert.Empty(result.RefusedStarts);
+        var start = Assert.Single(result.Starts);
+        Assert.Equal(SkillWorld.Strike, start.ActionId);
+        Assert.Equal(SkillWorld.Strike, Assert.Single(result.SentStarts).ActionId);
+        Assert.Single(result.StartGapTicks);
+        Assert.Equal(MotionOutcome.Taken, bot.Step(Distance(16f, 10), MotorKind.ChargeRun, ticks: 10).Outcome);
+    }
+
+    [Fact]
     public void A_second_skill_start_in_one_report_that_the_first_put_on_cooldown_is_refused_and_raises_no_cap()
     {
         var world = new SkillWorld();

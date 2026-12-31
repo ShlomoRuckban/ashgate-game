@@ -50,7 +50,7 @@ public enum ClaimVerdict : byte
     /// <summary>Its own tick is outside its activation's window (the data's length plus the owner's hit-stop).</summary>
     OutsideWindow = 5,
 
-    /// <summary>Its own tick is inside a forced state's cancel window.</summary>
+    /// <summary>Its own tick is inside a forced state's cancel window, or at or after the cancel tick of a forced state that ended its swing.</summary>
     ForcedWindow = 6,
 
     /// <summary>No accepted report at or after its own tick arrived within the hold.</summary>
@@ -70,6 +70,9 @@ public enum ClaimVerdict : byte
 
     /// <summary>The player took another start (a dodge, an attack, a skill) after the activation's start and by the claim's own tick, which ended the swing.</summary>
     Superseded = 12,
+
+    /// <summary>Its own or view tick is older than the server's history of the attacker or the target still keeps.</summary>
+    PastHistory = 13,
 }
 
 /// <summary>One target of a claim: an enemy by room and id, and the posture the client showed it in at the claim's view tick.</summary>

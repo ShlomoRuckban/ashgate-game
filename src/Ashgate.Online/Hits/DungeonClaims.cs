@@ -69,7 +69,7 @@ public sealed record ClaimStep(IReadOnlyList<ReadyClaim> Ready, IReadOnlyList<Cl
 /// An activation closes when its owner reports it closed (<see cref="Close"/>, after its claims on the same ordered channel), or at
 /// its cap: its start's clamped tick plus its window, the hold and <see cref="HitTuning.ResendAllowanceTicks"/>, in server ticks. A
 /// forced state closes every activation whose start's clamped tick is at or after its cancel tick (the client takes those starts back),
-/// and drops their waiting claims; a leave or a fresh join closes all of the player's. A closed activation ends (for the resolver) once
+/// and drops their waiting claims; the player's older activations end at its cancel tick; a leave or a fresh join closes all of the player's. A closed activation ends (for the resolver) once
 /// no claim accepted before the close is still waiting.
 /// </para>
 /// <para>
@@ -80,7 +80,11 @@ public sealed record ClaimStep(IReadOnlyList<ReadyClaim> Ready, IReadOnlyList<Cl
 /// the server's tick), not against its arrival, so a claim re-sent late is judged where it happened; its view tick is kept to at most the
 /// view-lag cap before that own tick. It then waits, at most the hold (<see cref="MotionTuning.ViewLagCapTicks"/> server ticks from its
 /// arrival), for the forced-state gate to let it through (<see cref="ForcedStates.Judge"/>) and for the attacker's accepted report at or
-/// after its own tick (<see cref="ReportHistory.At"/>: a lost report reads the nearest later one, never an older pose). A claim made after
+/// after its own tick (<see cref="ReportHistory.At"/>: a lost report reads the nearest later one, never an older pose). A claim stamped
+/// at or after the cancel tick of a forced state that came after its start is dropped, also once the forced state is acknowledged. A
+/// claim whose own or view tick the attacker's or the target's history no longer keeps is dropped as
+/// <see cref="ClaimVerdict.PastHistory"/> rather than read from a wrong entry (<see cref="HistoryProblem"/> says when the histories
+/// are shorter than the claims on the longest action need). A claim made after
 /// the player's next taken start (a dodge, an attack, a skill; by the starts' ticks as sent) is dropped, since that start ended the swing,
 /// unless the action's data keeps its hits (<see cref="ActionHits.OutlivesLaterStarts"/>); hit-stop is no start. Its target must have
 /// existed at its view tick (<see cref="TargetHistory"/>) and stood within the action's reach of the attacker's pose. A claim whose
@@ -129,6 +133,9 @@ public sealed class DungeonClaims
         public Phase Phase { get; set; }
         public int Waiting { get; set; }
         public bool EndSent { get; set; }
+
+        /// <summary>The cancel tick of a forced state that ended its swing (the start came before it): no claim from then on counts.</summary>
+        public long? EndedAt { get; set; }
     }
 
     /// <summary>A claim on one target: unbound while it waits for its start's activation, then on that activation's timeline.</summary>
@@ -188,6 +195,27 @@ public sealed class DungeonClaims
 
     public HitTuning Tuning => _tuning;
 
+    /// <summary>
+    /// Own ticks the attackers' report history must keep for claims on an action <paramref name="lengthTicks"/> long: a claim on its
+    /// start counts until the cap (the window, the hold and the resend allowance after the start). The target history needs the
+    /// view-lag cap more, since a view tick may lie that far before the own tick.
+    /// </summary>
+    public int ReportHistoryNeeded(int lengthTicks) =>
+        Math.Max(lengthTicks, 0) + _tuning.HitStopAllowanceTicks + _tuning.WindowSlackTicks + _motion.Tuning.ViewLagCapTicks + _tuning.ResendAllowanceTicks;
+
+    /// <summary>
+    /// One line when a history is shorter than claims on the longest action (<paramref name="longestLengthTicks"/>) need, else null.
+    /// Claims past a history are dropped as <see cref="ClaimVerdict.PastHistory"/>, so a short one drops late claims that should count.
+    /// </summary>
+    public string? HistoryProblem(int longestLengthTicks)
+    {
+        var report = ReportHistoryNeeded(longestLengthTicks);
+        var target = report + _motion.Tuning.ViewLagCapTicks;
+        if (_motion.Tuning.HistoryTicks >= report && _targets.CapacityTicks >= target) return null;
+        return $"hit claims: the report history keeps {_motion.Tuning.HistoryTicks} ticks (needs {report}) and the target history " +
+               $"{_targets.CapacityTicks} (needs {target}) for actions up to {longestLengthTicks} ticks long; later claims are dropped";
+    }
+
     /// <summary>Activations open or closing (not yet ended or forgotten).</summary>
     public int ActivationCount => _activations.Values.Count(a => !a.EndSent);
 
@@ -233,12 +261,19 @@ public sealed class DungeonClaims
 
     /// <summary>
     /// A forced state went to the player (a limit break, or the server moved it): its activations whose start's clamped tick is at or
-    /// after <see cref="ForcedStateMessage.CancelFromTick"/> close, and their waiting claims are dropped.
+    /// after <see cref="ForcedStateMessage.CancelFromTick"/> close, and their waiting claims are dropped. Its older activations end at
+    /// the cancel tick (the client ends every running action): their claims from then on are dropped as
+    /// <see cref="ClaimVerdict.ForcedWindow"/>, even after the acknowledgement.
     /// </summary>
     public void Forced(long playerId, ForcedStateMessage forced)
     {
+        var cancel = forced.CancelFromTick;
         foreach (var a in _activations.Values)
-            if (a.PlayerId == playerId && a.StartAt >= forced.CancelFromTick && a.Phase != Phase.Cancelled) Cancel(a);
+        {
+            if (a.PlayerId != playerId || a.Phase == Phase.Cancelled) continue;
+            if (a.StartAt >= cancel) Cancel(a);
+            else a.EndedAt = Math.Min(a.EndedAt ?? long.MaxValue, cancel);
+        }
     }
 
     /// <summary>
@@ -327,6 +362,8 @@ public sealed class DungeonClaims
                 var gate = _motion.ForcedOf(player)?.Judge(w.OwnTick, serverTick) ?? RequestGate.Refuse;
                 if (gate == RequestGate.Refuse) verdict = ClaimVerdict.ForcedWindow;
                 else if (gate == RequestGate.Hold) verdict = expired ? ClaimVerdict.ForcedWindow : null;
+                else if (w.Activation!.EndedAt is { } endedAt && w.OwnTick >= endedAt) verdict = ClaimVerdict.ForcedWindow;
+                else if (_motion.HistoryOf(player) is { ForgottenThrough: { } forgotten } && w.OwnTick <= forgotten) verdict = ClaimVerdict.PastHistory;
                 else if ((pose = _motion.HistoryOf(player)?.At(w.OwnTick)) is null) verdict = expired ? ClaimVerdict.NoPose : null;
                 if (verdict is null && pose is null) continue;
             }
@@ -345,6 +382,11 @@ public sealed class DungeonClaims
                 continue;
             }
             var enemy = new EnemyRef(w.Target.Room, w.Target.EnemyId);
+            if (_targets.Forgot(enemy, w.ViewTick))
+            {
+                Drop(w, ClaimVerdict.PastHistory, serverTick);
+                continue;
+            }
             if (_targets.At(enemy, w.ViewTick) is not { } target)
             {
                 Drop(w, ClaimVerdict.UnknownTarget, serverTick);

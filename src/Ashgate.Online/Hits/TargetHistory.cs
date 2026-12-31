@@ -19,10 +19,13 @@ public sealed class TargetHistory
 {
     private readonly int _capacity;
     private readonly Dictionary<EnemyRef, List<TargetEntry>> _targets = [];
+    private readonly HashSet<EnemyRef> _trimmed = [];
 
     public TargetHistory(int capacityTicks) => _capacity = Math.Max(capacityTicks, 1);
 
     public int Count => _targets.Count;
+
+    public int CapacityTicks => _capacity;
 
     /// <summary>Records <paramref name="enemy"/> on <paramref name="serverTick"/>; a tick older than its newest is ignored (false).</summary>
     public bool Record(EnemyRef enemy, long serverTick, TargetPosture posture, float x, float y, float z)
@@ -35,9 +38,20 @@ public sealed class TargetHistory
         var oldest = serverTick - _capacity;
         var drop = 0;
         while (drop + 1 < entries.Count && entries[drop + 1].Tick <= oldest) drop++;
-        if (drop > 0) entries.RemoveRange(0, drop);
+        if (drop > 0)
+        {
+            entries.RemoveRange(0, drop);
+            _trimmed.Add(enemy);
+        }
         return true;
     }
+
+    /// <summary>
+    /// True when the enemy's state at server tick <paramref name="tick"/> was dropped for age: <see cref="At"/>'s null there means
+    /// "forgotten", not "didn't exist yet".
+    /// </summary>
+    public bool Forgot(EnemyRef enemy, long tick) =>
+        _trimmed.Contains(enemy) && _targets.TryGetValue(enemy, out var entries) && entries.Count > 0 && tick < entries[0].Tick;
 
     /// <summary>
     /// The enemy as it was at server tick <paramref name="tick"/>: the newest entry at or before it. Null when it has no entry that
@@ -57,5 +71,9 @@ public sealed class TargetHistory
     }
 
     /// <summary>Forgets the enemy (its room was left behind, or it died longer ago than the hold).</summary>
-    public void Remove(EnemyRef enemy) => _targets.Remove(enemy);
+    public void Remove(EnemyRef enemy)
+    {
+        _targets.Remove(enemy);
+        _trimmed.Remove(enemy);
+    }
 }

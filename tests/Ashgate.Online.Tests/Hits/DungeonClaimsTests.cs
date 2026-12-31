@@ -584,10 +584,76 @@ public class DungeonClaimsTests
 
         // A late hit at the window's end still counts after the window and the hold, until the cap, if its owner never closed it.
         var last = start + 20 + Hits.HitStopAllowanceTicks + Hits.WindowSlackTicks;
-        for (var i = 0; bot.Own < last; i++) Reported(bot, 0, MotorKind.Walk);
+        // Past the report history (60 own ticks), inside the cap: dropped as such, never read from the oldest pose kept.
+        while (bot.Own <= hitTick + Tuning.HistoryTicks) Reported(bot, 0, MotorKind.Walk);
         var cap = start + 20 + Hits.HitStopAllowanceTicks + Hits.WindowSlackTicks + Tuning.ViewLagCapTicks + Hits.ResendAllowanceTicks;
+        Assert.True(bot.Server < cap);
+        _claims.Submit(bot.Id, Claim(start, hitTick), bot.Server);
+        Assert.Equal(ClaimVerdict.PastHistory, Only(_claims.Step(bot.Server)));
+        Assert.Equal(1, _claims.Dropped(ClaimVerdict.PastHistory));
+
         _claims.Submit(bot.Id, Claim(start, last), cap - 1);
         Assert.Equal(last, Assert.Single(_claims.Step(cap - 1).Ready).AttackerAt.OwnTick);
+    }
+
+    [Fact]
+    public void A_claim_whose_view_tick_the_target_s_history_no_longer_keeps_is_dropped_as_past_history_not_as_an_unknown_target()
+    {
+        var bot = Walked();
+        var targets = new TargetHistory(20);
+        _claims = new DungeonClaims(Hits, _motion, targets, Actions, _log.Add);
+        var start = Attack(bot);
+        for (var i = 0; i < 30; i++)
+        {
+            Reported(bot, 0, i < 12 ? MotorKind.Attack : MotorKind.Walk);
+            targets.Record(Grunt, bot.Server, TargetPosture.Upright, bot.X + 1, 0, 0);
+        }
+        // The grunt is kept from 20 ticks back; a view tick before that was forgotten, not forged.
+        _claims.Submit(bot.Id, Claim(start, start + 25, view: start + 8), bot.Server);
+        Assert.Equal(ClaimVerdict.PastHistory, Only(_claims.Step(bot.Server)));
+        // An enemy the server never had is still unknown.
+        _claims.Submit(bot.Id, Claim(start, start + 25, view: start + 8, targets: new EnemyRef(0, 9)), bot.Server);
+        Assert.Equal(ClaimVerdict.UnknownTarget, Only(_claims.Step(bot.Server)));
+    }
+
+    [Fact]
+    public void A_history_shorter_than_claims_on_the_longest_action_need_is_named_in_one_line()
+    {
+        // A claim counts until its start + window + hold + resend allowance; a view tick may lie the view-lag cap before its own tick.
+        var report = 20 + Hits.HitStopAllowanceTicks + Hits.WindowSlackTicks + Tuning.ViewLagCapTicks + Hits.ResendAllowanceTicks;
+        Assert.Equal(report, _claims.ReportHistoryNeeded(20));
+        var line = _claims.HistoryProblem(20);
+        Assert.NotNull(line);
+        Assert.Contains($"needs {report}", line);
+        Assert.Contains($"needs {report + Tuning.ViewLagCapTicks}", line);
+
+        var motion = new DungeonMotion(Tuning with { HistoryTicks = report }, new DodgeTuning(), Timing, _log.Add);
+        Assert.Null(new DungeonClaims(Hits, motion, new TargetHistory(report + Tuning.ViewLagCapTicks), Actions, _log.Add).HistoryProblem(20));
+        Assert.NotNull(new DungeonClaims(Hits, motion, new TargetHistory(report + Tuning.ViewLagCapTicks - 1), Actions, _log.Add).HistoryProblem(20));
+        Assert.NotNull(new DungeonClaims(Hits, new DungeonMotion(Tuning with { HistoryTicks = report - 1 }, new DodgeTuning(), Timing, _log.Add),
+            new TargetHistory(report + Tuning.ViewLagCapTicks), Actions, _log.Add).HistoryProblem(20));
+    }
+
+    [Fact]
+    public void A_forced_state_ends_the_swings_started_before_its_cancel_tick_so_their_claims_after_the_acknowledgement_are_dropped()
+    {
+        var bot = Walked();
+        _motion.SetRoundTrip(bot.Id, 6);
+        var start = Attack(bot);
+        for (var i = 0; i < 10; i++) Reported(bot, 0);
+        var broken = bot.Step(15);
+        _claims.Reported(bot.Id, broken, bot.Server);
+        var cancel = broken.Forced!.CancelFromTick;
+        Assert.True(cancel > start);
+        bot.Apply(broken.Forced!);
+        for (var i = 0; i < 5; i++) Assert.Equal(MotionOutcome.Taken, bot.Step(0).Outcome);
+        Assert.InRange(_motion.ForcedOf(bot.Id)!.AcknowledgedTick!.Value, cancel, bot.Own);
+        // A modified client keeps claiming the swing it was told to end, from the forced pose.
+        _claims.Submit(bot.Id, Claim(start, bot.Own), bot.Server);
+        _claims.Submit(bot.Id, Claim(start, cancel - 1), bot.Server);
+        var step = _claims.Step(bot.Server);
+        Assert.Equal(ClaimVerdict.ForcedWindow, Only(step));
+        Assert.Equal(cancel - 1, Assert.Single(step.Ready).OwnTick);
     }
 
     [Fact]

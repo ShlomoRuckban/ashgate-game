@@ -438,9 +438,16 @@ public sealed class Inventory
         public int Taken => Merges.Sum(m => m.Amount) + NewAmount;
     }
 
+    /// <summary>
+    /// Stacks whose id this answers true for are planned like unusable ones: an add never merges into them, it goes to other
+    /// stacks or a free slot (<see cref="RoomFor"/>, <see cref="HasRoomFor(IEnumerable{ValueTuple{string, Rarity, int}})"/>, every add). Null: none.
+    /// </summary>
+    public Func<long, bool>? NoMergeInto { get; set; }
+
     // An unusable slot reads as taken by a definition no item has (ids are never empty), so nothing merges into it.
     private Slot?[] Snapshot() =>
-        [.. _slots.Select((s, i) => s is null ? (Slot?)null : new Slot(_unusable.Contains(i) ? "" : s.DefinitionId, s.Rarity, s.Count))];
+        [.. _slots.Select((s, i) => s is null ? (Slot?)null
+            : new Slot(_unusable.Contains(i) || NoMergeInto?.Invoke(s.Id) == true ? "" : s.DefinitionId, s.Rarity, s.Count))];
 
     /// <summary>Where up to <paramref name="count"/> of an item would go: matching stacks with room first, in slot order, then the first free slot.</summary>
     private static AddPlan Plan(Slot?[] slots, ItemData definition, Rarity rarity, int count)

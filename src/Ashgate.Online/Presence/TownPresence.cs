@@ -103,16 +103,17 @@ public sealed class TownPresence
     public ReportedInput? InputOf(long playerId) => _players.TryGetValue(playerId, out var p) ? p.LastInput : null;
 
     /// <summary>
-    /// A player joined on <paramref name="peerId"/> (or a newer join took the player over): it starts at the spawn point with
-    /// no report taken, as its client does.
+    /// A player joined on <paramref name="peerId"/> (or a newer join took the player over): it starts at <paramref name="at"/>
+    /// (the spawn point when null) with no report taken, as its client does.
     /// </summary>
-    public void Join(long playerId, int peerId, string name, long tick)
+    public void Join(long playerId, int peerId, string name, long tick, PresencePose? at = null)
     {
+        var start = at ?? _spawn;
         if (_players.TryGetValue(playerId, out var known))
         {
             known.PeerId = peerId;
             known.Name = name;
-            known.Pose = _spawn;
+            known.Pose = start;
             known.LastSequence = 0;
             known.LastReportTick = tick;
             known.TickBudget = 0;
@@ -123,12 +124,12 @@ public sealed class TownPresence
             known.CarryEndsTick = long.MinValue;
             known.Shown.Clear();
             known.Rejoined.Clear();
-            // The others' clients still hold its old pose: hidden and shown again, they start a new track at the spawn.
+            // The others' clients still hold its old pose: hidden and shown again, they start a new track at the start.
             foreach (var other in _players.Values)
                 if (other.Id != playerId && other.Shown.Remove(playerId)) other.Rejoined.Add(playerId);
             return;
         }
-        _players[playerId] = new Player(playerId, peerId, name, _spawn, tick);
+        _players[playerId] = new Player(playerId, peerId, name, start, tick);
     }
 
     /// <summary>The player left the town: the others are told at the next snapshot tick.</summary>

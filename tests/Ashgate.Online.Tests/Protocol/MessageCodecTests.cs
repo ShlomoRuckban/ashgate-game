@@ -28,6 +28,7 @@ public class MessageCodecTests
         .. ConsoleSamples.Ordinary,
         .. MotionSamples.Ordinary,
         .. RoomSamples.Ordinary,
+        .. LootSamples.Ordinary,
     ];
 
     public static TheoryData<IMessage> EveryMessage() => new(Messages);
@@ -52,6 +53,7 @@ public class MessageCodecTests
         .. ConsoleSamples.Largest,
         .. MotionSamples.Largest,
         .. RoomSamples.Largest,
+        .. LootSamples.Largest,
     ];
 
     private static byte[] Encode(IMessage m)

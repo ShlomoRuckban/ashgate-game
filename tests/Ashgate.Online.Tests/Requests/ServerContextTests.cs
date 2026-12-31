@@ -206,11 +206,13 @@ public class ServerContextTests
         Assert.Equal((RequestRefusal.ItemFrozen, FreezeReason.Trade), Refusal(w.Send(new EnhanceRequest(helm.Id))));
         w.Player.ThawItem(helm.Id, FreezeReason.Trade);
         Assert.Equal((RequestRefusal.ItemFrozen, FreezeReason.ThrownDrop), Refusal(w.Send(new EnhanceRequest(helm.Id))));
-        // A chest whose contents would merge into the frozen stack stays shut.
-        Assert.Equal((RequestRefusal.ItemFrozen, FreezeReason.ThrownDrop), Refusal(w.Send(new OpenChestRequest(null))));
+        // A chest whose contents would merge into a trade-frozen stack stays shut.
+        w.Player.ThawItem(ore.Id, FreezeReason.ThrownDrop);
+        w.Player.FreezeItem(ore.Id, FreezeReason.Trade);
+        Assert.Equal((RequestRefusal.ItemFrozen, FreezeReason.Trade), Refusal(w.Send(new OpenChestRequest(null))));
         Assert.Equal(before, w.State);
 
-        w.Player.ThawItem(ore.Id, FreezeReason.ThrownDrop);
+        w.Player.ThawItem(ore.Id, FreezeReason.Trade);
         Assert.True(w.Send(new EnhanceRequest(helm.Id)).Done);
         Assert.True(w.Send(new OpenChestRequest(null)).Done);
         Assert.True(w.Send(new SplitRequest(ore.Id, 3)).Done);

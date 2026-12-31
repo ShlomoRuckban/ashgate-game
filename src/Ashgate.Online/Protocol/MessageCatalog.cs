@@ -18,6 +18,7 @@ public enum MessageKind : byte
     DungeonHandoff = 13,
     JoinDungeon = 14,
     LeaveRun = 15,
+    StartPose = 16,
     // Chat uses 20 to 29.
     ChatSend = 20,
     ChatLine = 21,
@@ -83,6 +84,11 @@ public enum MessageKind : byte
     TelegraphEnded = 114,
     EnemyProjectile = 115,
     EnemyDied = 116,
+    // Loot in a dungeon uses 160 to 169.
+    PickUp = 160,
+    PickUpResult = 161,
+    DropsLanded = 162,
+    DropsChanged = 163,
 }
 
 /// <summary>An engine-free message record that the codec can send.</summary>
@@ -178,6 +184,7 @@ public sealed class MessageCatalog
         new MessageType(MessageKind.DungeonHandoff, DungeonHandoffMessage.MaxBytes, MessageDirection.ServerToClient, DungeonHandoffMessage.Read),
         new MessageType(MessageKind.JoinDungeon, JoinDungeonMessage.MaxBytes, MessageDirection.ClientToServer, JoinDungeonMessage.Read),
         new MessageType(MessageKind.LeaveRun, LeaveRunMessage.MaxBytes, MessageDirection.ClientToServer, LeaveRunMessage.Read),
+        new MessageType(MessageKind.StartPose, StartPoseMessage.MaxBytes, MessageDirection.ServerToClient, StartPoseMessage.Read),
         // Chat has its own reliable channel, so a line never queues behind an item or skill state on channel 0.
         new MessageType(MessageKind.ChatSend, ChatSendMessage.MaxBytes, MessageDirection.ClientToServer, ChatSendMessage.Read,
             PacketDelivery.Reliable, ChatWire.Channel),
@@ -225,6 +232,11 @@ public sealed class MessageCatalog
         new MessageType(MessageKind.TelegraphEnded, TelegraphEndedMessage.MaxBytes, MessageDirection.ServerToClient, TelegraphEndedMessage.Read),
         new MessageType(MessageKind.EnemyProjectile, EnemyProjectileMessage.MaxBytes, MessageDirection.ServerToClient, EnemyProjectileMessage.Read),
         new MessageType(MessageKind.EnemyDied, EnemyDiedMessage.MaxBytes, MessageDirection.ServerToClient, EnemyDiedMessage.Read),
+        // Channel 0, so a pick-up's answer and the drops' changes come after the item state they changed.
+        new MessageType(MessageKind.PickUp, PickUpMessage.MaxBytes, MessageDirection.ClientToServer, PickUpMessage.Read),
+        new MessageType(MessageKind.PickUpResult, PickUpResultMessage.MaxBytes, MessageDirection.ServerToClient, PickUpResultMessage.Read),
+        new MessageType(MessageKind.DropsLanded, DropsLandedMessage.MaxBytes, MessageDirection.ServerToClient, DropsLandedMessage.Read),
+        new MessageType(MessageKind.DropsChanged, DropsChangedMessage.MaxBytes, MessageDirection.ServerToClient, DropsChangedMessage.Read),
     ]);
 
     public IEnumerable<MessageType> Types => _byId.OfType<MessageType>();

@@ -185,6 +185,15 @@ public sealed record MotionTuning
     /// </summary>
     public int DodgeHitStopTicks { get; init; } = 30;
 
+    /// <summary>Metres a report on the ground may rise above the last ground report besides the floor's slope: a step, the floor snap, rounding.</summary>
+    public float ClimbToleranceM { get; init; } = 0.4f;
+
+    /// <summary>Metres of rise per horizontal metre of the steepest floor a player walks up (the player body's floor angle, 45 degrees).</summary>
+    public float MaxFloorSlope { get; init; } = 1f;
+
+    /// <summary>Aerial starts (the aerial chain's attacks and the slam) that may hang in the air in one span off the ground: the chain's two and the slam.</summary>
+    public int AirHangStarts { get; init; } = 3;
+
     /// <summary>How far below a pose the server's floor query looks: deeper, the pose has no floor known below it and nothing is judged against one.</summary>
     public float FloorProbeDepthM { get; init; } = 50f;
 
@@ -268,6 +277,9 @@ public sealed record MotionTuning
             AirOnFloorTicks = Ticks(AirOnFloorTicks, 0, 600, d.AirOnFloorTicks, nameof(AirOnFloorTicks)),
             FallSlackTicks = Ticks(FallSlackTicks, 0, 60, d.FallSlackTicks, nameof(FallSlackTicks)),
             DodgeHitStopTicks = Ticks(DodgeHitStopTicks, 0, 600, d.DodgeHitStopTicks, nameof(DodgeHitStopTicks)),
+            ClimbToleranceM = Between(ClimbToleranceM, 0, 10, d.ClimbToleranceM, nameof(ClimbToleranceM)),
+            MaxFloorSlope = Between(MaxFloorSlope, 0, 10, d.MaxFloorSlope, nameof(MaxFloorSlope)),
+            AirHangStarts = Ticks(AirHangStarts, 0, 100, d.AirHangStarts, nameof(AirHangStarts)),
             FloorProbeDepthM = Between(FloorProbeDepthM, 1, 1000, d.FloorProbeDepthM, nameof(FloorProbeDepthM)),
         };
         // Shorter than these, a re-send would come before any report could acknowledge, and the hold would read ticks the history lost.

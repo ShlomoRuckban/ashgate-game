@@ -30,8 +30,8 @@ public static class ActionTimings
     {
         var all = new Dictionary<string, ActionTiming>(StringComparer.Ordinal);
         foreach (var a in attacks) all.TryAdd(a.Id, Of(a, movement, hitStopAllowanceTicks));
-        foreach (var a in aerial ?? []) all.TryAdd(a.Id, Of(a, movement, hitStopAllowanceTicks) with { CommitTicks = 0 });
-        if (slam is not null) all[slam.Id] = OfSlam(slam, movement, hitStopAllowanceTicks);
+        foreach (var a in aerial ?? []) all.TryAdd(a.Id, Of(a, movement, hitStopAllowanceTicks) with { CommitTicks = 0, Motors = ActionMotors.Aerial });
+        if (slam is not null) all[slam.Id] = OfSlam(slam, movement, hitStopAllowanceTicks) with { Motors = ActionMotors.Aerial };
         foreach (var s in skills.Where(s => !s.IsPassive))
         {
             var timing = Of(s, movement, hitStopAllowanceTicks);

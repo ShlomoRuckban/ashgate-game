@@ -49,3 +49,6 @@ AirOnFloorTicks = 8
 FallSlackTicks = 3
 DodgeHitStopTicks = 30
 FloorProbeDepthM = 50.0
+ClimbToleranceM = 0.4
+MaxFloorSlope = 1.0
+AirHangStarts = 3

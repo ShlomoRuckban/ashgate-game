@@ -209,11 +209,70 @@ public class FloorLimitTests
         Assert.True(ticks <= 60, $"hovered {ticks} ticks");
     }
 
+    // "air", an attack of the aerial chain lasting 40 ticks, and "a", a ground attack lasting 30, both spaced 20 ticks.
+    private static ActionTiming? Aerials(string id) => id switch
+    {
+        "air" => new ActionTiming(20, 40, 0, Motors: ActionMotors.Aerial),
+        "a" => new ActionTiming(20, 30, 0),
+        _ => null,
+    };
+
+    [Fact]
+    public void Ground_attack_starts_chained_in_the_air_fall_under_gravity()
+    {
+        var bot = Walked(Motion(Flat, Aerials));
+        for (var t = 0; t < 10; t++) Assert.Equal(MotionOutcome.Taken, bot.Step(0, MotorKind.Air, dy: 0.1f).Outcome);
+        var ticks = 0;
+        var broken = FirstForced(1200, i =>
+        {
+            ticks++;
+            return i % 20 == 0 ? bot.Step(0, MotorKind.Attack, start: StartKind.Attack, actionId: "a") : bot.Step(0, MotorKind.Attack);
+        });
+        Assert.Equal(MotionLimit.Fall, broken?.Broken);
+        Assert.True(ticks <= 60, $"hovered {ticks} ticks");
+    }
+
+    [Fact]
+    public void Only_as_many_aerial_starts_as_one_jump_has_may_hang()
+    {
+        var bot = AtTheTop(Motion(Flat, Aerials));
+        var ticks = 0;
+        var broken = FirstForced(1200, i =>
+        {
+            ticks++;
+            return i % 20 == 0 ? bot.Step(0, MotorKind.Attack, start: StartKind.Attack, actionId: "air") : bot.Step(0, MotorKind.Attack);
+        });
+        Assert.Equal(MotionLimit.Fall, broken?.Broken);
+        // The last hanging start's 40 ticks, then about a second of the fall's envelope.
+        var hung = (Tuning.AirHangStarts - 1) * 20 + 40;
+        Assert.True(ticks > hung && ticks <= hung + 60, $"hovered {ticks} ticks");
+    }
+
+    // Floor 0 before x 1, a block's top at 3 m from x 1, another's at 6 m from x 3.
+    private static float? Blocks(PresencePose p) => p.X >= 3 ? 6f : p.X >= 1 ? 3f : 0f;
+
+    [Theory]
+    [InlineData(MotorKind.Walk)]
+    [InlineData(MotorKind.Sprint)]
+    [InlineData(MotorKind.Air)]
+    public void One_report_after_a_gap_cant_climb_onto_a_block_the_floor_query_sees(MotorKind motor)
+    {
+        var bot = Walked(Motion(Blocks), x: 0.5f);
+        var climb = bot.Step(1f, motor, ticks: 20, dy: 3f);
+        Assert.Equal(MotionLimit.Climb, climb.Broken);
+        Assert.Contains(_log, l => l.Contains(": Climb (3.00 m above the last ground report, allowed "));
+
+        // A landing there from a jump's span is held to the jump's rise.
+        var jumper = Walked(Motion(Blocks), x: 0.5f);
+        Assert.Equal(MotionOutcome.Taken, jumper.Step(0.2f, MotorKind.Air, ticks: 8, dy: 1f).Outcome);
+        Assert.Equal(MotionLimit.Climb, jumper.Step(0.5f, motor, ticks: 15, dy: 2f).Broken);
+    }
+
     [Fact]
     public void An_attack_taken_in_the_air_or_a_reaction_the_server_holds_may_hang_and_the_fall_after_starts_afresh()
     {
         // An aerial attack lasting 40 ticks: it hangs at the top (a slam's startup, the hit-stop it deals), then falls.
-        var bot = AtTheTop(Motion(Flat, id => id == "air" ? new ActionTiming(20, 40, 0) : null));
+        var bot = AtTheTop(Motion(Flat, Aerials));
         Assert.Equal(MotionOutcome.Taken, bot.Step(0, MotorKind.Attack, start: StartKind.Attack, actionId: "air").Outcome);
         for (var i = 0; i < 39; i++) Assert.Equal(MotionOutcome.Taken, bot.Step(0, MotorKind.Attack).Outcome);
         for (var t = 1; bot.Y > 0; t++)

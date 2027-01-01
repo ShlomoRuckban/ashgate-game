@@ -86,9 +86,16 @@ public enum MotionLimit
     /// where the floor is known any state off it, unless the server holds a reaction or an action's data lets it hang there.
     /// </summary>
     Fall,
+
+    /// <summary>
+    /// Where the floor is known, a report on the ground higher above the last ground report than <see cref="MotionTuning.ClimbToleranceM"/>
+    /// and the steepest floor (<see cref="MotionTuning.MaxFloorSlope"/>) over its horizontal distance allow, or a landing higher above its
+    /// span's base than the rise allows: one report can't climb onto a surface the floor query sees.
+    /// </summary>
+    Climb,
 }
 
-/// <summary>The skill states an action's data has: only these may raise their state's cap.</summary>
+/// <summary>The states an action's data has: only these may raise their state's cap, or hang in the air (<see cref="Aerial"/>).</summary>
 [Flags]
 public enum ActionMotors : byte
 {
@@ -98,6 +105,9 @@ public enum ActionMotors : byte
     ChargeRun = 1 << 0,
     Launch = 1 << 1,
     Hover = 1 << 2,
+
+    /// <summary>An attack of the aerial chain or the slam: it may hang in the air within its length (slowed falls, a slam's startup, hit-stop).</summary>
+    Aerial = 1 << 3,
 }
 
 /// <summary>
@@ -310,6 +320,9 @@ public sealed class DungeonMotion
 
         /// <summary>The running fall span had a dodge, which the hit-stop it deals may hold in the air.</summary>
         public bool FallHang { get; set; }
+
+        /// <summary>Aerial starts (the aerial chain, the slam) taken since the last ground report.</summary>
+        public int AirHangStarts { get; set; }
 
         /// <summary>Own ticks of the dodge presses taken, the newest last (only the dodge buffer's span is kept).</summary>
         public List<long> DodgePresses { get; } = [];
@@ -669,6 +682,7 @@ public sealed class DungeonMotion
         var act = p.Act;
         var space = p.Space;
         var startRise = 0f;
+        var airHangStarts = p.AirHangStarts;
         // The running action's ticks and commitment when leaving it broke its commitment (the log line's numbers).
         (long Elapsed, int Commit)? commitBreak = null;
         foreach (var sent in report.Starts)
@@ -731,6 +745,7 @@ public sealed class DungeonMotion
                 act.Budget = Metres(timing?.Distance) * _tuning.SpeedSlack;
                 act.RunArmed = start.Kind == StartKind.Skill && timing is { } t && (t.Motors & ActionMotors.ChargeRun) != 0;
                 act.RunSeen = false;
+                if (timing is { } aerial && (aerial.Motors & ActionMotors.Aerial) != 0) airHangStarts++;
                 startRise += Metres(timing?.Rise) * _tuning.SpeedSlack;
                 space.Action = at;
                 space.ActionSpacing = timing?.SpacingTicks ?? _tuning.MinAttackSpacingTicks;
@@ -839,13 +854,18 @@ public sealed class DungeonMotion
         };
         // A take-off inside the report climbed the ground before it left it: the span's base may be up to the floor below the pose,
         // as far as that climb's upward speed allows (a ramp jump with sparse reports).
+        var flat = MathF.Sqrt((report.Pose.X - p.Pose.X) * (report.Pose.X - p.Pose.X) + (report.Pose.Z - p.Pose.Z) * (report.Pose.Z - p.Pose.Z));
         var baseY = p.BaseY;
         if (p.Grounded && !grounded && height is { } above)
-            baseY = Math.Min(Math.Max(baseY, report.Pose.Y - above), baseY + _tuning.UpwardSpeedCap * _tuning.SpeedSlack * span / MotionRules.TicksPerSecond);
+            baseY = Math.Min(Math.Max(baseY, report.Pose.Y - above), baseY + flat * _tuning.MaxFloorSlope);
         var riseBudget = p.RiseBudget + startRise;
         // The states whose height must fall under gravity: air, and where the floor is known every state off it. A reaction the server
         // holds, or an attack or skill within its length that may hang or launch there, ends the span; the rise still bounds them.
-        var fallSpan = !grounded && reaction is null && !ActionHangs(report.Motor, judgeTick, act)
+        // Where the floor is known a ground report climbs only along a floor, and a landing only as high as its span's rise.
+        var climbLimit = grounded && height is not null
+            ? baseY + (p.Grounded ? _tuning.ClimbToleranceM + flat * _tuning.MaxFloorSlope : riseBudget + _tuning.SlackDistance)
+            : float.PositiveInfinity;
+        var fallSpan = !grounded && reaction is null && !ActionHangs(report.Motor, judgeTick, act, airHangStarts)
             && (height is not null || report.Motor == MotorKind.Air);
         var fallHang = p.FallHang || report.Motor == MotorKind.Dodge;
         var fallLimit = fallSpan && p.FallFromTick is { } fallFrom
@@ -864,6 +884,7 @@ public sealed class DungeonMotion
             }
             if (broken == MotionLimit.None && !grounded && report.Pose.Y - baseY > riseBudget + _tuning.SlackDistance) broken = MotionLimit.Rise;
             if (broken == MotionLimit.None && report.Pose.Y > fallLimit) broken = MotionLimit.Fall;
+            if (broken == MotionLimit.None && report.Pose.Y > climbLimit) broken = MotionLimit.Climb;
             if (broken == MotionLimit.None && report.Motor is MotorKind.Walk or MotorKind.Sprint && height > _tuning.FloorToleranceM) broken = MotionLimit.Floor;
             // A hit reaction the server holds (knockback, other), a new start or an action state of its own may end an action early;
             // nothing else may, a knockback or other state with no reaction behind it included.
@@ -892,6 +913,7 @@ public sealed class DungeonMotion
                 MotionLimit.Fall => FormattableString.Invariant(
                     $" ({report.Pose.Y - p.FallFromY:0.00} m above its fall span's first report, allowed {fallLimit - p.FallFromY:0.00})"),
                 MotionLimit.Floor => FormattableString.Invariant($" ({height:0.00} m above the floor, allowed {_tuning.FloorToleranceM:0.00})"),
+                MotionLimit.Climb => FormattableString.Invariant($" ({report.Pose.Y - baseY:0.00} m above the last ground report, allowed {climbLimit - baseY:0.00})"),
                 MotionLimit.Committed when commitBreak is { } c => $" ({c.Elapsed} ticks after its start, committed for {c.Commit})",
                 _ => "",
             };
@@ -920,6 +942,7 @@ public sealed class DungeonMotion
         p.BaseY = grounded ? report.Pose.Y : baseY;
         p.RiseBudget = grounded ? JumpBudget + startRise : riseBudget;
         p.Grounded = grounded;
+        p.AirHangStarts = grounded ? 0 : airHangStarts;
         p.FloorAirTicks = floorAirTicks;
         // A landing (an air report on the floor) ends the span too: a jump on the next tick starts a new one.
         if (!fallSpan) p.FallFromTick = null;
@@ -1018,6 +1041,7 @@ public sealed class DungeonMotion
         p.RiseBudget = JumpBudget;
         p.FloorAirTicks = 0;
         p.FallFromTick = null;
+        p.AirHangStarts = 0;
         p.Act = default;
     }
 
@@ -1212,12 +1236,15 @@ public sealed class DungeonMotion
         return rounding + v0 * free - _gravity * free * free / 2 - _maxFallSpeed * (t - free);
     }
 
-    /// <summary>An attack, or a launch or hover skill whose data has the state, taken and within its length at judged own tick <paramref name="tick"/>.</summary>
-    private bool ActionHangs(MotorKind motor, long tick, in Actions a)
+    /// <summary>
+    /// An aerial attack (the aerial chain, the slam; at most <see cref="MotionTuning.AirHangStarts"/> since the ground), or a launch or hover
+    /// skill whose data has the state, taken and within its length at judged own tick <paramref name="tick"/>.
+    /// </summary>
+    private bool ActionHangs(MotorKind motor, long tick, in Actions a, int airHangStarts)
     {
         if (motor is not (MotorKind.Attack or MotorKind.Launch or MotorKind.Hover) || a.Timing is not { } timing || a.Start is null) return false;
         if (tick - a.StartAt > timing.DurationTicks + _tuning.AttackSlackTicks) return false;
-        if (motor == MotorKind.Attack) return true;
+        if (motor == MotorKind.Attack) return (timing.Motors & ActionMotors.Aerial) != 0 && airHangStarts <= _tuning.AirHangStarts;
         var state = motor == MotorKind.Launch ? ActionMotors.Launch : ActionMotors.Hover;
         return a.Kind == StartKind.Skill && (timing.Motors & state) != 0;
     }

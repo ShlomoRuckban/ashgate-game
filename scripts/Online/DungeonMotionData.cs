@@ -61,6 +61,9 @@ public partial class DungeonMotionData : Resource
     [Export(PropertyHint.Range, "0,600,1,suffix:ticks")] public int AirOnFloorTicks { get; set; } = Defaults.AirOnFloorTicks;
     [Export(PropertyHint.Range, "0,60,1,suffix:ticks")] public int FallSlackTicks { get; set; } = Defaults.FallSlackTicks;
     [Export(PropertyHint.Range, "0,600,1,suffix:ticks")] public int DodgeHitStopTicks { get; set; } = Defaults.DodgeHitStopTicks;
+    [Export(PropertyHint.Range, "0,10,0.01,suffix:m")] public float ClimbToleranceM { get; set; } = Defaults.ClimbToleranceM;
+    [Export(PropertyHint.Range, "0,10,0.01")] public float MaxFloorSlope { get; set; } = Defaults.MaxFloorSlope;
+    [Export(PropertyHint.Range, "0,100,1")] public int AirHangStarts { get; set; } = Defaults.AirHangStarts;
     [Export(PropertyHint.Range, "1,1000,0.1,suffix:m")] public float FloorProbeDepthM { get; set; } = Defaults.FloorProbeDepthM;
 
     public MotionTuning ToTuning() => new()
@@ -110,6 +113,9 @@ public partial class DungeonMotionData : Resource
         AirOnFloorTicks = AirOnFloorTicks,
         FallSlackTicks = FallSlackTicks,
         DodgeHitStopTicks = DodgeHitStopTicks,
+        ClimbToleranceM = ClimbToleranceM,
+        MaxFloorSlope = MaxFloorSlope,
+        AirHangStarts = AirHangStarts,
         FloorProbeDepthM = FloorProbeDepthM,
     };
 

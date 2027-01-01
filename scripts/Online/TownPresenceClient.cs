@@ -107,7 +107,7 @@ public partial class TownPresenceClient : Node
         var timed = motor.State is MotorState.Dodging or MotorState.Attacking;
         if (!_dungeon.ReportDue(timed)) return;
         if (!_dungeon.Started)
-            GD.Print($"{Tag} dungeon reports start after {_dungeon.Pongs} pongs{(_dungeon.SyncTimedOut ? " (no samples agreed in time: the shortest round trip's taken)" : "")}");
+            GD.Print($"{Tag} dungeon reports start after {_dungeon.Pongs} pongs{(_dungeon.SyncTimedOut ? " (no samples agreed in time: the lowest estimate's taken)" : "")}");
         var kind = ReportKinds.KindOf(motor.State, motor.Holstered, motor.IsRunning, motor.IsHovering);
         var report = _dungeon.Next(local, timed, Timeline.NewestTick is null ? null : Timeline.RenderTick,
             _tuning.InterpolationDelayTicks, pose, kind, motor.IsGuarding ? MotionFlags.Guarding : MotionFlags.None, ReportedInput.From(input.Frame), Starts(player));

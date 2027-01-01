@@ -30,10 +30,10 @@ public sealed class ReportBuilder
     /// A pong came back (<see cref="ServerTickEstimate.Pong"/>). The welcome's tick alone can be far behind after a scene load's
     /// hitch, and a pong that comes while the client's ticks still catch up on that hitch overstates the server's lead, which the
     /// own tick, never going back, would keep. So reports wait until the samples over at least <see cref="MotionTuning.SyncSpanTicks"/>
-    /// local ticks agree within <see cref="MotionTuning.SyncToleranceTicks"/>, and the estimate then takes the one of them with the
-    /// shortest round trip whole (a long round trip is the likeliest to be lopsided). If none agree within
-    /// <see cref="MotionTuning.SyncTimeoutTicks"/> local ticks of the first pong, it takes the shortest round trip's sample of those
-    /// kept and reports start anyway (<see cref="SyncTimedOut"/>).
+    /// local ticks agree within <see cref="MotionTuning.SyncToleranceTicks"/>, and the estimate then takes the lowest of them whole:
+    /// an estimate too high stays in the own tick (it only slows down to lose it), one too low is caught up at once. If none agree
+    /// within <see cref="MotionTuning.SyncTimeoutTicks"/> local ticks of the first pong, it takes the lowest of those kept and reports
+    /// start anyway (<see cref="SyncTimedOut"/>).
     /// </summary>
     public void Pong(long pingSentLocalTick, long replyTick, long localTick)
     {
@@ -60,7 +60,7 @@ public sealed class ReportBuilder
 
     private void Settle(List<SyncSample> agreeing)
     {
-        var best = agreeing.MinBy(s => s.RoundTrip);
+        var best = agreeing.OrderBy(s => s.Offset).ThenByDescending(s => s.Local).First();
         Synced = true;
         Clock.Settle(best.PingSent, best.Reply, best.Local);
         _samples.Clear();

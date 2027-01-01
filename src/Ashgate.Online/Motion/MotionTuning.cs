@@ -173,7 +173,7 @@ public sealed record MotionTuning
 
     /// <summary>
     /// Local ticks after the first pong when the client's reports start even though no samples agreed (a link whose round trip
-    /// swings too much), from the sample with the shortest round trip: the first report after a join then still comes within the
+    /// swings too much), from the lowest sample: the first report after a join then still comes within the
     /// clock bank on a supported link.
     /// </summary>
     public int SyncTimeoutTicks { get; init; } = 30;

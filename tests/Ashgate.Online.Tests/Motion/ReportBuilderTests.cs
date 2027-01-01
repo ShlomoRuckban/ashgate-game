@@ -192,7 +192,7 @@ public class ReportBuilderSyncTests
     }
 
     [Fact]
-    public void Of_the_samples_that_agree_the_one_with_the_shortest_round_trip_is_taken()
+    public void Of_the_samples_that_agree_a_lopsided_newest_one_isnt_taken()
     {
         // All within the tolerance of the newest; the first two are exact, the newest (a 4-tick round trip whose out leg took 3) is 2 over.
         var tuning = new MotionTuning();
@@ -207,7 +207,7 @@ public class ReportBuilderSyncTests
     }
 
     [Fact]
-    public void Samples_that_never_agree_start_the_reports_at_the_timeout_from_the_shortest_round_trip()
+    public void Samples_that_never_agree_start_the_reports_at_the_timeout_from_the_lowest_estimate()
     {
         // A link whose round trip swings between 2 ticks (exact samples) and 14 (a slow out leg: 4 over), so no run of samples agrees.
         var tuning = new MotionTuning();
@@ -225,5 +225,19 @@ public class ReportBuilderSyncTests
         Assert.InRange(local - tuning.SyncPingIntervalTicks - first, tuning.SyncTimeoutTicks, tuning.SyncTimeoutTicks + tuning.SyncPingIntervalTicks);
         // The 2-tick samples are exact.
         Assert.Equal(1300, b.Clock.TargetTick(300));
+    }
+
+    [Fact]
+    public void Of_the_samples_that_agree_the_lowest_estimate_is_taken_even_when_an_older_one_had_as_short_a_round_trip()
+    {
+        // As measured in a dungeon scenario under CPU load: every sample agrees, the oldest is the highest (52.5), the lowest 51.
+        // Taking 52.5 put the own tick ahead of the server and clamped its reports.
+        var b = new ReportBuilder(new MotionTuning(), 0);
+        b.Clock.Welcome(60, 20);
+        (long Sent, long Reply, long Local)[] pongs = [(35, 88, 36), (38, 90, 39), (41, 93, 42), (44, 97, 46), (47, 99, 48), (50, 103, 53), (53, 105, 55), (56, 108, 57)];
+        foreach (var (sent, reply, local) in pongs) b.Pong(sent, reply, local);
+        Assert.True(b.Synced);
+        Assert.False(b.SyncTimedOut);
+        Assert.Equal(57 + 51, b.Clock.TargetTick(57));
     }
 }

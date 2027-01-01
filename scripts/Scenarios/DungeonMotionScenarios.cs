@@ -29,7 +29,8 @@ internal static class BotReports
 
     /// <summary>
     /// A report numbered <paramref name="sequence"/> of <paramref name="pose"/> on the connection's own tick (moved by
-    /// <paramref name="ownShift"/>: a clock set ahead or running fast), with one input frame.
+    /// <paramref name="ownShift"/>: a clock set ahead or running fast), with one input frame; an <paramref name="attackId"/>
+    /// names a basic attack started on that tick by its frame data id.
     /// </summary>
     public static PlayerReportMessage Report(ClientConnection c, uint sequence, PresencePose pose, MotorKind motor = MotorKind.Walk, uint appliedForcedId = 0,
         bool dodgePress = false, bool dodgeStart = false, string? attackId = null, long ownShift = 0)
@@ -37,8 +38,9 @@ internal static class BotReports
         var own = OwnTick(c) + ownShift;
         var presses = dodgePress ? new[] { new ReportedPress(CommandKind.Dodge, Direction.Forward, 0) } : [];
         var frame = new ReportedInput(own, 0, 0, 0, HeldButtons.None, 0, new ValueList<ReportedPress>(presses));
-        var starts = dodgeStart ? new[] { new ReportedStart(own, StartKind.Dodge, "") }
-            : attackId is not null ? new[] { new ReportedStart(own, StartKind.Attack, attackId) } : [];
+        var starts = new List<ReportedStart>();
+        if (dodgeStart) starts.Add(new ReportedStart(own, StartKind.Dodge, ""));
+        if (attackId is not null) starts.Add(new ReportedStart(own, StartKind.Attack, attackId));
         return new PlayerReportMessage(sequence, own, Math.Max(own - 6, 0), appliedForcedId, pose, motor, MotionFlags.None,
             new ValueList<ReportedInput>([frame]), new ValueList<ReportedStart>(starts));
     }

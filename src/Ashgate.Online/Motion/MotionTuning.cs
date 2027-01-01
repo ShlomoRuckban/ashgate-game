@@ -52,6 +52,12 @@ public sealed record MotionTuning
     public int StallRecoveryTicks { get; init; } = 10;
 
     /// <summary>
+    /// The most own ticks a commitment may count past the judged ones (a server hitch bunches those): spent by every own tick the
+    /// server credits and refilled at <see cref="ClockRateLimit"/> per server tick, so forward-dated ticks can't end a commitment early.
+    /// </summary>
+    public int HitchCreditTicks { get; init; } = 10;
+
+    /// <summary>
     /// The most own ticks a player's first report after a forced state or getting back up is judged over (the town's first report has 30). The first
     /// report after a join is judged over the server ticks since the join, at least this and at most <see cref="ClockBankTicks"/>, at the
     /// sprint's cap or back-to-back dodges' speed, whichever is faster, with the teleport distance raised to what that allows.
@@ -130,12 +136,6 @@ public sealed record MotionTuning
 
     /// <summary>Ticks of rounding an attack's or skill's spacing and duration get, like <see cref="DodgeSlackTicks"/> for the dodge.</summary>
     public int AttackSlackTicks { get; init; } = 1;
-
-    /// <summary>
-    /// Metres an airborne span may rise above the last ground report, before the slack and the rise of its skills' data:
-    /// <c>MovementTuning.JumpHeight</c>.
-    /// </summary>
-    public float JumpRise { get; init; } = 1.3f;
 
     /// <summary>Server ticks a forced state waits for its acknowledgement before it is sent again: the view-lag cap plus 2.</summary>
     public int ForcedAckLimitTicks { get; init; } = 19;
@@ -227,6 +227,7 @@ public sealed record MotionTuning
             ClockRateLimit = Between(ClockRateLimit, 1, 2, d.ClockRateLimit, nameof(ClockRateLimit)),
             ClockBankTicks = Ticks(ClockBankTicks, 1, 600, d.ClockBankTicks, nameof(ClockBankTicks)),
             StallRecoveryTicks = Ticks(StallRecoveryTicks, 0, 600, d.StallRecoveryTicks, nameof(StallRecoveryTicks)),
+            HitchCreditTicks = Ticks(HitchCreditTicks, 0, 600, d.HitchCreditTicks, nameof(HitchCreditTicks)),
             FirstReportTicks = Ticks(FirstReportTicks, 1, 600, d.FirstReportTicks, nameof(FirstReportTicks)),
             WalkSpeedCap = Positive(WalkSpeedCap, d.WalkSpeedCap, nameof(WalkSpeedCap)),
             SprintSpeedCap = Positive(SprintSpeedCap, d.SprintSpeedCap, nameof(SprintSpeedCap)),
@@ -249,7 +250,6 @@ public sealed record MotionTuning
             DodgeSlackTicks = Ticks(DodgeSlackTicks, 0, 60, d.DodgeSlackTicks, nameof(DodgeSlackTicks)),
             MinAttackSpacingTicks = Ticks(MinAttackSpacingTicks, 1, 600, d.MinAttackSpacingTicks, nameof(MinAttackSpacingTicks)),
             AttackSlackTicks = Ticks(AttackSlackTicks, 0, 60, d.AttackSlackTicks, nameof(AttackSlackTicks)),
-            JumpRise = Positive(JumpRise, d.JumpRise, nameof(JumpRise)),
             ForcedAckLimitTicks = Ticks(ForcedAckLimitTicks, 1, 600, d.ForcedAckLimitTicks, nameof(ForcedAckLimitTicks)),
             ForcedResendCap = Ticks(ForcedResendCap, 0, 100, d.ForcedResendCap, nameof(ForcedResendCap)),
             MinOneWayDelayTicks = Ticks(MinOneWayDelayTicks, 0, 60, d.MinOneWayDelayTicks, nameof(MinOneWayDelayTicks)),

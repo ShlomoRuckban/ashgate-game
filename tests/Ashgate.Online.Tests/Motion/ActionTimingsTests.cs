@@ -28,7 +28,7 @@ public class ActionTimingsTests
     public void A_chain_step_is_spaced_by_its_chain_window_and_lasts_its_length_plus_its_hit_stop()
     {
         var t = ActionTimings.Of(Attack("L1"), Movement, hitStopAllowanceTicks: 0);
-        Assert.Equal(new ActionTiming(9, 24 + 4, 0.3f), t);
+        Assert.Equal(new ActionTiming(9, 24 + 4, 0.3f, CommitTicks: 9), t);
     }
 
     [Fact]
@@ -44,7 +44,7 @@ public class ActionTimingsTests
     {
         var slam = Attack("Slam", startup: 4, active: 60, recovery: 18) with { ChainWindow = TickWindow.None, CancelWindow = TickWindow.None, HitStopTicks = 6 };
         var all = ActionTimings.Build([Attack("A1")], slam, [], Movement, hitStopAllowanceTicks: 0);
-        Assert.Equal(new ActionTiming(1 + 18, 82 + 6, 0.3f), all["Slam"]);
+        Assert.Equal(new ActionTiming(1 + 18, 82 + 6, 0.3f, CommitTicks: 1 + 18), all["Slam"]);
         Assert.Equal(9, all["A1"].SpacingTicks);
     }
 

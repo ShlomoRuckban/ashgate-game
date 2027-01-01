@@ -25,7 +25,7 @@ public partial class DungeonMotionData : Resource
     [Export(PropertyHint.Range, "0,100,0.01")] public float ClockRateLimit { get; set; } = Defaults.ClockRateLimit;
     [Export(PropertyHint.Range, "0,6000,1,suffix:ticks")] public int ClockBankTicks { get; set; } = Defaults.ClockBankTicks;
     [Export(PropertyHint.Range, "0,6000,1,suffix:ticks")] public int StallRecoveryTicks { get; set; } = Defaults.StallRecoveryTicks;
-    [Export(PropertyHint.Range, "0,6000,1,suffix:ticks")] public int HitchCreditTicks { get; set; } = Defaults.HitchCreditTicks;
+    [Export(PropertyHint.Range, "1,600,1,suffix:ticks")] public int ServerCatchUpTicks { get; set; } = Defaults.ServerCatchUpTicks;
     [Export(PropertyHint.Range, "0,6000,1,suffix:ticks")] public int FirstReportTicks { get; set; } = Defaults.FirstReportTicks;
     [Export(PropertyHint.Range, "0,100,0.01")] public float WalkSpeedCap { get; set; } = Defaults.WalkSpeedCap;
     [Export(PropertyHint.Range, "0,100,0.01")] public float SprintSpeedCap { get; set; } = Defaults.SprintSpeedCap;
@@ -71,7 +71,7 @@ public partial class DungeonMotionData : Resource
         ClockRateLimit = ClockRateLimit,
         ClockBankTicks = ClockBankTicks,
         StallRecoveryTicks = StallRecoveryTicks,
-        HitchCreditTicks = HitchCreditTicks,
+        ServerCatchUpTicks = ServerCatchUpTicks,
         FirstReportTicks = FirstReportTicks,
         WalkSpeedCap = WalkSpeedCap,
         SprintSpeedCap = SprintSpeedCap,

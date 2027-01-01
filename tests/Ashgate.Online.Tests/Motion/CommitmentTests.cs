@@ -196,8 +196,8 @@ public class CommitmentTests
         Assert.Equal(MotionOutcome.Taken, honest.Step(0.74f, MotorKind.Walk, ticks: 3, serverTicks: 1).Outcome);
     }
     // An honest client: an attack at T (commitment 22, length 31), then a dodge at T + dodgeAt or a walk at T + 31; a server hitch
-    // covers the last `hitch` ticks before it, so those reports are handled together on one server tick (as in DungeonMotionTests'
-    // hitch test); `delay` ticks of one-way delay. Returns the first limit broken.
+    // covers the last `hitch` ticks before it, so those reports are handled together on one server tick, which runs as many ticks late as
+    // they span (as in DungeonMotionTests' hitch test); `delay` ticks of one-way delay. Returns the first limit broken.
     private MotionLimit Hitched(int delay, int hitch, int leaveAt, bool dodge)
     {
         var motion = Motion(id => id == "a" ? new ActionTiming(31, 31, 0, CommitTicks: dodge ? 22 : 31) : null);
@@ -213,6 +213,7 @@ public class CommitmentTests
             held.Add(bot.Build(0, MotorKind.Attack, serverTicks: 0, presses: dodge && i == leaveAt - 1 ? [CommandKind.Dodge] : null));
         held.Add(dodge ? bot.Build(0.3f, MotorKind.Dodge, serverTicks: 0, start: StartKind.Dodge) : bot.Build(0.1f, MotorKind.Walk, serverTicks: 0));
         bot.Server += 1;
+        bot.ServerLate(held.Count - 1);
         foreach (var r in held)
             if (bot.Send(r).Broken is not MotionLimit.None and var broken) return broken;
         return MotionLimit.None;

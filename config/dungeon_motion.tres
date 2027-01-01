@@ -13,6 +13,7 @@ ClockSlewIntervalTicks = 4
 ClockRateLimit = 1.05
 ClockBankTicks = 60
 StallRecoveryTicks = 10
+ServerCatchUpTicks = 120
 FirstReportTicks = 30
 WalkSpeedCap = 6.0
 SprintSpeedCap = 12.0

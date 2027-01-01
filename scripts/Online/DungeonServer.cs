@@ -81,6 +81,7 @@ public partial class DungeonServer : Node
     private ForcedCloses? _forced;
     private readonly List<int> _dropped = [];
     private long _tick;
+    private HitchMeter? _hitches;
     private long? _closeTick;
     private long? _doneTick;
     private bool _linked;
@@ -201,6 +202,9 @@ public partial class DungeonServer : Node
             [.. SkillCatalog.Current.Skills, .. RunedSkills()], movement, aerial: attacks.Air);
         _motion = new DungeonMotion(motionTuning, dodge, id => actions.TryGetValue(id, out var timing) ? timing : null, line => GD.Print($"{Tag} {line}"),
             movement: movement);
+        // A hitch up to this long is caught up back to back, so the server's tick keeps to real time as its clients' own ticks do.
+        Engine.MaxPhysicsStepsPerFrame = motionTuning.ServerCatchUpTicks;
+        _hitches = new HitchMeter(Engine.MaxPhysicsStepsPerFrame, Engine.PhysicsTicksPerSecond);
         GD.Print($"{Tag} movement limits: view-lag cap {motionTuning.ViewLagCapTicks} ticks, {actions.Count} actions' frame data");
         GD.Print($"{Tag} scene {DungeonRun.DungeonScene}: {_scene!.Rooms.Count} rooms, quiet; players spawn at ({spawn.X:0.##}, {spawn.Y:0.##}, {spawn.Z:0.##}); "
             + $"snapshots every {tuning.SnapshotIntervalTicks} ticks");
@@ -225,7 +229,136 @@ public partial class DungeonServer : Node
         return null;
     }
 
+    /// <summary>
+    /// Hitches so far (ticks run 2 or more late, with the catch-up after), the most ticks one ran late, the ticks the engine dropped,
+    /// and the first tick of the last hitch (-1 before any).
+    /// </summary>
+    public (long Count, int MostBehind, long Lost, long LastTick) Hitches => (_hitchCount, _mostBehind, _hitches?.LostTotal ?? 0, _lastHitchStart);
+
+    // A tick late by one is the engine's jitter, not a hitch.
+    private const int HitchTicks = 2;
+    private long _hitchCount;
+    private int _mostBehind;
+    private long? _lastHitchTick;
+    private long _lastHitchStart = -1;
+
+    // One hitch is its first late tick and the catch-up ticks after it: one line, and one for ticks dropped.
+    private void NoteHitch(ServerLag lag)
+    {
+        _mostBehind = Math.Max(_mostBehind, lag.BehindTicks + lag.LostTicks);
+        var fresh = _lastHitchTick is not { } last || _tick - last > 1;
+        _lastHitchTick = _tick;
+        if (!fresh && lag.LostTicks == 0) return;
+        if (fresh)
+        {
+            _hitchCount++;
+            _lastHitchStart = _tick;
+        }
+        GD.Print($"{Tag} hitch: tick {_tick} ran {lag.BehindTicks} ticks late{(lag.LostTicks > 0 ? $", {lag.LostTicks} ticks dropped" : "")}");
+    }
+
 #if DEBUG
+    /// <summary>What sets off a test hitch (the <c>hitch_on</c> routine).</summary>
+    public enum HitchTrigger { DodgePress, DodgeStart, AttackStart }
+
+    private int _hitchTicksForTest;
+    private long? _hitchAtForTest;
+    private (long PlayerId, HitchTrigger On, int Left, int Delay, int Ticks)? _hitchOnForTest;
+
+    /// <summary>Test only (the <c>hitch</c> routine): at the start of the next tick the main loop stalls for <paramref name="ticks"/> ticks of real time.</summary>
+    public void HitchForTest(int ticks)
+    {
+        _hitchTicksForTest = ticks;
+        _hitchAtForTest = _tick + 1;
+    }
+
+    /// <summary>
+    /// Test only (the <c>hitch_on</c> routine): once the <paramref name="nth"/> press or start of <paramref name="on"/> in player
+    /// <paramref name="playerId"/>'s taken reports is seen, the main loop stalls for <paramref name="ticks"/> ticks, <paramref name="delay"/> ticks later.
+    /// </summary>
+    public void HitchOnForTest(long playerId, HitchTrigger on, int nth, int delay, int ticks) => _hitchOnForTest = (playerId, on, Math.Max(nth, 1), delay, ticks);
+
+    private void StepHitchForTest()
+    {
+        if (_playerData is not null) CountDodgeFramesForTest();
+        if (_hitchAtForTest is not { } at || _tick < at) return;
+        _hitchAtForTest = null;
+        GD.Print($"{Tag} hitching now (test): {_hitchTicksForTest} ticks");
+        System.Threading.Thread.Sleep(_hitchTicksForTest * 1000 / Engine.PhysicsTicksPerSecond);
+    }
+
+    private readonly List<(long PlayerId, int Index, long DueTick)> _dodgesDueForTest = [];
+    private readonly Dictionary<long, List<(StartKind Kind, long Start, bool Refused, int Frames)>> _startsForTest = [];
+
+    /// <summary>
+    /// Test only (the <c>starts</c> routine): the player's last starts judged, oldest first: kind, clamped own tick, refused, and for a
+    /// dodge the invulnerable ticks its history holds (those whose report, or the nearest one after, belongs to it), counted once its
+    /// window passed (-1 until then and for other kinds).
+    /// </summary>
+    public IReadOnlyList<(StartKind Kind, long Start, bool Refused, int Frames)> StartsForTest(long playerId) =>
+        _startsForTest.TryGetValue(playerId, out var list) ? list : [];
+
+    private void NoteStartsForTest(long playerId, MotionResult result)
+    {
+        if (!_startsForTest.TryGetValue(playerId, out var list)) _startsForTest[playerId] = list = [];
+        foreach (var (start, refused) in result.Starts.Select(s => (s, false)).Concat(result.RefusedStarts.Select(s => (s, true))).OrderBy(x => x.Item1.OwnTick))
+        {
+            list.Add((start.Kind, start.OwnTick, refused, -1));
+            if (start.Kind == StartKind.Dodge) _dodgesDueForTest.Add((playerId, list.Count - 1, _tick + _playerData!.Value.Dodge.TotalTicks));
+        }
+        // Kept short; an index still due is dropped with it.
+        while (list.Count > 16)
+        {
+            list.RemoveAt(0);
+            for (var i = _dodgesDueForTest.Count - 1; i >= 0; i--)
+            {
+                var d = _dodgesDueForTest[i];
+                if (d.PlayerId != playerId) continue;
+                if (d.Index == 0) _dodgesDueForTest.RemoveAt(i);
+                else _dodgesDueForTest[i] = d with { Index = d.Index - 1 };
+            }
+        }
+    }
+
+    private void CountDodgeFramesForTest()
+    {
+        var dodge = _playerData!.Value.Dodge;
+        for (var i = _dodgesDueForTest.Count - 1; i >= 0; i--)
+        {
+            var d = _dodgesDueForTest[i];
+            if (d.DueTick > _tick) continue;
+            _dodgesDueForTest.RemoveAt(i);
+            var list = _startsForTest[d.PlayerId];
+            var s = list[d.Index];
+            var frames = 0;
+            if (!s.Refused && _motion?.HistoryOf(d.PlayerId) is { } history)
+                for (var t = s.Start + dodge.StartupTicks; t < s.Start + dodge.StartupTicks + dodge.InvulnerableTicks; t++)
+                    if (history.At(t)?.DodgeStartTick == s.Start) frames++;
+            list[d.Index] = s with { Frames = frames };
+        }
+    }
+
+    private void ArmHitchForTest(long playerId, MotionResult result)
+    {
+        NoteStartsForTest(playerId, result);
+        if (_hitchOnForTest is not { } arm || arm.PlayerId != playerId || result.Outcome != MotionOutcome.Taken) return;
+        var seen = arm.On switch
+        {
+            HitchTrigger.DodgePress => result.Frames.Sum(f => f.Presses.Count(p => p.Kind == Ashgate.Combat.Input.CommandKind.Dodge)),
+            HitchTrigger.DodgeStart => result.Starts.Count(s => s.Kind == StartKind.Dodge),
+            _ => result.Starts.Count(s => s.Kind == StartKind.Attack),
+        };
+        if (seen == 0) return;
+        if (arm.Left > seen)
+        {
+            _hitchOnForTest = arm with { Left = arm.Left - seen };
+            return;
+        }
+        _hitchOnForTest = null;
+        _hitchTicksForTest = arm.Ticks;
+        _hitchAtForTest = _tick + Math.Max(arm.Delay, 1);
+    }
+
     /// <summary>Test only (the <c>hang</c> routine): from the next tick the main loop blocks for good, as a stuck process's does.</summary>
     public bool HangForTest { get; set; }
 
@@ -246,6 +379,16 @@ public partial class DungeonServer : Node
         }
 #endif
         _tick++;
+#if DEBUG
+        StepHitchForTest();
+#endif
+        // Real time, not ticks: how late this tick runs is what a hitch credit measures (the dungeon process runs at real time).
+        if (_hitches is not null && _motion is not null)
+        {
+            var lag = _hitches.Tick(_tick, (long)Time.GetTicksUsec());
+            _motion.ServerClock(_tick, lag.BehindTicks, lag.LostTicks);
+            if (lag.BehindTicks >= HitchTicks || lag.LostTicks > 0) NoteHitch(lag);
+        }
         _link.Poll(OnLinkConnected, OnLinkPacket, OnLinkClosed);
         // A closed link can end the process (Exit closed the peer); polling a closed peer logs an engine error.
         if (_exited) return;
@@ -765,6 +908,9 @@ public partial class DungeonServer : Node
             return;
         }
         var result = _motion!.Report(player.PlayerId, report, _tick);
+#if DEBUG
+        ArmHitchForTest(player.PlayerId, result);
+#endif
         switch (result.Outcome)
         {
             case MotionOutcome.NotHere:

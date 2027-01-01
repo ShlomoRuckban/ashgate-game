@@ -39,10 +39,10 @@ public sealed record MotionTuning
     /// <summary>
     /// The most own ticks a player can have banked, spent by its own ticks as sent: a report may move its own tick this far at once
     /// (reports held back by a stall arrive together), and a client clock running fast drains the bank by its excess until a report
-    /// breaks the limit. It is the longest supported stall or server hitch: a client stall longer than about this breaks
-    /// <see cref="MotionLimit.OwnTickRate"/> once. An own tick more than this plus <see cref="OwnTickToleranceTicks"/> ahead of the
-    /// server (a clock set ahead, or a longer server hitch) breaks <see cref="MotionLimit.OwnTickLead"/> on every report until the
-    /// client's clock slews back, one tick per <see cref="ClockSlewIntervalTicks"/>.
+    /// breaks the limit. It is the longest supported client stall: one longer than about this breaks <see cref="MotionLimit.OwnTickRate"/>
+    /// once. It refills with the server's ticks and the ticks the server runs late (<see cref="DungeonMotion.ServerClock"/>), so a server
+    /// hitch spends none of it. An own tick more than this plus <see cref="OwnTickToleranceTicks"/> ahead of the server and its late
+    /// ticks (a clock set ahead) breaks <see cref="MotionLimit.OwnTickLead"/>.
     /// </summary>
     public int ClockBankTicks { get; init; } = 60;
 
@@ -53,10 +53,10 @@ public sealed record MotionTuning
     public int StallRecoveryTicks { get; init; } = 10;
 
     /// <summary>
-    /// The most own ticks a commitment may count past the judged ones (a server hitch bunches those): spent by every own tick the
-    /// server credits and refilled at <see cref="ClockRateLimit"/> per server tick, so forward-dated ticks can't end a commitment early.
+    /// The most ticks the dungeon runs back to back after a hitch (the engine's physics steps per frame): a hitch up to this long is
+    /// caught up, and the time past it is dropped, those ticks counted as lost (<see cref="HitchMeter"/>).
     /// </summary>
-    public int HitchCreditTicks { get; init; } = 10;
+    public int ServerCatchUpTicks { get; init; } = 120;
 
     /// <summary>
     /// The most own ticks a player's first report after a forced state or getting back up is judged over (the town's first report has 30). The first
@@ -228,7 +228,7 @@ public sealed record MotionTuning
             ClockRateLimit = Between(ClockRateLimit, 1, 2, d.ClockRateLimit, nameof(ClockRateLimit)),
             ClockBankTicks = Ticks(ClockBankTicks, 1, 600, d.ClockBankTicks, nameof(ClockBankTicks)),
             StallRecoveryTicks = Ticks(StallRecoveryTicks, 0, 600, d.StallRecoveryTicks, nameof(StallRecoveryTicks)),
-            HitchCreditTicks = Ticks(HitchCreditTicks, 0, 600, d.HitchCreditTicks, nameof(HitchCreditTicks)),
+            ServerCatchUpTicks = Ticks(ServerCatchUpTicks, 1, 600, d.ServerCatchUpTicks, nameof(ServerCatchUpTicks)),
             FirstReportTicks = Ticks(FirstReportTicks, 1, 600, d.FirstReportTicks, nameof(FirstReportTicks)),
             WalkSpeedCap = Positive(WalkSpeedCap, d.WalkSpeedCap, nameof(WalkSpeedCap)),
             SprintSpeedCap = Positive(SprintSpeedCap, d.SprintSpeedCap, nameof(SprintSpeedCap)),

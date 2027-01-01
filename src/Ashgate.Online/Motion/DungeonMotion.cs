@@ -50,7 +50,8 @@ public enum MotionLimit
 
     /// <summary>
     /// Its own tick, as sent, is further ahead of the server's than <see cref="MotionTuning.ClockBankTicks"/> plus
-    /// <see cref="MotionTuning.OwnTickToleranceTicks"/>: a clock that stays ahead, which the clamp alone would only count.
+    /// <see cref="MotionTuning.OwnTickToleranceTicks"/> and the hitch credit (<see cref="DungeonMotion.ServerClock"/>): a clock that
+    /// stays ahead, which the clamp alone would only count.
     /// </summary>
     OwnTickLead,
 
@@ -167,7 +168,7 @@ public sealed record HitstunResult(IReadOnlyList<TakenStart> RolledBack, ForcedS
 /// start) and the attack spacing; a report that breaks one isn't taken, and the owner is moved back to the server's pose with a
 /// forced state and a log line. Every tick a report carries (its own, its frames', its starts') is judged and kept after the
 /// clamp, so it is never after the server's; the gaps between ticks (own-tick rate, start spacing) are judged at ticks that may lead by
-/// the clock's tolerance and reach back by a stall's credit. A limit break's forced state keeps the start spacing.
+/// the clock's tolerance and the server's hitch credit (<see cref="ServerClock"/>) and reach back by a stall's credit. A limit break's forced state keeps the start spacing.
 /// Accepted reports go into the player's <see cref="ReportHistory"/>.
 /// <para>
 /// <b>Hitstun</b> (plan M8.6e): while the server holds a player in a hit reaction from own tick T (<see cref="Hitstun"/>), starts and
@@ -193,12 +194,12 @@ public sealed class DungeonMotion
     {
         public long? DodgeStart;
 
-        /// <summary>The dodge's and the action's start ticks as gaps are judged (<see cref="DungeonMotion.Judged"/>): their length and duration count from these.</summary>
+        /// <summary>
+        /// The dodge's start tick as gaps are judged (<see cref="DungeonMotion.Judged"/>) and the action's, never before the last report
+        /// taken: the dodge's length and the action's duration and commitment count from these.
+        /// </summary>
         public long DodgeAt;
         public long StartAt;
-
-        /// <summary>The action's start in the own ticks the server credited (<see cref="Player.Credited"/>), or null when none were to count from.</summary>
-        public long? StartCredited;
 
         /// <summary>The running dodge's start was refused (inside a carried spacing): it moves as a dodge but has no i-frames.</summary>
         public bool DodgeRefused;
@@ -250,13 +251,6 @@ public sealed class DungeonMotion
         /// <summary>The newest own tick as sent of the reports taken since <see cref="LastOwnTick"/> was set.</summary>
         public long LastSentOwnTick { get; set; }
 
-        /// <summary>
-        /// Own ticks the taken reports were judged over, in all, as far as <see cref="CreditBank"/> allowed: a commitment counts them,
-        /// since a server hitch bunches judged ticks at the clock's lead while these follow the ticks as sent.
-        /// </summary>
-        public long Credited { get; set; }
-        public double CreditBank { get; set; } = tuning.HitchCreditTicks;
-
         /// <summary>The own tick, as sent, of the last report allowed to repeat an own tick over one tick.</summary>
         public long? LastRepeatTick { get; set; }
 
@@ -278,6 +272,8 @@ public sealed class DungeonMotion
 
         /// <summary>The server tick of its join, until the first report after it is judged.</summary>
         public long? JoinedAt { get; set; }
+
+        /// <summary>The server's tick plus its late ticks (<see cref="DungeonMotion.ElapsedTick"/>) when the last report was taken or it joined: the banks refill from it.</summary>
         public long LastServerTick { get; set; }
         public double ClockBank { get; set; }
         public float SlackBank { get; set; }
@@ -369,6 +365,10 @@ public sealed class DungeonMotion
     private readonly Func<string, ActionTiming?> _actions;
     private readonly Func<long, JudgedStart, IReadOnlyList<JudgedStart>, bool>? _canStartSkill;
     private readonly Action<string> _log;
+    private int _behind;
+    private long _lostTotal;
+    private double _lostLead;
+    private long? _clockTick;
 
     /// <param name="actions">
     /// The frame data of an attack or skill id; null for an id it doesn't know (spaced by <see cref="MotionTuning.MinAttackSpacingTicks"/>,
@@ -392,6 +392,30 @@ public sealed class DungeonMotion
     }
 
     public MotionTuning Tuning => _tuning;
+
+    /// <summary>
+    /// The server's hitch on <paramref name="serverTick"/>, before its reports are taken (<see cref="HitchMeter"/>): the ticks it runs
+    /// late and will catch up back to back, and the ticks lost this tick. An honest client's own tick runs on in real time through a
+    /// hitch, so its reports may lead the server's tick by these (the hitch credit): gaps between ticks are judged as sent within it,
+    /// the banks refill by it, and the lead and clamp counts leave it out. Lost ticks stay in the credit while an honest clock slews
+    /// back to the server's, one tick per <see cref="MotionTuning.ClockSlewIntervalTicks"/>. Called once per server tick; unset, the server runs on time.
+    /// </summary>
+    public void ServerClock(long serverTick, int behindTicks, int lostTicks)
+    {
+        if (_clockTick is { } last && serverTick > last)
+            _lostLead = Math.Max(_lostLead - (serverTick - last) / (double)_tuning.ClockSlewIntervalTicks, 0);
+        _clockTick = Math.Max(serverTick, _clockTick ?? serverTick);
+        _behind = Math.Max(behindTicks, 0);
+        var lost = Math.Max(lostTicks, 0);
+        _lostTotal += lost;
+        _lostLead = Math.Min(_lostLead + lost, _tuning.ServerCatchUpTicks + _tuning.ClockBankTicks);
+    }
+
+    /// <summary>The hitch credit now (<see cref="ServerClock"/>): own ticks an honest report may lead the server's tick by, past the clock's tolerance.</summary>
+    public int HitchCredit => _behind + (int)Math.Ceiling(_lostLead);
+
+    /// <summary>The server's tick with the ticks it runs late and lost added: the time its banks refill over.</summary>
+    private long ElapsedTick(long serverTick) => serverTick + _behind + _lostTotal;
 
     /// <summary>Reports refused for naming a forced-state id never sent, all players.</summary>
     public long RefusedReports { get; private set; }
@@ -523,7 +547,7 @@ public sealed class DungeonMotion
         p.LastSequence = 0;
         p.LastOwnTick = null;
         p.JudgeFromServerTick = null;
-        p.LastServerTick = serverTick;
+        p.LastServerTick = ElapsedTick(serverTick);
         p.JoinedAt = serverTick;
         p.LastFrameTick = long.MinValue;
         p.LastStartTick.Clear();
@@ -628,8 +652,8 @@ public sealed class DungeonMotion
 
         var own = TickClamp.Clamp(report.OwnTick, serverTick, _tuning.ViewLagCapTicks);
         var view = TickClamp.Clamp(report.ViewTick, serverTick, _tuning.ViewLagCapTicks);
-        // A lead within the clock's tolerance is an honest estimate: clamped, but not counted.
-        var ownCounted = own.Clamped && !(report.OwnTick > serverTick && report.OwnTick - serverTick <= _tuning.OwnTickToleranceTicks);
+        // A lead within the clock's tolerance and the hitch credit is an honest estimate: clamped, but not counted.
+        var ownCounted = own.Clamped && !(report.OwnTick > serverTick && report.OwnTick - serverTick <= _tuning.OwnTickToleranceTicks + HitchCredit);
         CountClamps(p, ownCounted, view.Clamped, report, serverTick);
         var tick = own.Tick;
         if (applied == AppliedIdCheck.Acknowledges)
@@ -686,8 +710,10 @@ public sealed class DungeonMotion
             var start = sent with { OwnTick = Clamp(sent.OwnTick, serverTick) };
             if (p.Forced.Refuses(start.OwnTick)) { refusedStarts.Add(start); continue; }
             var at = Judged(sent.OwnTick, serverTick, credit);
-            // A start stamped before the last report taken would shorten its cooldown by that much: it counts from that report.
+            // A start stamped before the last report taken would shorten its cooldown, spacing and commitment by that much: they count from that report.
             var gap = p.LastOwnTick is { } lastTaken ? Math.Max(at, lastTaken) : at;
+            // I-frames count from the clamped tick, so starts judged apart by a stall's credit mustn't clamp closer; at the top they may lead by the hitch credit.
+            var framesAt = Math.Clamp(sent.OwnTick, serverTick - _tuning.ViewLagCapTicks, serverTick + _tuning.OwnTickToleranceTicks + HitchCredit);
             var inDodge = space.Dodge is { } dodgeAt && at - dodgeAt < _dodge.TotalTicks - _tuning.DodgeSlackTicks;
             if (start.Kind == StartKind.Dodge)
             {
@@ -698,7 +724,7 @@ public sealed class DungeonMotion
                     if (p.Forced.Overlaps(start.OwnTick - _dodge.BufferTicks - _tuning.DodgeSlackTicks, start.OwnTick)) refused = true;
                     else broken = MotionLimit.DodgeWithoutPress;
                 }
-                else if (CommittedAt(act, at, CreditedAt(p, sent.OwnTick, serverTick)) is { } c)
+                else if (CommittedAt(act, gap) is { } c)
                 {
                     broken = MotionLimit.Committed;
                     commitBreak = c;
@@ -706,8 +732,8 @@ public sealed class DungeonMotion
                 else if (inDodge && space.DodgeCarried) refused = true;
                 else if (inDodge) broken = MotionLimit.DodgeTooSoon;
                 // Starts the stall credit judged apart can clamp closer: the later one gets no i-frames, as a refused start.
-                else if (space.DodgeFrames is { } framesFrom && start.OwnTick - framesFrom < _dodge.TotalTicks - _tuning.DodgeSlackTicks) refused = true;
-                if (!refused) space.DodgeFrames = start.OwnTick;
+                else if (space.DodgeFrames is { } framesFrom && framesAt - framesFrom < _dodge.TotalTicks - _tuning.DodgeSlackTicks) refused = true;
+                if (!refused) space.DodgeFrames = framesAt;
                 // A refused start's motion still plays on the client (the forced state is already applied), so it keeps its movement.
                 act.DodgeStart = start.OwnTick;
                 act.DodgeAt = at;
@@ -715,7 +741,7 @@ public sealed class DungeonMotion
                 act.DodgeBudget = _dodge.Distance * _tuning.SpeedSlack;
                 act.DodgeY = p.Pose.Y;
                 // Even refused, it is the spacing a next start is held to, so starts inside it can't refresh the budget.
-                space.Dodge = at;
+                space.Dodge = gap;
                 space.DodgeCarried = false;
                 if (refused) { refusedStarts.Add(start); continue; }
             }
@@ -733,15 +759,14 @@ public sealed class DungeonMotion
                 var outOfDodge = inDodge && !space.DodgeCarried && !(start.Kind == StartKind.Skill && timing is { MovementSkill: true });
                 if (outOfDodge || (tooSoon && !space.ActionCarried)) broken = MotionLimit.AttackTooSoon;
                 act.Start = start.OwnTick;
-                act.StartAt = at;
-                act.StartCredited = CreditedAt(p, sent.OwnTick, serverTick);
+                act.StartAt = gap;
                 act.Kind = start.Kind;
                 act.Timing = timing;
                 act.Budget = Metres(timing?.Distance) * _tuning.SpeedSlack;
                 act.RunArmed = start.Kind == StartKind.Skill && timing is { } t && (t.Motors & ActionMotors.ChargeRun) != 0;
                 act.RunSeen = false;
                 startRise += Metres(timing?.Rise) * _tuning.SpeedSlack;
-                space.Action = at;
+                space.Action = gap;
                 space.ActionSpacing = timing?.SpacingTicks ?? _tuning.MinAttackSpacingTicks;
                 space.ActionCarried = false;
                 if (broken == MotionLimit.None && tooSoon) { refusedStarts.Add(start); continue; }
@@ -758,9 +783,9 @@ public sealed class DungeonMotion
         foreach (var sent in report.Starts)
             if (!p.LastStartTick.TryGetValue(sent.Kind, out var last) || sent.OwnTick > last) p.LastStartTick[sent.Kind] = sent.OwnTick;
 
-        // Own ticks the move is judged over, at most what the bank of server time allows. Ticks the clamp merged that differ as
-        // sent are judged by their gap as sent. The bank is spent by the own tick's move as sent, which an honest clock keeps to
-        // server time however the server's ticks bunch (a hitch) or the clamp moves the judged ones. An own tick repeated as sent
+        // Own ticks the move is judged over, at most what the bank of server time allows. Ticks the clamp merged are judged as one
+        // (a server hitch's reports lead within the hitch credit, so they aren't merged). The bank is spent by the own tick's move as
+        // sent, which an honest clock keeps to the server's time and its late ticks. An own tick repeated as sent
         // gets 1 at most once per slew interval of own ticks (the client's slew hold), else none. A join's first report gets the
         // server ticks since the join (within the fixed span and the bank); the acknowledging report the ticks since the forced state went out.
         var judgeTick = Judged(report.OwnTick, serverTick, credit);
@@ -781,7 +806,7 @@ public sealed class DungeonMotion
                 repeatRefused = !allowed;
                 if (allowed) repeatAt = report.OwnTick;
             }
-            if (judged <= 0) judged = spent;
+            if (judged <= 0) judged = Math.Min(spent, 1);
             if (spent > bank && broken == MotionLimit.None) broken = MotionLimit.OwnTickRate;
             ticks = (int)Math.Min(judged, Math.Floor(bank));
             bank = Math.Max(bank - spent, 0);
@@ -804,14 +829,10 @@ public sealed class DungeonMotion
             p.JoinedAt = null;
         }
         // A lead the bank couldn't have paid for (a first report set ahead, or a clock that ran fast and stays ahead).
-        var lead = report.OwnTick - serverTick;
+        var lead = report.OwnTick - serverTick - HitchCredit;
         if (broken == MotionLimit.None && lead > _tuning.ClockBankTicks + _tuning.OwnTickToleranceTicks) broken = MotionLimit.OwnTickLead;
-        // The join's and a forced state's first reports are judged over server ticks already, so they spend none of it.
-        var creditBank = CreditRefill(p, serverTick);
-        var creditTicks = p.LastOwnTick is null ? ticks : (int)Math.Min(ticks, Math.Floor(creditBank));
-        if (p.LastOwnTick is not null) creditBank -= creditTicks;
         var slackBank = p.LastOwnTick is null ? _tuning.SlackDistance
-            : Math.Min(p.SlackBank + Math.Max(serverTick - p.LastServerTick, 0) * _tuning.SlackDistance / MotionRules.TicksPerSecond, _tuning.SlackDistance);
+            : Math.Min(p.SlackBank + Math.Max(ElapsedTick(serverTick) - p.LastServerTick, 0) * _tuning.SlackDistance / MotionRules.TicksPerSecond, _tuning.SlackDistance);
 
         // The fall's ticks are judged ticks, as the span's are (a clamped tick would give a client ahead of the server extra falling speed).
         var from = p.LastOwnTick ?? judgeTick - ticks;
@@ -850,7 +871,7 @@ public sealed class DungeonMotion
             if (broken == MotionLimit.None && !grounded && report.Pose.Y - p.BaseY > riseBudget + _tuning.SlackDistance) broken = MotionLimit.Rise;
             // A hit reaction (knockback, other), a new start or an action state of its own may end an action early; nothing else may.
             if (broken == MotionLimit.None && report.Motor is MotorKind.Walk or MotorKind.Sprint or MotorKind.Air or MotorKind.Dodge
-                && CommittedAt(act, judgeTick, p.LastOwnTick is null ? null : p.Credited + creditTicks) is { } c)
+                && CommittedAt(act, judgeTick) is { } c)
             {
                 broken = MotionLimit.Committed;
                 commitBreak = c;
@@ -901,11 +922,9 @@ public sealed class DungeonMotion
         p.Pose = report.Pose;
         p.Motor = report.Motor;
         p.LastSentOwnTick = p.LastOwnTick is null ? report.OwnTick : Math.Max(report.OwnTick, p.LastSentOwnTick);
-        p.Credited += creditTicks;
-        p.CreditBank = creditBank;
         p.LastOwnTick = Math.Max(judgeTick, p.LastOwnTick ?? long.MinValue);
         p.JudgeFromServerTick = null;
-        p.LastServerTick = serverTick;
+        p.LastServerTick = ElapsedTick(serverTick);
         p.ClockBank = bank;
         p.SlackBank = slackBank - move.SlackUsed;
         if (!own.Clamped)
@@ -1058,12 +1077,12 @@ public sealed class DungeonMotion
     }
 
     /// <summary>
-    /// A tick as the gaps between ticks (own-tick rate, start spacing) are judged: as sent, at most the clock's tolerance ahead of the
-    /// server and the view-lag cap plus a stall's credit behind. Starts and reports held back together keep their gaps, while far-past
-    /// or far-ahead claims still bunch at the ends.
+    /// A tick as the gaps between ticks (own-tick rate, start spacing, dodge length, action duration and commitment) are judged: as sent,
+    /// at most the clock's tolerance plus the hitch credit ahead of the server and the view-lag cap plus a stall's credit behind. Starts
+    /// and reports held back together (a client stall, a server hitch) keep their gaps, while far-past or far-ahead claims still bunch at the ends.
     /// </summary>
     private long Judged(long tick, long serverTick, long credit) =>
-        Math.Clamp(tick, serverTick - _tuning.ViewLagCapTicks - credit, serverTick + _tuning.OwnTickToleranceTicks);
+        Math.Clamp(tick, serverTick - _tuning.ViewLagCapTicks - credit, serverTick + _tuning.OwnTickToleranceTicks + HitchCredit);
 
     /// <summary>
     /// The stall credit on this report's arrival: after a silence longer than the view-lag cap, the whole silence (at most
@@ -1105,8 +1124,9 @@ public sealed class DungeonMotion
     private float JoinSpeedCap => Math.Max(Math.Max(_tuning.SprintSpeedCap, _tuning.ChargeRunSpeedCap),
         _dodge.Distance * MotionRules.TicksPerSecond / Math.Max(_dodge.TotalTicks, 1));
 
+    // During a hitch the bank may hold its late ticks too: the reports held back by it arrive together, each one own tick on.
     private double Refill(Player p, long serverTick) =>
-        Math.Min(p.ClockBank + Math.Max(serverTick - p.LastServerTick, 0) * (double)_tuning.ClockRateLimit, _tuning.ClockBankTicks);
+        Math.Min(p.ClockBank + Math.Max(ElapsedTick(serverTick) - p.LastServerTick, 0) * (double)_tuning.ClockRateLimit, _tuning.ClockBankTicks + HitchCredit);
 
     /// <summary>
     /// The cap of <paramref name="motor"/> at judged own tick <paramref name="tick"/> over <paramref name="ticks"/> own ticks: a raised one
@@ -1141,26 +1161,13 @@ public sealed class DungeonMotion
     /// owner may not yet leave it other than by a new start (<see cref="ActionTiming.CommitTicks"/>, less the attack slack); else null.
     /// A dodge started after it had already left it.
     /// </summary>
-    /// <param name="credited">The own ticks the server credited up to that moment (<see cref="CreditedAt"/>), when known: the ticks since the start count by these if more.</param>
-    private (long Elapsed, int Commit)? CommittedAt(in Actions a, long tick, long? credited)
+    private (long Elapsed, int Commit)? CommittedAt(in Actions a, long tick)
     {
         if (a.Start is null || a.Timing is not { CommitTicks: > 0 } timing) return null;
         if (a.DodgeStart is not null && a.DodgeAt > a.StartAt) return null;
         var elapsed = tick - a.StartAt;
-        if (credited is { } now && a.StartCredited is { } from) elapsed = Math.Max(elapsed, now - from);
         return elapsed < timing.CommitTicks - _tuning.AttackSlackTicks ? (elapsed, timing.CommitTicks) : null;
     }
-
-    /// <summary>
-    /// The credited own ticks (<see cref="Player.Credited"/>) at own tick <paramref name="sentTick"/>, as sent, of the report being judged:
-    /// those of the reports taken, plus its ticks as sent past the newest taken, at most what the credit bank holds now. Null before a
-    /// first report after a join or a forced state has been taken (nothing to count from).
-    /// </summary>
-    private long? CreditedAt(Player p, long sentTick, long serverTick) => p.LastOwnTick is null ? null
-        : p.Credited + Math.Clamp(sentTick - p.LastSentOwnTick, 0, (long)Math.Floor(CreditRefill(p, serverTick)));
-
-    private double CreditRefill(Player p, long serverTick) =>
-        Math.Min(p.CreditBank + Math.Max(serverTick - p.LastServerTick, 0) * (double)_tuning.ClockRateLimit, _tuning.HitchCreditTicks);
 
     private float Budgeted(float cap, float budget, int ticks) =>
         Math.Min(cap, _tuning.WalkSpeedCap + budget * MotionRules.TicksPerSecond / (_tuning.SpeedSlack * Math.Max(ticks, 1)));

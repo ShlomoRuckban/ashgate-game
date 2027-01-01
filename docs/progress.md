@@ -38,6 +38,15 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - The M4 working assumptions and designer questions are on #52, each phrased so "yes" accepts what was built. A "no" becomes a follow-up task.
   - Left for later (from the task entries): the two per-call physics queries at `scripts/Dev/DevCheats.cs:206` and `scripts/Rooms/Room.cs:473` still rely on the GC (fixed in M5.9). The wall check for the final boss's escape attacks treats the boss room as an empty square. `boss_phases_no_skip` takes its phase 3 screenshot after the kill, so `m4.5c-phase3-eruption.png` comes from `boss_multizone_shapes`.
 
+## 2027-01-01: M8 twenty-eighth task chat handover
+
+- Merged this chat: M8.6e1 (#371, PR #392, a8a93bf, `OnlineProtocol.Version` 34) and M8.6b2a (#260, PR #395, e0604af, version 35). Dev CI on a8a93bf and e0604af is green. Their worktrees and branches are removed.
+- M8.6b2 is split into M8.6b2a (merged), M8.6b2b (#393) and M8.6b2c (#394), recorded in `plan/M8-online.md`. Both later parts are on the board in Todo.
+- Hand-offs: M8.6e1's later held-hit edges moved to M8.6e2 (#263) under the part 1 rule, because each local round found new edges in the same rules. They cover guard speed matched to the motor, the cross-player order under a lost claim packet, and the reaction span with hit-to-hit order, all with reasons. M8.6b2a's first-report window past the 60-tick bank and the fallback for pongs that never agree moved to M8.6b2b (#393) under the same rule. The ADR 0004 teleport exception went to M8.6b2c (#394), and a revive's first report getting the join allowance went to #263. Lows are also on #260 and #318.
+- `dungeon_reconnect_state` failed once locally; A/B showed 8 of 8 passes on dev and on the head. It is logged on #375 as a likely third flaky drop scenario.
+- Decisions on #52 (phrased so "yes" keeps them): an enemy hit waits for every connected teammate's view (M8.6e1); the first movement report after a dungeon join is judged at the fastest honest ground speed, with the teleport limit raised for that one report (M8.6b2a).
+- Next by the parallel order: M8.6b2b (#393) and M8.6b2c (#394), which may run in parallel. M8.6h2 (#266) still waits on SR.
+
 ## 2026-12-31: M8.6b2a Owner reports and movement limits in the dungeon
 
 - **Split:** M8.6b2 (#260) is too big for one PR, so it runs as three (plan "M8.6b2", **Split**): M8.6b2a (#260, this PR), M8.6b2b forced states, stalls and the client clock (#393), M8.6b2c client authority off and action commitments (#394). Both later parts start after this one and may run in parallel; a task that names M8.6b2 waits for all three. The split section lists which #260 hand-offs each part takes.
@@ -74,15 +83,6 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 - **Review round 2** (on 3f52979, three should-fixes, all fixed): (1) a down player, or one with no report since its join, no longer holds the others' hits (`HeldHitsTests`); (2) a claim waits while a held hit on its player may come before it (placed at or before its own tick, or unplaced with the impact at or before its view tick; `HeldHits.HitPendingBefore`, passed to `DungeonClaims`), so the hit's reaction or death drops it (`DungeonClaimsTests`); (3) a guard counts only at the guard's move speed (`HeldHitsTests`). Red-first as in round 1. Logs `build/m8.6e1/r3/`.
 - **Review round 3** (on 437d729): the remaining held-hit edges moved to part 2 under the run rule (#263, the orchestrator's round-3 comment). Here: the guard-speed check and its test are removed again (it dropped honest guards: pushback while blocking, guard out of a run with a lost report), doc fixes. Logs `build/m8.6e1/r4/`.
 - **Logs:** newest `build/m8.6e1/r4/` (`build.log`, `unit.log`), each its own `tools/run-locked.sh` run with changed-files 0: 0 warnings, 0 errors; Online 2528 passed, BackendClient 380 passed and 1 skipped, Combat 3195 passed (CI's filter). Only `src/` and `tests/` changed, so no import or scenario logs; `src/Ashgate.Combat` is untouched, so no freeze search.
-
-## 2027-01-01: M8 twenty-eighth task chat handover
-
-- Merged this chat: M8.6e1 (#371, PR #392, a8a93bf, `OnlineProtocol.Version` 34) and M8.6b2a (#260, PR #395, e0604af, version 35). Dev CI on a8a93bf and e0604af is green. Their worktrees and branches are removed.
-- M8.6b2 is split into M8.6b2a (merged), M8.6b2b (#393) and M8.6b2c (#394), recorded in `plan/M8-online.md`. Both later parts are on the board in Todo.
-- Hand-offs: M8.6e1's later held-hit edges moved to M8.6e2 (#263) under the part 1 rule, because each local round found new edges in the same rules. They cover guard speed matched to the motor, the cross-player order under a lost claim packet, and the reaction span with hit-to-hit order, all with reasons. M8.6b2a's first-report window past the 60-tick bank and the fallback for pongs that never agree moved to M8.6b2b (#393) under the same rule. The ADR 0004 teleport exception went to M8.6b2c (#394), and a revive's first report getting the join allowance went to #263. Lows are also on #260 and #318.
-- `dungeon_reconnect_state` failed once locally; A/B showed 8 of 8 passes on dev and on the head. It is logged on #375 as a likely third flaky drop scenario.
-- Decisions on #52 (phrased so "yes" keeps them): an enemy hit waits for every connected teammate's view (M8.6e1); the first movement report after a dungeon join is judged at the fastest honest ground speed, with the teleport limit raised for that one report (M8.6b2a).
-- Next by the parallel order: M8.6b2b (#393) and M8.6b2c (#394), which may run in parallel. M8.6h2 (#266) still waits on SR.
 
 ## 2026-12-31: M8 twenty-seventh task chat handover
 

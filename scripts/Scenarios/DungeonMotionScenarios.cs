@@ -372,7 +372,7 @@ public sealed class DungeonFloorLimitsScenario : DungeonDropScenario
             s.At(f + d, _ =>
             {
                 if (_hand!.Forced.Count >= 2) _hand.Send();
-                else _hand.Send(_hand.Pose with { Y = _hand.Pose.Y + up, State = PoseState.Airborne }, MotorKind.Air);
+                else _hand.Send(_floor with { Y = _floor.Y + up, State = PoseState.Airborne }, MotorKind.Air);
             }, "Bo jumps 0.3 m and hovers there");
         }
         f += 90;

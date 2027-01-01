@@ -144,15 +144,16 @@ public class HitchTests
     [Fact]
     public void A_forward_dated_burst_in_one_server_tick_breaks_by_its_second_report_without_a_measured_hitch()
     {
-        // After honest walking and sprinting, six reports in one server tick: own + 2, then + 10 each, at the sprint's speed.
+        // After honest walking and sprinting, six reports in one server tick: the first 2 ahead of the server, then + 10 each, at the sprint's speed.
         var perTick = Tuning.SprintSpeedCap / 60f;
         var motion = Motion();
         var bot = new MotionBot(motion);
         bot.Join();
         for (var i = 0; i < 60; i++) Assert.Equal(MotionOutcome.Taken, bot.Step(0.1f).Outcome);
         for (var i = 0; i < 10; i++) Assert.Equal(MotionOutcome.Taken, bot.Step(perTick, MotorKind.Sprint).Outcome);
-        Assert.Equal(MotionOutcome.Taken, bot.Step(2 * perTick, MotorKind.Sprint, ticks: 2, serverTicks: 1).Outcome);
-        Assert.Equal(MotionOutcome.Forced, bot.Step(10 * perTick, MotorKind.Sprint, ticks: 10, serverTicks: 0).Outcome);
+        // The first puts its own tick at the clock's tolerance ahead of the server's; the second is clamped there too.
+        Assert.Equal(MotionOutcome.Taken, bot.Step(3 * perTick, MotorKind.Sprint, ticks: 3, serverTicks: 1).Outcome);
+        Assert.Equal(MotionLimit.Speed, bot.Step(10 * perTick, MotorKind.Sprint, ticks: 10, serverTicks: 0).Broken);
 
         // The same burst during a measured hitch of that length is an honest catch-up.
         var hitched = new MotionBot(Motion());
@@ -161,7 +162,7 @@ public class HitchTests
         for (var i = 0; i < 10; i++) Assert.Equal(MotionOutcome.Taken, hitched.Step(perTick, MotorKind.Sprint).Outcome);
         hitched.Server += 1;
         hitched.ServerLate(52);
-        Assert.Equal(MotionOutcome.Taken, hitched.Step(2 * perTick, MotorKind.Sprint, ticks: 2, serverTicks: 0).Outcome);
+        Assert.Equal(MotionOutcome.Taken, hitched.Step(3 * perTick, MotorKind.Sprint, ticks: 3, serverTicks: 0).Outcome);
         for (var i = 0; i < 5; i++) Assert.Equal(MotionOutcome.Taken, hitched.Step(10 * perTick, MotorKind.Sprint, ticks: 10, serverTicks: 0).Outcome);
     }
 

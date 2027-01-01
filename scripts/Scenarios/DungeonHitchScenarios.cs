@@ -23,12 +23,12 @@ public abstract class DungeonHitchScenario : DungeonDropScenario
             ctx.Tree.CurrentScene?.GetNodeOrNull<TownPresenceClient>(TownPresenceClient.NodeName)?.Dungeon is { Synced: true }, NetSeconds, setup: true);
 
     /// <summary>Asks the dungeon a routine once; the reply must pass <paramref name="accept"/>.</summary>
-    private protected void Dungeon(ScenarioScript s, int frame, Func<string> routine, Func<string, bool> accept, string description) =>
+    private protected void AskDungeon(ScenarioScript s, int frame, Func<string> routine, Func<string, bool> accept, string description) =>
         WaitDungeon(s, frame, routine, accept, description);
 
     /// <summary>The dungeon's hitch count now, noted as the baseline.</summary>
     private protected void NoteHitches(ScenarioScript s, int frame) =>
-        Dungeon(s, frame, () => "hitches", r =>
+        AskDungeon(s, frame, () => "hitches", r =>
         {
             if (r.Split(' ') is not ["ok", var count, ..]) return false;
             _hitchesBefore = long.Parse(count, CultureInfo.InvariantCulture);
@@ -44,7 +44,7 @@ public abstract class DungeonHitchScenario : DungeonDropScenario
         var reply = "";
         s.At(frame, _ => reply = "", "forget the last hitches reply");
         // Logged first: a failed wait below names what the dungeon said.
-        Dungeon(s, frame, () => "hitches", r => (reply = r).StartsWith("ok ", StringComparison.Ordinal), "ask the dungeon for its hitches");
+        AskDungeon(s, frame, () => "hitches", r => (reply = r).StartsWith("ok ", StringComparison.Ordinal), "ask the dungeon for its hitches");
         s.At(frame, ctx => ctx.Measured($"dungeon hitches (count, most late, dropped, last start): {reply[3..]}, baseline {_hitchesBefore}; {what} judged at "
                 + $"{landedOn()?.ToString(CultureInfo.InvariantCulture) ?? "none"}"), "log the hitches")
             .Check(frame, $"the dungeon hitched {more} more time(s) with no tick dropped, and {what} came in the last hitch's held reports (judged on its first tick)", _ =>
@@ -54,7 +54,7 @@ public abstract class DungeonHitchScenario : DungeonDropScenario
 
     /// <summary>Ana's motion in the dungeon: 0 limit breaks, 0 clamps and no forced state.</summary>
     private protected void AnaClean(ScenarioScript s, int frame) =>
-        Dungeon(s, frame, () => $"motion {Hero}", r => r.Split(' ') is ["ok", "0", "0", "0", "0", "0", ..], "the dungeon took Ana's reports with 0 limit breaks, 0 clamps and no forced state");
+        AskDungeon(s, frame, () => $"motion {Hero}", r => r.Split(' ') is ["ok", "0", "0", "0", "0", "0", ..], "the dungeon took Ana's reports with 0 limit breaks, 0 clamps and no forced state");
 
     private protected static bool AnaNeverForced(ScenarioContext ctx) =>
         ctx.Tree.CurrentScene?.GetNodeOrNull<TownPresenceClient>(TownPresenceClient.NodeName)?.Dungeon is { ForcedApplied: 0, AppliedForcedId: 0 };
@@ -104,10 +104,10 @@ public sealed class HitchWithDodgeChainScenario : DungeonHitchScenario
         {
             var count = round * 2;
             NoteHitches(s, f);
-            Dungeon(s, f, () => $"hitch_on {Hero} dodge_press 2 1 {Hitch}", r => r == "ok armed", $"arm a {Hitch}-tick hitch on Ana's next chained dodge press");
+            AskDungeon(s, f, () => $"hitch_on {Hero} dodge_press 2 1 {Hitch}", r => r == "ok armed", $"arm a {Hitch}-tick hitch on Ana's next chained dodge press");
             s.Tap(f + 1, InputActions.Dodge)
                 .Tap(f + 21, InputActions.Dodge);
-            Dungeon(s, f + 70, () => $"starts {Hero}", r =>
+            AskDungeon(s, f + 70, () => $"starts {Hero}", r =>
             {
                 _starts = Starts(r).Where(x => x.Kind == "Dodge").ToArray();
                 return _starts.Length >= count && _starts[^1].Frames >= 0;
@@ -141,11 +141,11 @@ public sealed class HitchWithL1ChainScenario : DungeonHitchScenario
         NoteDungeonIds(s);
         AnaReports(s);
         NoteHitches(s, 18);
-        Dungeon(s, 18, () => $"hitch_on {Hero} attack_start 1 8 {Hitch}", r => r == "ok armed", $"arm a {Hitch}-tick hitch 8 ticks after Ana's next attack start");
+        AskDungeon(s, 18, () => $"hitch_on {Hero} attack_start 1 8 {Hitch}", r => r == "ok armed", $"arm a {Hitch}-tick hitch 8 ticks after Ana's next attack start");
         s.Tap(19, InputActions.AttackLeft)
             .Tap(31, InputActions.AttackLeft)
             .Tap(43, InputActions.AttackLeft);
-        Dungeon(s, 90, () => $"starts {Hero}", r =>
+        AskDungeon(s, 90, () => $"starts {Hero}", r =>
         {
             _starts = Starts(r).Where(x => x.Kind == "Attack").ToArray();
             return _starts.Length >= 3;
@@ -180,25 +180,25 @@ public sealed class DungeonLongHitchScenario : DungeonHitchScenario
             .Release(19, InputActions.MoveForward)
             .Press(19, InputActions.MoveBack);
         NoteHitches(s, 30);
-        Dungeon(s, 30, () => "hitch 110", r => r == "ok armed", "the dungeon hitches for 110 ticks (a frame of about 2 s, within its catch-up)");
-        Dungeon(s, 31, () => "hitches", r => r.Split(' ') is ["ok", _, var most, "0", _] && int.Parse(most, CultureInfo.InvariantCulture) >= 100,
+        AskDungeon(s, 30, () => "hitch 110", r => r == "ok armed", "the dungeon hitches for 110 ticks (a frame of about 2 s, within its catch-up)");
+        AskDungeon(s, 31, () => "hitches", r => r.Split(' ') is ["ok", _, var most, "0", _] && int.Parse(most, CultureInfo.InvariantCulture) >= 100,
             "the dungeon ran about 110 ticks late and dropped none");
         s.Release(100, InputActions.MoveBack)
             .Press(100, InputActions.MoveForward);
         AnaClean(s, 160);
-        Dungeon(s, 161, () => $"motion {Hero}", r =>
+        AskDungeon(s, 161, () => $"motion {Hero}", r =>
         {
             _before = r;
             return r.StartsWith("ok ", StringComparison.Ordinal);
         }, "note Ana's motion before the longer hitch");
-        Dungeon(s, 162, () => $"hitch {catchUp + 60}", r => r == "ok armed", $"the dungeon hitches for {catchUp + 60} ticks, past its catch-up");
-        Dungeon(s, 163, () => "hitches", r => r.Split(' ') is ["ok", _, _, var lost, _] && long.Parse(lost, CultureInfo.InvariantCulture) >= 30,
+        AskDungeon(s, 162, () => $"hitch {catchUp + 60}", r => r == "ok armed", $"the dungeon hitches for {catchUp + 60} ticks, past its catch-up");
+        AskDungeon(s, 163, () => "hitches", r => r.Split(' ') is ["ok", _, _, var lost, _] && long.Parse(lost, CultureInfo.InvariantCulture) >= 30,
             "the engine dropped the ticks past the catch-up");
         s.Release(240, InputActions.MoveForward)
             .Press(240, InputActions.MoveBack)
             .Release(330, InputActions.MoveBack);
         var after = "";
-        Dungeon(s, 400, () => $"motion {Hero}", r => (after = r).StartsWith("ok ", StringComparison.Ordinal), "ask for Ana's motion after the longer hitch");
+        AskDungeon(s, 400, () => $"motion {Hero}", r => (after = r).StartsWith("ok ", StringComparison.Ordinal), "ask for Ana's motion after the longer hitch");
         s.At(400, ctx => ctx.Measured($"Ana's motion (breaks clamps forced pending resends ...) before the longer hitch: {_before[3..]}; after: {after[3..]}"), "log Ana's motion")
             .Check(400, "after ticks were dropped, Ana's honest walk broke at most one limit, with no forced state left pending", _ =>
                 after.Split(' ') is ["ok", var breaks, _, _, "0", ..] && int.Parse(breaks, CultureInfo.InvariantCulture) <= 1);

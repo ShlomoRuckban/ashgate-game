@@ -184,6 +184,42 @@ public sealed record MotionTuning
     /// </summary>
     public int HitstunJitterTicks { get; init; } = 2;
 
+    /// <summary>
+    /// Metres a walk or sprint report may stand above the highest floor below it (the server's floor query): the capsule's rim on
+    /// a ledge or a slope, the floor snap, rounding. A coyote tick off a ledge is an air report.
+    /// </summary>
+    public float FloorToleranceM { get; init; } = 0.4f;
+
+    /// <summary>
+    /// Metres above the floor below it within which a report is on the floor: a dodge, charge run, attack or reaction there is on the
+    /// ground, further up airborne; an air report there loses the air cap after <see cref="AirOnFloorTicks"/>. A jump's first tick is 0.14 m up.
+    /// </summary>
+    public float OnFloorToleranceM { get; init; } = 0.1f;
+
+    /// <summary>Own ticks air reports may stay on the floor in a row (a step down, the last ticks of a fall) before they are judged as a walk.</summary>
+    public int AirOnFloorTicks { get; init; } = 8;
+
+    /// <summary>Own ticks of rounding on an air span's fall: it may rise at the upward cap this long after its first air report before its gravity counts.</summary>
+    public int FallSlackTicks { get; init; } = 3;
+
+    /// <summary>
+    /// Own ticks a dodge may outlast its data by (<c>HitClaim.MaxHitStopTicks</c>): the hit-stop of a hit the player deals during its
+    /// own dodge (a lingering hitbox, a projectile) holds its motor while its own ticks run on.
+    /// </summary>
+    public int DodgeHitStopTicks { get; init; } = 30;
+
+    /// <summary>Metres a report on the ground may rise above the last ground report besides the floor's slope: a step, the floor snap, rounding.</summary>
+    public float ClimbToleranceM { get; init; } = 0.4f;
+
+    /// <summary>Metres of rise per horizontal metre of the steepest floor a player walks up (the player body's floor angle, 45 degrees).</summary>
+    public float MaxFloorSlope { get; init; } = 1f;
+
+    /// <summary>Aerial starts (the aerial chain's attacks and the slam) that may hang in the air in one span off the ground: the chain's two and the slam.</summary>
+    public int AirHangStarts { get; init; } = 3;
+
+    /// <summary>How far below a pose the server's floor query looks: deeper, the pose has no floor known below it and nothing is judged against one.</summary>
+    public float FloorProbeDepthM { get; init; } = 50f;
+
     public MotionTuning Sanitized(out List<string> problems)
     {
         var d = new MotionTuning();
@@ -262,6 +298,15 @@ public sealed record MotionTuning
             SyncToleranceTicks = Ticks(SyncToleranceTicks, 0, 60, d.SyncToleranceTicks, nameof(SyncToleranceTicks)),
             SyncTimeoutTicks = Ticks(SyncTimeoutTicks, 1, 6000, d.SyncTimeoutTicks, nameof(SyncTimeoutTicks)),
             HitstunJitterTicks = Ticks(HitstunJitterTicks, 0, 60, d.HitstunJitterTicks, nameof(HitstunJitterTicks)),
+            FloorToleranceM = Between(FloorToleranceM, 0, 10, d.FloorToleranceM, nameof(FloorToleranceM)),
+            OnFloorToleranceM = Between(OnFloorToleranceM, 0, 10, d.OnFloorToleranceM, nameof(OnFloorToleranceM)),
+            AirOnFloorTicks = Ticks(AirOnFloorTicks, 0, 600, d.AirOnFloorTicks, nameof(AirOnFloorTicks)),
+            FallSlackTicks = Ticks(FallSlackTicks, 0, 60, d.FallSlackTicks, nameof(FallSlackTicks)),
+            DodgeHitStopTicks = Ticks(DodgeHitStopTicks, 0, 600, d.DodgeHitStopTicks, nameof(DodgeHitStopTicks)),
+            ClimbToleranceM = Between(ClimbToleranceM, 0, 10, d.ClimbToleranceM, nameof(ClimbToleranceM)),
+            MaxFloorSlope = Between(MaxFloorSlope, 0, 10, d.MaxFloorSlope, nameof(MaxFloorSlope)),
+            AirHangStarts = Ticks(AirHangStarts, 0, 100, d.AirHangStarts, nameof(AirHangStarts)),
+            FloorProbeDepthM = Between(FloorProbeDepthM, 1, 1000, d.FloorProbeDepthM, nameof(FloorProbeDepthM)),
         };
         // Shorter than these, a re-send would come before any report could acknowledge, and the hold would read ticks the history lost.
         if (result.ForcedAckLimitTicks < result.ViewLagCapTicks + 2)

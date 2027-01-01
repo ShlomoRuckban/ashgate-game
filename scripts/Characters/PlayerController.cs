@@ -979,15 +979,24 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
             skills.DropKeys();
             downAttacks.DropDownAttacks();
         }
+        var actionsHeld = WorldClock.Tick < _actionsHeldUntil;
+        if (actionsHeld)
+        {
+            attacks.DropAttacks();
+            skills.DropKeys();
+            downAttacks.DropDownAttacks();
+        }
+        if (WorldClock.Tick < _dodgesHeldUntil) input.Buffer.ConsumeAll(c => c.Kind == CommandKind.Dodge);
         StandsOnFloor = BodyContacts.StandsOnFloor(this, TrainingDummy.EnemiesLayer);
         FloorDistance = StandsOnFloor ? 0f : MeasureFloorDistance();
         var onEnemy = BodyContacts.RestsOn(this, TrainingDummy.EnemiesLayer, out var away);
         var enemyPush = onEnemy ? new System.Numerics.Vector2(away.X, away.Z) * SlideOffEnemySpeed : System.Numerics.Vector2.Zero;
         // Without combat no hold starts a guard or a long press (the W+Shift charge included).
         var combat = CombatAllowed;
+        var holds = combat && !actionsHeld;
         LastEvents = _motor.Step(
             new MotorInput(frame.Move, frame.CameraYaw, frame.IsHeld(HeldButtons.Jump), combat && frame.IsHeld(HeldButtons.Guard), guardPressTick >= 0, FloorDistance,
-                onEnemy, enemyPush, combat && frame.IsHeld(HeldButtons.AttackLeft), combat && frame.IsHeld(HeldButtons.Dodge), combat ? frame.HeldSkillSlots : 0),
+                onEnemy, enemyPush, holds && frame.IsHeld(HeldButtons.AttackLeft), combat && frame.IsHeld(HeldButtons.Dodge), holds ? frame.HeldSkillSlots : 0),
             StandsOnFloor,
             actions,
             (float)delta,
@@ -1578,6 +1587,20 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
 
     /// <summary>Drops every buffered press (a server's forced state takes back the actions they would start).</summary>
     public void DropBufferedPresses() => _input?.ClearBuffer();
+
+    private long _dodgesHeldUntil = long.MinValue;
+    private long _actionsHeldUntil = long.MinValue;
+
+    /// <summary>
+    /// For the next <paramref name="dodgeTicks"/> world ticks no dodge starts, and for the next <paramref name="actionTicks"/> no attack
+    /// or skill: their presses are dropped and the attack and skill holds ignored (a server's forced state carries the spacing of the
+    /// starts before it, and refuses a start inside it).
+    /// </summary>
+    public void HoldStarts(int dodgeTicks, int actionTicks)
+    {
+        _dodgesHeldUntil = WorldClock.Tick + Math.Max(dodgeTicks, 0);
+        _actionsHeldUntil = WorldClock.Tick + Math.Max(actionTicks, 0);
+    }
 
     /// <summary>Dev console teleport: keeps the current facing.</summary>
     public void TeleportTo(Vector3 position) => Teleport(position, _motor.Yaw);

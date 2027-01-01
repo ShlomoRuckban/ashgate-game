@@ -76,6 +76,11 @@ public sealed class ReportBuilder
     /// <summary>Forced states applied so far (a re-send of the one applied doesn't count).</summary>
     public int ForcedApplied { get; private set; }
 
+    /// <summary>The own tick of the first report built after the last forced state applied (0 before any), which every report names.</summary>
+    public long AppliedTick { get; private set; }
+
+    private bool _appliedUnstamped;
+
     /// <summary>
     /// The report for local tick <paramref name="localTick"/>: the pose and motor state after the player's step, the tick's input frame
     /// (its tick replaced by the own tick) and the actions started on it. <paramref name="timedAction"/>: a dodge, an attack or a skill
@@ -86,6 +91,11 @@ public sealed class ReportBuilder
         MotionFlags flags, ReportedInput frame, IEnumerable<(StartKind Kind, string ActionId)> started)
     {
         var own = Clock.Step(localTick, timedAction);
+        if (_appliedUnstamped)
+        {
+            AppliedTick = own;
+            _appliedUnstamped = false;
+        }
         var stamped = frame with { Tick = own };
         if (_frames.Count > 0 && _frames[^1].Tick == own)
             stamped = stamped with { Presses = new ValueList<ReportedPress>(_frames[^1].Presses.Concat(frame.Presses).Take(ReportedInput.MaxPresses)) };
@@ -97,7 +107,7 @@ public sealed class ReportBuilder
         while (_starts.Count > PlayerReportMessage.MaxStarts) _starts.RemoveAt(0);
         var view = viewTick is { } v ? (long)Math.Floor(v) : own - Math.Max(interpolationDelayTicks, 0);
         return new PlayerReportMessage(++_sequence, own, Math.Clamp(view, 0, own), AppliedForcedId, pose, motor, flags,
-            new ValueList<ReportedInput>(_frames.ToArray()), new ValueList<ReportedStart>(_starts.ToArray()));
+            new ValueList<ReportedInput>(_frames.ToArray()), new ValueList<ReportedStart>(_starts.ToArray()), AppliedTick);
     }
 
     private long? _lastPing;
@@ -121,6 +131,7 @@ public sealed class ReportBuilder
         if (forced.Id <= AppliedForcedId) return false;
         AppliedForcedId = forced.Id;
         ForcedApplied++;
+        _appliedUnstamped = true;
         _starts.RemoveAll(s => s.OwnTick >= forced.CancelFromTick);
         return true;
     }

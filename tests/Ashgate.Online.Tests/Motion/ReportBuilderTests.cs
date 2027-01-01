@@ -78,6 +78,22 @@ public class ReportBuilderTests
     }
 
     [Fact]
+    public void Every_report_after_a_forced_state_names_the_own_tick_of_the_first_one_built_after_it()
+    {
+        var b = Welcomed();
+        Assert.Equal(0, Next(b, 10).AppliedTick);
+        b.Apply(new ForcedStateMessage(1, 1000, 995, Pose));
+        Assert.Equal(1001, Next(b, 11).AppliedTick);
+        // A re-send of the one applied changes nothing; later reports keep naming it, so a lost first one costs nothing.
+        b.Apply(new ForcedStateMessage(1, 1000, 995, Pose));
+        var later = Next(b, 12);
+        Assert.Equal(1001, later.AppliedTick);
+        Assert.True(MessageCodec.TryEncode(later, out _, out _));
+        b.Apply(new ForcedStateMessage(2, 1005, 1000, Pose));
+        Assert.Equal(1003, Next(b, 13).AppliedTick);
+    }
+
+    [Fact]
     public void Pings_go_at_once_then_quickly_until_the_reports_start_then_every_interval()
     {
         var tuning = new MotionTuning();

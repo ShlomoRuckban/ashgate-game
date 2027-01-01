@@ -782,6 +782,43 @@ public class DungeonMotionTests
     }
 
     [Fact]
+    public void Stale_packets_arriving_during_a_stall_dont_shorten_its_credit()
+    {
+        // The link repeats the last taken report through the stall (a duplicate, stale by its number); the held reports, with
+        // attacks at their spacing, still keep their gaps.
+        var motion = Motion(id => id == "a" ? new ActionTiming(12, 12) : null);
+        var bot = Walked(motion);
+        var last = bot.Build(0);
+        Assert.Equal(MotionOutcome.Taken, bot.Send(last).Outcome);
+        var held = new List<PlayerReportMessage>();
+        for (var i = 1; i <= 30; i++)
+        {
+            held.Add(i % 12 == 1 ? bot.Build(0, MotorKind.Attack, start: StartKind.Attack, actionId: "a") : bot.Build(0, MotorKind.Attack));
+            Assert.Equal(MotionOutcome.Stale, bot.Send(last).Outcome);
+        }
+        foreach (var report in held) Assert.Equal(MotionOutcome.Taken, bot.Send(report).Outcome);
+        Assert.Equal(0, motion.BreaksOf(bot.Id));
+    }
+
+    [Fact]
+    public void A_rejoin_forgets_the_old_clients_presses()
+    {
+        var motion = Motion();
+        var bot = Walked(motion);
+        bot.Step(0, presses: [CommandKind.Dodge, CommandKind.Guard]);
+        Assert.NotNull(motion.HistoryOf(bot.Id)!.Newest!.Value.GuardPressTick);
+        // A fresh client process joins two ticks later and reports a dodge start with no press of its own.
+        var fresh = new MotionBot(motion) { Server = bot.Server + 2, Own = bot.Own + 2, X = bot.X };
+        fresh.Join();
+        Assert.Equal(MotionLimit.DodgeWithoutPress, fresh.Step(0, MotorKind.Dodge, start: StartKind.Dodge).Broken);
+
+        var guard = new MotionBot(motion) { Server = fresh.Server + 60, Own = fresh.Own + 60, X = fresh.X };
+        guard.Applied = guard.Join();
+        guard.Step(0, flags: MotionFlags.Guarding);
+        Assert.Null(motion.HistoryOf(bot.Id)!.Newest!.Value.GuardPressTick);
+    }
+
+    [Fact]
     public void Taken_starts_a_stall_bunched_onto_one_clamped_tick_come_back_with_their_ticks_as_sent_too()
     {
         var motion = Motion(id => id == "a" ? new ActionTiming(12, 12) : null);

@@ -5,9 +5,9 @@ namespace Ashgate.Online.Tests.Protocol;
 public class MotionMessageTests
 {
     private static PlayerReportMessage Report(long ownTick, ReportedInput[] frames, ReportedStart[]? starts = null, uint sequence = 1,
-        MotionFlags flags = MotionFlags.None) =>
+        MotionFlags flags = MotionFlags.None, long appliedTick = 0) =>
         new(sequence, ownTick, ownTick, 0, PresenceSamples.Walking, MotorKind.Walk, flags, new ValueList<ReportedInput>(frames),
-            new ValueList<ReportedStart>(starts ?? []));
+            new ValueList<ReportedStart>(starts ?? []), appliedTick);
 
     public static TheoryData<IMessage> OutOfRange() =>
     [
@@ -22,6 +22,8 @@ public class MotionMessageTests
         Report(10, [MotionSamples.Frame(10)], [new ReportedStart(9, StartKind.Attack, "")]),
         Report(10, [MotionSamples.Frame(10)], sequence: 0),
         Report(10, [MotionSamples.Frame(10)], flags: (MotionFlags)2),
+        Report(10, [MotionSamples.Frame(10)], appliedTick: 11),
+        Report(10, [MotionSamples.Frame(10)], appliedTick: -1),
         new ForcedStateMessage(0, 10, 5, PresenceSamples.Walking),
         new ForcedStateMessage(1, 10, 11, PresenceSamples.Walking),
     ];

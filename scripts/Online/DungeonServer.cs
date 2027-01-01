@@ -722,6 +722,14 @@ public partial class DungeonServer : Node
     }
 
 #if DEBUG
+    /// <summary>Test only: the server moves player <paramref name="playerId"/> to the pose it holds, as a room seal would; the forced state's id, or null.</summary>
+    public uint? ForceForTest(long playerId)
+    {
+        if (_motion?.PoseOf(playerId) is not { } pose || _motion.Force(playerId, pose, _tick, "test routine") is not { } forced) return null;
+        if (PeerOf(playerId) is { } peer) Send(peer, forced);
+        return forced.Id;
+    }
+
     /// <summary>Test only: puts player <paramref name="playerId"/>'s held pose and node at <paramref name="pose"/>. False when it has no pose here.</summary>
     public bool PlaceForTest(long playerId, PresencePose pose)
     {

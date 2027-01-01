@@ -148,6 +148,8 @@ public partial class TownPresenceClient : Node
                 if (!_dungeon.Apply(forced) || PlayerController.Local is not { } player) break;
                 var at = new Vector3(forced.Pose.X, forced.Pose.Y, forced.Pose.Z);
                 player.Teleport(at, forced.Pose.Yaw);
+                // A press buffered before the move would start an action the server refuses (a dodge from a mashed press).
+                player.DropBufferedPresses();
                 GD.Print($"{Tag} forced state {forced.Id} from the server: moved to {at}, actions from own tick {forced.CancelFromTick} taken back");
                 break;
             case TownSnapshotMessage snapshot:

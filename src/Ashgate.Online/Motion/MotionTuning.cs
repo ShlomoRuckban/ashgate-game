@@ -39,9 +39,10 @@ public sealed record MotionTuning
     /// <summary>
     /// The most own ticks a player can have banked, spent by its own ticks as sent: a report may move its own tick this far at once
     /// (reports held back by a stall arrive together), and a client clock running fast drains the bank by its excess until a report
-    /// breaks the limit. It is the longest supported stall or server hitch: an honest one longer than about this breaks
+    /// breaks the limit. It is the longest supported stall or server hitch: a client stall longer than about this breaks
     /// <see cref="MotionLimit.OwnTickRate"/> once. An own tick more than this plus <see cref="OwnTickToleranceTicks"/> ahead of the
-    /// server breaks <see cref="MotionLimit.OwnTickLead"/>.
+    /// server (a clock set ahead, or a longer server hitch) breaks <see cref="MotionLimit.OwnTickLead"/> on every report until the
+    /// client's clock slews back, one tick per <see cref="ClockSlewIntervalTicks"/>.
     /// </summary>
     public int ClockBankTicks { get; init; } = 60;
 

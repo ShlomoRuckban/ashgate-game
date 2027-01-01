@@ -61,8 +61,14 @@ public sealed class ReportBuilder
     /// <summary>The samples over <see cref="MotionTuning.SyncSpanTicks"/> agreed on the server's tick: reports may go.</summary>
     public bool Synced { get; private set; }
 
-    /// <summary>A report was built: the first waits until no dodge or attack runs, so none starts before the reports do.</summary>
+    /// <summary>A report was built.</summary>
     public bool Started => _sequence > 0;
+
+    /// <summary>
+    /// Whether a report goes this tick: once <see cref="Synced"/>, and the first only while no dodge, attack or skill runs
+    /// (<paramref name="timedAction"/>), since the server judges an action from its start and one begun before the reports has none.
+    /// </summary>
+    public bool ReportDue(bool timedAction) => Synced && (Started || !timedAction);
 
     /// <summary>The last forced state applied, which every report names.</summary>
     public uint AppliedForcedId { get; private set; }

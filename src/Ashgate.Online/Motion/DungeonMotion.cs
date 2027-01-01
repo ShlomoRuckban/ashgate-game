@@ -667,12 +667,13 @@ public sealed class DungeonMotion
 
         // Own ticks the move is judged over, at most what the bank of server time allows. Ticks the clamp merged that differ as
         // sent are judged by their gap as sent. An own tick repeated as sent gets 1 at most once per slew interval of own ticks (the
-        // client's slew hold), else none. A join gets a fixed span; the acknowledging report the ticks since the forced state went out.
+        // client's slew hold), else none. A join's first report gets the server ticks since the join (within the fixed span and the bank); the acknowledging report the ticks since the forced state went out.
         var judgeTick = Judged(report.OwnTick, serverTick, credit);
         long? repeatAt = null;
         var repeatRefused = false;
         int ticks;
         double bank;
+        var joinReport = false;
         if (p.LastOwnTick is { } lastOwn)
         {
             bank = Refill(p, serverTick);
@@ -698,7 +699,9 @@ public sealed class DungeonMotion
         }
         else
         {
-            // The first report after a join: its client may have moved since the join, while its clock settled.
+            // The first report after a join: its client may have moved since the join, while its clock settled, in any way it moves on
+            // the ground (dodges and sprints included), so it is judged at the fastest of them.
+            joinReport = true;
             ticks = p.JoinedAt is { } joined
                 ? (int)Math.Clamp(serverTick - joined, _tuning.FirstReportTicks, Math.Max(_tuning.ClockBankTicks, _tuning.FirstReportTicks))
                 : _tuning.FirstReportTicks;
@@ -718,9 +721,13 @@ public sealed class DungeonMotion
         var motorCap = StateCap(report.Motor, judgeTick, act, span, reaction is not null);
         var falling = (FallingAt(p, from) + FallingAt(p, tick)) / 2;
         var rest = Math.Max(motorCap, Math.Max(CarriedAt(p, tick, report.Pose.Y), falling));
+        if (joinReport) rest = Math.Max(rest, JoinSpeedCap);
         // The last report's speed covers at most the first tick of this one.
         var cap = (Math.Max(p.Momentum, rest) + (span - 1) * rest) / span;
-        var move = MotionRules.CheckMove(p.Pose, report.Pose, ticks, cap, _tuning, slackBank);
+        float? teleportLimit = joinReport
+            ? Math.Max(_tuning.TeleportDistance, cap * _tuning.SpeedSlack * ticks / MotionRules.TicksPerSecond + slackBank)
+            : null;
+        var move = MotionRules.CheckMove(p.Pose, report.Pose, ticks, cap, _tuning, slackBank, teleportLimit);
         var grounded = report.Motor switch
         {
             MotorKind.Walk or MotorKind.Sprint or MotorKind.Dodge or MotorKind.ChargeRun => true,
@@ -941,6 +948,9 @@ public sealed class DungeonMotion
     private static long Clamp(long tick, long serverTick, int capTicks) => TickClamp.Clamp(tick, serverTick, capTicks).Tick;
 
     private long Clamp(long tick, long serverTick) => Clamp(tick, serverTick, _tuning.ViewLagCapTicks);
+
+    // The fastest a player moves on the ground with no action's budget: a sprint, or dodges back to back.
+    private float JoinSpeedCap => Math.Max(_tuning.SprintSpeedCap, _dodge.Distance * MotionRules.TicksPerSecond / Math.Max(_dodge.TotalTicks, 1));
 
     private double Refill(Player p, long serverTick) =>
         Math.Min(p.ClockBank + Math.Max(serverTick - p.LastServerTick, 0) * (double)_tuning.ClockRateLimit, _tuning.ClockBankTicks);

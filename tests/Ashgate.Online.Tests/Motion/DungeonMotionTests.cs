@@ -45,7 +45,30 @@ public class DungeonMotionTests
         Assert.Equal(MotionOutcome.Taken, quick.Step(Distance(Tuning.WalkSpeedCap, Tuning.FirstReportTicks), ticks: 10).Outcome);
 
         // Past the bank, only the bank's ticks count.
-        Assert.Equal(MotionOutcome.Forced, late.Step(Distance(Tuning.WalkSpeedCap, Tuning.ClockBankTicks + 60), ticks: Tuning.ClockBankTicks + 60).Outcome);
+        Assert.Equal(MotionOutcome.Forced, late.Step(Distance(Tuning.SprintSpeedCap, Tuning.ClockBankTicks + 60), ticks: Tuning.ClockBankTicks + 60).Outcome);
+    }
+
+    [Fact]
+    public void The_first_report_after_a_join_covers_sprints_and_dodges_since_the_join_and_only_it_goes_past_the_teleport_distance()
+    {
+        // Sprinting 52 ticks before the first report, reported as a walk once the client synced: 10.4 m, past the teleport distance.
+        var sprint = new MotionBot(Motion());
+        sprint.Join();
+        Assert.Equal(MotionOutcome.Taken, sprint.Step(Distance(Tuning.SprintSpeedCap, 52), ticks: 52).Outcome);
+
+        // Two dodges and some walking, 8 m in 50 own ticks, 70 server ticks after the join.
+        var dodges = new MotionBot(Motion(), id: 2);
+        dodges.Join();
+        Assert.Equal(MotionOutcome.Taken, dodges.Step(2 * Dodge.Distance, ticks: 50, serverTicks: 70).Outcome);
+
+        // More than a sprint allows over the bank's ticks still breaks (the raised teleport distance is that allowance).
+        var over = new MotionBot(Motion(), id: 3);
+        over.Join();
+        var result = over.Step(Distance(Tuning.SprintSpeedCap * Tuning.SpeedSlack, Tuning.ClockBankTicks) + 0.5f, ticks: Tuning.ClockBankTicks);
+        Assert.Equal(MotionOutcome.Forced, result.Outcome);
+
+        // The next report has the usual teleport distance again.
+        Assert.Equal(MotionLimit.Teleport, sprint.Step(Tuning.TeleportDistance + 0.5f, MotorKind.Sprint, ticks: 60).Broken);
     }
 
     [Fact]

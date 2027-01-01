@@ -395,23 +395,30 @@ public sealed class SlamThenAttackScenario : DungeonDropScenario
 /// Her first report, whenever her clock lets it go, is taken: the dungeon sends her no forced state and breaks no limit, so she
 /// is never moved back to where she came in.
 /// </summary>
-public sealed class DungeonMoveOnEntryScenario : DungeonDropScenario
+// Ana moves from the first frame of the dungeon scene, on a 100 ms delay, with no wait for her game to sync: the dungeon takes her
+// first report with no limit broken.
+public abstract class DungeonEntryMotionScenario : DungeonDropScenario
 {
-    private const int Go = 17;
-    private const int Last = Go + 160;
+    protected const int Go = 17;
+    protected const int Last = Go + 160;
     private HandReporter? _boHand;
     private Godot.Vector3 _entry;
 
-    public override string Name => "dungeon_move_on_entry";
+    /// <summary>Ana's moves from frame <paramref name="entry"/>, the dungeon scene's first; forward is released at the end.</summary>
+    protected abstract void Moves(ScenarioScript s, int entry);
 
-    protected override void AnaEntered(ScenarioScript s, int frame) => s
-        .At(frame, _ => _entry = Ana.GlobalPosition, "note where Ana came in")
-        .Press(frame, InputActions.MoveForward);
+    protected virtual void MoreChecks(ScenarioScript s, int frame) { }
+
+    protected override void AnaEntered(ScenarioScript s, int frame)
+    {
+        s.At(frame, _ => _entry = Ana.GlobalPosition, "note where Ana came in");
+        Moves(s, frame);
+    }
 
     protected override void BeforeEnter(ScenarioScript s, int frame) =>
         s.At(frame, ctx => Connection(ctx).Conditions = new NetworkConditions(100, 0, 0, 1), "100 ms one way on Ana's connection");
 
-    private static PlayerController Ana => PlayerController.Local ?? throw new ScenarioFailure("no local player");
+    protected static PlayerController Ana => PlayerController.Local ?? throw new ScenarioFailure("no local player");
 
     public override void Build(ScenarioScript s)
     {
@@ -422,8 +429,8 @@ public sealed class DungeonMoveOnEntryScenario : DungeonDropScenario
                 _boHand = new HandReporter(_bo.Connection!);
                 _boHand.Watch();
             }, "Bo stands and reports")
-            .Tap(Go + 40, InputActions.Holster)
             .Release(Last - 20, InputActions.MoveForward);
+        MoreChecks(s, Last);
         for (var f = Go; f <= Last; f++) s.At(f, _ => _boHand!.Send(), "Bo stands");
         s.Check(Last, "Ana's game reports to the dungeon", ctx => Presence(ctx)?.ReportsSent > 0)
             .Check(Last, "Ana's game was sent no forced state", ctx => Presence(ctx)?.Dungeon is { ForcedApplied: 0, AppliedForcedId: 0 })
@@ -433,7 +440,7 @@ public sealed class DungeonMoveOnEntryScenario : DungeonDropScenario
                 ctx.Measured($"Ana is {away:0.00} m from where she came in");
                 return away > 5;
             });
-        WaitDungeon(s, Last + 1, () => $"motion {Hero}", r => r.Split(' ') is ["ok", "0", _, "0", "0", ..], "the dungeon took Ana's run from her first report with no limit broken and no forced state");
+        WaitDungeon(s, Last + 1, () => $"motion {Hero}", r => r.Split(' ') is ["ok", "0", _, "0", "0", ..], "the dungeon took Ana's moves from her first report with no limit broken and no forced state");
         AnaLeavesRun(s, Last + 2);
         WaitRoutine(s, Last + 5, () => $"dungeon_routine {InstanceId} send_back {_bo.Character}", r => r == "ok sent", "ask the dungeon to send Bo back");
         WaitInstanceEnded(s, Last + 6);
@@ -442,5 +449,61 @@ public sealed class DungeonMoveOnEntryScenario : DungeonDropScenario
     }
 
     private static TownPresenceClient? Presence(ScenarioContext ctx) => ctx.Tree.CurrentScene?.GetNodeOrNull<TownPresenceClient>(TownPresenceClient.NodeName);
+}
+
+// Walks, then sprints once holstered.
+public sealed class DungeonMoveOnEntryScenario : DungeonEntryMotionScenario
+{
+    public override string Name => "dungeon_move_on_entry";
+
+    protected override void Moves(ScenarioScript s, int entry) => s
+        .Press(entry, InputActions.MoveForward)
+        .Tap(Go + 40, InputActions.Holster);
+}
+
+// Dodges on the first frame and again as soon as the first one ends, then walks on.
+public sealed class DungeonDodgeOnEntryScenario : DungeonEntryMotionScenario
+{
+    private int _dodges;
+    private bool _dodging;
+
+    public override string Name => "dungeon_dodge_on_entry";
+
+    protected override void Moves(ScenarioScript s, int entry)
+    {
+        s.Press(entry, InputActions.MoveForward)
+            .Tap(entry, InputActions.Dodge);
+        var pressed = false;
+        for (var f = entry + 1; f <= entry + 90; f++)
+            s.At(f, ctx =>
+            {
+                if (pressed)
+                {
+                    ctx.SendNextFrame(InputActions.Dodge, false);
+                    pressed = false;
+                }
+                var now = Ana.Motor.State == MotorState.Dodging;
+                if (now && !_dodging) _dodges++;
+                if (!now && _dodging && _dodges == 1)
+                {
+                    ctx.SendNextFrame(InputActions.Dodge, true);
+                    pressed = true;
+                }
+                _dodging = now;
+            }, "count Ana's dodges; dodge again as the first one ends");
+    }
+
+    protected override void MoreChecks(ScenarioScript s, int frame) =>
+        s.Check(frame, "Ana dodged twice", _ => _dodges == 2);
+}
+
+// Holsters on the first frame and sprints forward.
+public sealed class DungeonSprintOnEntryScenario : DungeonEntryMotionScenario
+{
+    public override string Name => "dungeon_sprint_on_entry";
+
+    protected override void Moves(ScenarioScript s, int entry) => s
+        .Tap(entry, InputActions.Holster)
+        .Press(entry, InputActions.MoveForward);
 }
 #endif

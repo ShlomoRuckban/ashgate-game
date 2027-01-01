@@ -130,6 +130,23 @@ public class ReportBuilderSyncTests
     }
 
     [Fact]
+    public void The_first_report_waits_while_a_dodge_or_attack_runs_and_later_ones_dont()
+    {
+        var tuning = new MotionTuning();
+        var b = new ReportBuilder(tuning, 0);
+        b.Clock.Welcome(1000, 0);
+        Assert.False(b.ReportDue(timedAction: false));
+        b.Pong(9, 1009, 10);
+        b.Pong(9 + tuning.SyncSpanTicks, 1009 + tuning.SyncSpanTicks, 10 + tuning.SyncSpanTicks);
+        Assert.True(b.Synced);
+        Assert.False(b.ReportDue(timedAction: true));
+        Assert.True(b.ReportDue(timedAction: false));
+        b.Next(11 + tuning.SyncSpanTicks, false, null, 6, new PresencePose(0, 0, 0, 0, PoseState.Idle, PoseFlags.None), MotorKind.Walk, MotionFlags.None,
+            new ReportedInput(0, 0, 0, 0, HeldButtons.None, 0, new ValueList<ReportedPress>([])), []);
+        Assert.True(b.ReportDue(timedAction: true));
+    }
+
+    [Fact]
     public void Pongs_closer_together_than_the_span_dont_start_the_reports_even_when_they_agree()
     {
         var tuning = new MotionTuning();

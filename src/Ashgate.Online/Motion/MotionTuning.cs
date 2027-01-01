@@ -44,7 +44,8 @@ public sealed record MotionTuning
 
     /// <summary>
     /// The most own ticks a player's first report after a forced state or getting back up is judged over (the town's first report has 30). The first
-    /// report after a join is judged over the server ticks since the join, at least this and at most <see cref="ClockBankTicks"/>.
+    /// report after a join is judged over the server ticks since the join, at least this and at most <see cref="ClockBankTicks"/>, at the
+    /// sprint's cap or back-to-back dodges' speed, whichever is faster, with the teleport distance raised to what that allows.
     /// </summary>
     public int FirstReportTicks { get; init; } = 30;
 
@@ -108,7 +109,8 @@ public sealed record MotionTuning
     /// </summary>
     public int LandingCarryTicks { get; init; } = 10;
 
-    /// <summary>No one report may move a player further than this, whatever its ticks allow: twice and a half a dodge.</summary>
+    /// <summary>No one report may move a player further than this, whatever its ticks allow: twice and a half a dodge (the first report after a join
+    /// may go as far as its allowance, <see cref="FirstReportTicks"/>).</summary>
     public float TeleportDistance { get; init; } = 10f;
 
     /// <summary>Ticks of rounding a dodge's length and spacing get: a dodge may last its data's ticks plus this, and start this much early.</summary>

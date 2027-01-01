@@ -105,7 +105,7 @@ public partial class TownPresenceClient : Node
         var local = _connection.LocalTick;
         if (_connection.Joins == _join && _dungeon.PingDue(local)) _connection.SendPing();
         var timed = motor.State is MotorState.Dodging or MotorState.Attacking;
-        if (!_dungeon.Synced || (!_dungeon.Started && timed)) return;
+        if (!_dungeon.ReportDue(timed)) return;
         if (!_dungeon.Started) GD.Print($"{Tag} dungeon reports start after {_dungeon.Pongs} pongs");
         var kind = ReportKinds.KindOf(motor.State, motor.Holstered, motor.IsRunning, motor.IsHovering);
         var report = _dungeon.Next(local, timed, Timeline.NewestTick is null ? null : Timeline.RenderTick,

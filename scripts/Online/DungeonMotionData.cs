@@ -24,6 +24,7 @@ public partial class DungeonMotionData : Resource
     [Export(PropertyHint.Range, "0,6000,1,suffix:ticks")] public int ClockSlewIntervalTicks { get; set; } = Defaults.ClockSlewIntervalTicks;
     [Export(PropertyHint.Range, "0,100,0.01")] public float ClockRateLimit { get; set; } = Defaults.ClockRateLimit;
     [Export(PropertyHint.Range, "0,6000,1,suffix:ticks")] public int ClockBankTicks { get; set; } = Defaults.ClockBankTicks;
+    [Export(PropertyHint.Range, "0,6000,1,suffix:ticks")] public int HitchCreditTicks { get; set; } = Defaults.HitchCreditTicks;
     [Export(PropertyHint.Range, "0,6000,1,suffix:ticks")] public int FirstReportTicks { get; set; } = Defaults.FirstReportTicks;
     [Export(PropertyHint.Range, "0,100,0.01")] public float WalkSpeedCap { get; set; } = Defaults.WalkSpeedCap;
     [Export(PropertyHint.Range, "0,100,0.01")] public float SprintSpeedCap { get; set; } = Defaults.SprintSpeedCap;
@@ -66,6 +67,7 @@ public partial class DungeonMotionData : Resource
         ClockSlewIntervalTicks = ClockSlewIntervalTicks,
         ClockRateLimit = ClockRateLimit,
         ClockBankTicks = ClockBankTicks,
+        HitchCreditTicks = HitchCreditTicks,
         FirstReportTicks = FirstReportTicks,
         WalkSpeedCap = WalkSpeedCap,
         SprintSpeedCap = SprintSpeedCap,

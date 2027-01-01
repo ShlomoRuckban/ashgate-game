@@ -238,4 +238,38 @@ public class CommitmentTests
     [InlineData(3, 2)]
     public void A_dodge_two_ticks_into_an_attack_still_breaks_the_commitment_under_a_server_hitch(int delay, int hitch) =>
         Assert.Equal(MotionLimit.Committed, Hitched(delay, hitch, 2, dodge: true));
+    // A modified client dates the report carrying its dodge start `jump` own ticks ahead over one server tick, or sends a walk 25 own
+    // ticks after the last report on the same server tick, 2 ticks into an attack committed for 22; twice, the server walked back
+    // to its own rate between them.
+    private MotionLimit[] ForwardDated(bool dodge, int jump)
+    {
+        var motion = Motion(id => id == "a" ? new ActionTiming(31, 31, 0, CommitTicks: 22) : null);
+        var bot = Walked(motion);
+        var broken = new MotionLimit[2];
+        for (var round = 0; round < 2; round++)
+        {
+            Assert.Equal(MotionOutcome.Taken, bot.Step(0, MotorKind.Attack, start: StartKind.Attack, actionId: "a").Outcome);
+            var r = dodge
+                ? bot.Step(0, MotorKind.Attack, presses: [CommandKind.Dodge]) is { Outcome: MotionOutcome.Taken }
+                    ? bot.Step(0.05f, MotorKind.Dodge, ticks: jump, serverTicks: 1, start: StartKind.Dodge) : throw new Xunit.Sdk.XunitException("press refused")
+                : bot.Step(0, MotorKind.Attack) is { Outcome: MotionOutcome.Taken }
+                    ? bot.Step(0.1f, MotorKind.Walk, ticks: jump, serverTicks: 0) : throw new Xunit.Sdk.XunitException("attack report refused");
+            broken[round] = r.Broken;
+            if (r.Forced is { } f) bot.Apply(f);
+            for (var i = 0; i < 60; i++)
+                if (bot.Step(0.05f) is { Forced: { } g }) bot.Apply(g);
+        }
+        return broken;
+    }
+
+    [Theory]
+    [InlineData(25)]
+    [InlineData(30)]
+    [InlineData(60)]
+    public void Forward_dated_dodge_start_keeps_its_commitment(int jump) =>
+        Assert.Equal([MotionLimit.Committed, MotionLimit.Committed], ForwardDated(dodge: true, jump));
+
+    [Fact]
+    public void A_walk_dated_ahead_on_the_same_server_tick_keeps_the_commitment() =>
+        Assert.Equal([MotionLimit.Committed, MotionLimit.Committed], ForwardDated(dodge: false, 25));
 }

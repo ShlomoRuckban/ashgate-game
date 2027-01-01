@@ -244,10 +244,11 @@ public sealed class DungeonMotion
         public long LastSentOwnTick { get; set; }
 
         /// <summary>
-        /// Own ticks the taken reports were judged over, in all: a commitment counts them, since a server hitch bunches judged ticks
-        /// at the clock's lead while these follow the ticks as sent, within the clock bank.
+        /// Own ticks the taken reports were judged over, in all, as far as <see cref="CreditBank"/> allowed: a commitment counts them,
+        /// since a server hitch bunches judged ticks at the clock's lead while these follow the ticks as sent.
         /// </summary>
         public long Credited { get; set; }
+        public double CreditBank { get; set; } = tuning.HitchCreditTicks;
 
         /// <summary>The own tick, as sent, of the last report allowed to repeat an own tick over one tick.</summary>
         public long? LastRepeatTick { get; set; }
@@ -736,6 +737,10 @@ public sealed class DungeonMotion
             bank = _tuning.ClockBankTicks;
             p.JoinedAt = null;
         }
+        // The join's and a forced state's first reports are judged over server ticks already, so they spend none of it.
+        var creditBank = CreditRefill(p, serverTick);
+        var creditTicks = p.LastOwnTick is null ? ticks : (int)Math.Min(ticks, Math.Floor(creditBank));
+        if (p.LastOwnTick is not null) creditBank -= creditTicks;
         var slackBank = p.LastOwnTick is null ? _tuning.SlackDistance
             : Math.Min(p.SlackBank + Math.Max(serverTick - p.LastServerTick, 0) * _tuning.SlackDistance / 60f, _tuning.SlackDistance);
 
@@ -776,7 +781,7 @@ public sealed class DungeonMotion
             if (broken == MotionLimit.None && !grounded && report.Pose.Y - p.BaseY > riseBudget + _tuning.SlackDistance) broken = MotionLimit.Rise;
             // A hit reaction (knockback, other), a new start or an action state of its own may end an action early; nothing else may.
             if (broken == MotionLimit.None && report.Motor is MotorKind.Walk or MotorKind.Sprint or MotorKind.Air or MotorKind.Dodge
-                && CommittedAt(act, judgeTick, p.LastOwnTick is null ? null : p.Credited + ticks) is { } c)
+                && CommittedAt(act, judgeTick, p.LastOwnTick is null ? null : p.Credited + creditTicks) is { } c)
             {
                 broken = MotionLimit.Committed;
                 commitBreak = c;
@@ -825,7 +830,8 @@ public sealed class DungeonMotion
         p.Pose = report.Pose;
         p.Motor = report.Motor;
         p.LastSentOwnTick = p.LastOwnTick is null ? report.OwnTick : Math.Max(report.OwnTick, p.LastSentOwnTick);
-        p.Credited += ticks;
+        p.Credited += creditTicks;
+        p.CreditBank = creditBank;
         p.LastOwnTick = Math.Max(judgeTick, p.LastOwnTick ?? long.MinValue);
         p.JudgeFromServerTick = null;
         p.LastServerTick = serverTick;
@@ -1046,11 +1052,14 @@ public sealed class DungeonMotion
 
     /// <summary>
     /// The credited own ticks (<see cref="Player.Credited"/>) at own tick <paramref name="sentTick"/>, as sent, of the report being judged:
-    /// those of the reports taken, plus its ticks as sent past the newest taken, at most what the clock bank holds now. Null before a
+    /// those of the reports taken, plus its ticks as sent past the newest taken, at most what the credit bank holds now. Null before a
     /// first report after a join or a forced state has been taken (nothing to count from).
     /// </summary>
     private long? CreditedAt(Player p, long sentTick, long serverTick) => p.LastOwnTick is null ? null
-        : p.Credited + Math.Clamp(sentTick - p.LastSentOwnTick, 0, (long)Math.Floor(Refill(p, serverTick)));
+        : p.Credited + Math.Clamp(sentTick - p.LastSentOwnTick, 0, (long)Math.Floor(CreditRefill(p, serverTick)));
+
+    private double CreditRefill(Player p, long serverTick) =>
+        Math.Min(p.CreditBank + Math.Max(serverTick - p.LastServerTick, 0) * (double)_tuning.ClockRateLimit, _tuning.HitchCreditTicks);
 
     private float Budgeted(float cap, float budget, int ticks) =>
         Math.Min(cap, _tuning.WalkSpeedCap + budget * MotionRules.TicksPerSecond / (_tuning.SpeedSlack * Math.Max(ticks, 1)));

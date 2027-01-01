@@ -241,6 +241,9 @@ public sealed class DungeonMotion
 
         /// <summary>The send tick of the forced state the next accepted report acknowledges (it is judged from then); null otherwise.</summary>
         public long? JudgeFromServerTick { get; set; }
+
+        /// <summary>The server tick of its join, until the first report after it is judged.</summary>
+        public long? JoinedAt { get; set; }
         public long LastServerTick { get; set; }
         public double ClockBank { get; set; }
         public float SlackBank { get; set; }
@@ -454,6 +457,7 @@ public sealed class DungeonMotion
         if (down) return;
         p.LastOwnTick = null;
         p.JudgeFromServerTick = null;
+        p.JoinedAt = null;
     }
 
     /// <summary>
@@ -470,6 +474,7 @@ public sealed class DungeonMotion
         p.LastOwnTick = null;
         p.JudgeFromServerTick = null;
         p.LastServerTick = serverTick;
+        p.JoinedAt = serverTick;
         p.LastFrameTick = long.MinValue;
         p.LastStartTick.Clear();
         p.LastArrivalTick = serverTick;
@@ -693,8 +698,12 @@ public sealed class DungeonMotion
         }
         else
         {
-            ticks = _tuning.FirstReportTicks;
+            // The first report after a join: its client may have moved since the join, while its clock settled.
+            ticks = p.JoinedAt is { } joined
+                ? (int)Math.Clamp(serverTick - joined, _tuning.FirstReportTicks, Math.Max(_tuning.ClockBankTicks, _tuning.FirstReportTicks))
+                : _tuning.FirstReportTicks;
             bank = _tuning.ClockBankTicks;
+            p.JoinedAt = null;
         }
         var slackBank = p.LastOwnTick is null ? _tuning.SlackDistance
             : Math.Min(p.SlackBank + Math.Max(serverTick - p.LastServerTick, 0) * _tuning.SlackDistance / 60f, _tuning.SlackDistance);

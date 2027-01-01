@@ -13,6 +13,7 @@ using Ashgate.Online;
 using Ashgate.Online.Motion;
 using Ashgate.Online.Presence;
 using Ashgate.Online.Protocol;
+using Ashgate.Online.Testing;
 using Ashgate.Testing;
 
 namespace Ashgate.Scenarios;
@@ -386,5 +387,60 @@ public sealed class SlamThenAttackScenario : DungeonDropScenario
         ctx.SendNextFrame(InputActions.MoveBack, true);
         ctx.SendNextFrame(InputActions.AttackLeft, true);
     }
+}
+/// <summary>
+/// Ana (the game, 100 ms one way on her connection, a round trip of about 12 ticks) and Bo (a bot connection standing still,
+/// reporting), a party in one dungeon process, at real time. Ana holds forward from the first frame her game is in the dungeon,
+/// with no wait for her clock, walking and then sprinting holstered.
+/// Her first report, whenever her clock lets it go, is taken: the dungeon sends her no forced state and breaks no limit, so she
+/// is never moved back to where she came in.
+/// </summary>
+public sealed class DungeonMoveOnEntryScenario : DungeonDropScenario
+{
+    private const int Go = 17;
+    private const int Last = Go + 160;
+    private HandReporter? _boHand;
+    private Godot.Vector3 _entry;
+
+    public override string Name => "dungeon_move_on_entry";
+
+    protected override void AnaEntered(ScenarioScript s, int frame) => s
+        .At(frame, _ => _entry = Ana.GlobalPosition, "note where Ana came in")
+        .Press(frame, InputActions.MoveForward);
+
+    protected override void BeforeEnter(ScenarioScript s, int frame) =>
+        s.At(frame, ctx => Connection(ctx).Conditions = new NetworkConditions(100, 0, 0, 1), "100 ms one way on Ana's connection");
+
+    private static PlayerController Ana => PlayerController.Local ?? throw new ScenarioFailure("no local player");
+
+    public override void Build(ScenarioScript s)
+    {
+        SetUpPartyInDungeon(s);
+        NoteDungeonIds(s);
+        s.At(Go, _ =>
+            {
+                _boHand = new HandReporter(_bo.Connection!);
+                _boHand.Watch();
+            }, "Bo stands and reports")
+            .Tap(Go + 40, InputActions.Holster)
+            .Release(Last - 20, InputActions.MoveForward);
+        for (var f = Go; f <= Last; f++) s.At(f, _ => _boHand!.Send(), "Bo stands");
+        s.Check(Last, "Ana's game reports to the dungeon", ctx => Presence(ctx)?.ReportsSent > 0)
+            .Check(Last, "Ana's game was sent no forced state", ctx => Presence(ctx)?.Dungeon is { ForcedApplied: 0, AppliedForcedId: 0 })
+            .Check(Last, "Ana ran away from where she came in and was never moved back", ctx =>
+            {
+                var away = Ana.GlobalPosition.DistanceTo(_entry);
+                ctx.Measured($"Ana is {away:0.00} m from where she came in");
+                return away > 5;
+            });
+        WaitDungeon(s, Last + 1, () => $"motion {Hero}", r => r.Split(' ') is ["ok", "0", _, "0", "0", ..], "the dungeon took Ana's run from her first report with no limit broken and no forced state");
+        AnaLeavesRun(s, Last + 2);
+        WaitRoutine(s, Last + 5, () => $"dungeon_routine {InstanceId} send_back {_bo.Character}", r => r == "ok sent", "ask the dungeon to send Bo back");
+        WaitInstanceEnded(s, Last + 6);
+        s.At(Last + 7, _ => _bo.Connection?.QueueFree(), "close Bo")
+            .End(Last + 8);
+    }
+
+    private static TownPresenceClient? Presence(ScenarioContext ctx) => ctx.Tree.CurrentScene?.GetNodeOrNull<TownPresenceClient>(TownPresenceClient.NodeName);
 }
 #endif

@@ -41,4 +41,6 @@ MinOneWayDelayTicks = 0
 HistoryTicks = 60
 LogIntervalTicks = 60
 PingIntervalTicks = 30
+SyncPingIntervalTicks = 3
+SyncSpanTicks = 20
 HitstunJitterTicks = 2

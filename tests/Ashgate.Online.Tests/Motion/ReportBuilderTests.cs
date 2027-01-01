@@ -78,13 +78,20 @@ public class ReportBuilderTests
     }
 
     [Fact]
-    public void Pings_go_at_once_then_every_interval()
+    public void Pings_go_at_once_then_quickly_until_the_reports_start_then_every_interval()
     {
-        var b = Welcomed();
-        var interval = new MotionTuning().PingIntervalTicks;
+        var tuning = new MotionTuning();
+        var b = new ReportBuilder(tuning, 0);
+        b.Clock.Welcome(1000, 0);
         Assert.True(b.PingDue(10));
-        Assert.False(b.PingDue(10 + interval - 1));
-        Assert.True(b.PingDue(10 + interval));
+        Assert.False(b.PingDue(10 + tuning.SyncPingIntervalTicks - 1));
+        Assert.True(b.PingDue(10 + tuning.SyncPingIntervalTicks));
+        b.Pong(10, 1010, 10);
+        b.Pong(40, 1040, 40);
+        Assert.True(b.Synced);
+        Assert.True(b.PingDue(50));
+        Assert.False(b.PingDue(50 + tuning.PingIntervalTicks - 1));
+        Assert.True(b.PingDue(50 + tuning.PingIntervalTicks));
     }
 }
 
@@ -116,8 +123,38 @@ public class ReportBuilderSyncTests
         Assert.False(b.Synced);
         b.Pong(pingSentLocalTick: 80, replyTick: 110, localTick: 81);
         Assert.True(b.Synced);
+        Assert.Equal(3, b.Pongs);
         var own = b.Next(82, false, null, 6, new PresencePose(0, 0, 0, 0, PoseState.Idle, PoseFlags.None), MotorKind.Walk, MotionFlags.None,
             new ReportedInput(0, 0, 0, 0, HeldButtons.None, 0, new ValueList<ReportedPress>([])), []).OwnTick;
         Assert.InRange(own - 111, -2, 2);
+    }
+
+    [Fact]
+    public void Pongs_closer_together_than_the_span_dont_start_the_reports_even_when_they_agree()
+    {
+        var tuning = new MotionTuning();
+        var b = new ReportBuilder(tuning, 0);
+        b.Clock.Welcome(1000, 0);
+        for (var local = 10; local < 10 + tuning.SyncSpanTicks; local += tuning.SyncPingIntervalTicks)
+        {
+            b.Pong(local - 1, 1000 + local - 1, local);
+            Assert.False(b.Synced);
+        }
+        b.Pong(9 + tuning.SyncSpanTicks, 1009 + tuning.SyncSpanTicks, 10 + tuning.SyncSpanTicks);
+        Assert.True(b.Synced);
+    }
+
+    [Fact]
+    public void Once_the_samples_agree_the_estimate_takes_them_whole_so_a_first_pong_a_few_ticks_over_leaves_nothing_behind()
+    {
+        // The first pong is 5 ticks over, inside the snap distance, so the later exact samples would only ease in.
+        var b = new ReportBuilder(new MotionTuning(), 0);
+        b.Clock.Welcome(1000, 0);
+        b.Pong(9, 1014, 10);
+        for (var local = 13; !b.Synced && local < 100; local += 3) b.Pong(local - 1, 1000 + local - 1, local);
+        Assert.True(b.Synced);
+        var own = b.Next(100, false, null, 6, new PresencePose(0, 0, 0, 0, PoseState.Idle, PoseFlags.None), MotorKind.Walk, MotionFlags.None,
+            new ReportedInput(0, 0, 0, 0, HeldButtons.None, 0, new ValueList<ReportedPress>([])), []).OwnTick;
+        Assert.InRange(own - 1000, 100 - 1, 100 + 1);
     }
 }

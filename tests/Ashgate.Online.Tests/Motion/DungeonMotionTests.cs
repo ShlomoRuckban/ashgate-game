@@ -30,6 +30,25 @@ public class DungeonMotionTests
         id == "s" ? new ActionTiming(10, 60, 100, 0, ActionMotors.ChargeRun | ActionMotors.Launch | ActionMotors.Hover) : null;
 
     [Fact]
+    public void The_first_report_after_a_join_is_judged_over_the_server_ticks_since_the_join_up_to_the_clock_bank_never_under_the_fixed_span()
+    {
+        // A client moving while its clock settles: 50 ticks of walking since the join is more than the fixed 30 would allow.
+        var bot = new MotionBot(Motion());
+        bot.Join();
+        Assert.Equal(MotionOutcome.Taken, bot.Step(Distance(Tuning.WalkSpeedCap, 50), ticks: 50).Outcome);
+
+        var late = new MotionBot(Motion(), id: 2);
+        late.Join();
+        // A quick first report keeps the fixed span: 10 ticks after the join, 30 ticks' walk is taken.
+        var quick = new MotionBot(Motion(), id: 3);
+        quick.Join();
+        Assert.Equal(MotionOutcome.Taken, quick.Step(Distance(Tuning.WalkSpeedCap, Tuning.FirstReportTicks), ticks: 10).Outcome);
+
+        // Past the bank, only the bank's ticks count.
+        Assert.Equal(MotionOutcome.Forced, late.Step(Distance(Tuning.WalkSpeedCap, Tuning.ClockBankTicks + 60), ticks: Tuning.ClockBankTicks + 60).Outcome);
+    }
+
+    [Fact]
     public void Reports_within_the_limits_are_taken_and_become_the_server_pose()
     {
         var motion = Motion();

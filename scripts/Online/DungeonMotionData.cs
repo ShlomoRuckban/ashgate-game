@@ -53,6 +53,8 @@ public partial class DungeonMotionData : Resource
     [Export(PropertyHint.Range, "0,6000,1,suffix:ticks")] public int HistoryTicks { get; set; } = Defaults.HistoryTicks;
     [Export(PropertyHint.Range, "0,6000,1,suffix:ticks")] public int LogIntervalTicks { get; set; } = Defaults.LogIntervalTicks;
     [Export(PropertyHint.Range, "1,600,1,suffix:ticks")] public int PingIntervalTicks { get; set; } = Defaults.PingIntervalTicks;
+    [Export(PropertyHint.Range, "1,600,1,suffix:ticks")] public int SyncPingIntervalTicks { get; set; } = Defaults.SyncPingIntervalTicks;
+    [Export(PropertyHint.Range, "1,600,1,suffix:ticks")] public int SyncSpanTicks { get; set; } = Defaults.SyncSpanTicks;
     [Export(PropertyHint.Range, "0,60,1,suffix:ticks")] public int HitstunJitterTicks { get; set; } = Defaults.HitstunJitterTicks;
 
     public MotionTuning ToTuning() => new()
@@ -94,6 +96,8 @@ public partial class DungeonMotionData : Resource
         HistoryTicks = HistoryTicks,
         LogIntervalTicks = LogIntervalTicks,
         PingIntervalTicks = PingIntervalTicks,
+        SyncPingIntervalTicks = SyncPingIntervalTicks,
+        SyncSpanTicks = SyncSpanTicks,
         HitstunJitterTicks = HitstunJitterTicks,
     };
 

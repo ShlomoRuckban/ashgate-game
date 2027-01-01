@@ -42,7 +42,10 @@ public sealed record MotionTuning
     /// </summary>
     public int ClockBankTicks { get; init; } = 60;
 
-    /// <summary>The own ticks a player's first report after a join or a forced state is judged over (the town's first report has 30).</summary>
+    /// <summary>
+    /// The most own ticks a player's first report after a forced state or getting back up is judged over (the town's first report has 30). The first
+    /// report after a join is judged over the server ticks since the join, at least this and at most <see cref="ClockBankTicks"/>.
+    /// </summary>
     public int FirstReportTicks { get; init; } = 30;
 
     /// <summary>Walking or running on the ground: <c>MovementTuning.RunSpeed</c>.</summary>
@@ -141,6 +144,15 @@ public sealed record MotionTuning
     /// <summary>Local ticks between the client's pings in a dungeon, which keep its estimate of the server's tick.</summary>
     public int PingIntervalTicks { get; init; } = 30;
 
+    /// <summary>Local ticks between the client's pings in a dungeon until its reports start (<see cref="SyncSpanTicks"/>).</summary>
+    public int SyncPingIntervalTicks { get; init; } = 3;
+
+    /// <summary>
+    /// The client's reports start once its ping samples over at least this many local ticks agree within
+    /// <see cref="OwnTickToleranceTicks"/>: a span its ticks still catch up on a load's hitch over doesn't agree.
+    /// </summary>
+    public int SyncSpanTicks { get; init; } = 20;
+
     /// <summary>
     /// Ticks of jitter margin on a hit reaction's window, after the reports already in flight (the player's round trip) when the
     /// hit's event went out: walk and sprint poses inside it still move the reaction's start point (plan M8.6e, "Hitstun").
@@ -219,6 +231,8 @@ public sealed record MotionTuning
             HistoryTicks = Ticks(HistoryTicks, 1, 6000, d.HistoryTicks, nameof(HistoryTicks)),
             LogIntervalTicks = Ticks(LogIntervalTicks, 1, 60 * 60, d.LogIntervalTicks, nameof(LogIntervalTicks)),
             PingIntervalTicks = Ticks(PingIntervalTicks, 1, 600, d.PingIntervalTicks, nameof(PingIntervalTicks)),
+            SyncPingIntervalTicks = Ticks(SyncPingIntervalTicks, 1, 600, d.SyncPingIntervalTicks, nameof(SyncPingIntervalTicks)),
+            SyncSpanTicks = Ticks(SyncSpanTicks, 1, 600, d.SyncSpanTicks, nameof(SyncSpanTicks)),
             HitstunJitterTicks = Ticks(HitstunJitterTicks, 0, 60, d.HitstunJitterTicks, nameof(HitstunJitterTicks)),
         };
         // Shorter than these, a re-send would come before any report could acknowledge, and the hold would read ticks the history lost.

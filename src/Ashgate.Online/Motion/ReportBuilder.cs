@@ -29,23 +29,40 @@ public sealed class ReportBuilder
     /// <summary>
     /// A pong came back (<see cref="ServerTickEstimate.Pong"/>). The welcome's tick alone can be far behind after a scene load's
     /// hitch, and a pong that comes while the client's ticks still catch up on that hitch overstates the server's lead, which the
-    /// own tick, never going back, would keep. So reports wait until two pongs in a row agree within
-    /// <see cref="MotionTuning.OwnTickToleranceTicks"/>.
+    /// own tick, never going back, would keep. So reports wait until the samples over at least <see cref="MotionTuning.SyncSpanTicks"/>
+    /// local ticks agree within <see cref="MotionTuning.OwnTickToleranceTicks"/>, and the estimate then takes the newest whole.
     /// </summary>
     public void Pong(long pingSentLocalTick, long replyTick, long localTick)
     {
         Clock.Pong(pingSentLocalTick, replyTick, localTick);
         var roundTrip = localTick - pingSentLocalTick;
         if (roundTrip < 0 || replyTick < 0) return;
+        Pongs++;
+        if (Synced) return;
         var sample = replyTick + roundTrip / 2.0 - localTick;
-        if (_lastSample is { } last && Math.Abs(sample - last) <= _tuning.OwnTickToleranceTicks) Synced = true;
-        _lastSample = sample;
+        _samples.Add((localTick, sample));
+        _samples.RemoveAll(s => s.Local < localTick - 2 * _tuning.SyncSpanTicks);
+        for (var i = _samples.Count - 2; i >= 0; i--)
+        {
+            if (Math.Abs(_samples[i].Sample - sample) > _tuning.OwnTickToleranceTicks) break;
+            if (localTick - _samples[i].Local < _tuning.SyncSpanTicks) continue;
+            Synced = true;
+            Clock.Settle(pingSentLocalTick, replyTick, localTick);
+            _samples.Clear();
+            return;
+        }
     }
 
-    private double? _lastSample;
+    private readonly List<(long Local, double Sample)> _samples = [];
 
-    /// <summary>Two pongs in a row agreed on the server's tick: reports may go.</summary>
+    /// <summary>Pongs taken so far.</summary>
+    public int Pongs { get; private set; }
+
+    /// <summary>The samples over <see cref="MotionTuning.SyncSpanTicks"/> agreed on the server's tick: reports may go.</summary>
     public bool Synced { get; private set; }
+
+    /// <summary>A report was built: the first waits until no dodge or attack runs, so none starts before the reports do.</summary>
+    public bool Started => _sequence > 0;
 
     /// <summary>The last forced state applied, which every report names.</summary>
     public uint AppliedForcedId { get; private set; }
@@ -79,10 +96,15 @@ public sealed class ReportBuilder
 
     private long? _lastPing;
 
-    /// <summary>Whether a ping is due on local tick <paramref name="localTick"/> (the first at once, then every <see cref="MotionTuning.PingIntervalTicks"/>); true marks it sent.</summary>
+    /// <summary>
+    /// Whether a ping is due on local tick <paramref name="localTick"/> (the first at once, then every
+    /// <see cref="MotionTuning.SyncPingIntervalTicks"/> until <see cref="Synced"/>, every <see cref="MotionTuning.PingIntervalTicks"/>
+    /// after); true marks it sent.
+    /// </summary>
     public bool PingDue(long localTick)
     {
-        if (_lastPing is { } last && localTick - last < _tuning.PingIntervalTicks) return false;
+        var interval = Synced ? _tuning.PingIntervalTicks : _tuning.SyncPingIntervalTicks;
+        if (_lastPing is { } last && localTick - last < interval) return false;
         _lastPing = localTick;
         return true;
     }

@@ -57,6 +57,11 @@ public abstract class DungeonPartyScenario : DungeonHandoffScenario
     {
     }
 
+    /// <summary>Steps on <paramref name="frame"/>, the first after Ana's game entered the dungeon, before Bo hops there.</summary>
+    protected virtual void AnaEntered(ScenarioScript s, int frame)
+    {
+    }
+
     protected void SetUpPartyInDungeon(ScenarioScript s, bool boJoins = true)
     {
         var link = ServerProcess.FreeUdpPort();
@@ -102,8 +107,9 @@ public abstract class DungeonPartyScenario : DungeonHandoffScenario
             }, "Ana presses Ready and Bo answers Ready")
             .WaitUntil(12, "the countdown runs for both", ctx => Hud(ctx).View.Start == StartView.Countdown && _bo.View.Start == StartView.Countdown, NetSeconds)
             .WaitUntil(13, "Bo's connection was handed its dungeon", _ => _boHandoff is not null, BootSeconds)
-            .WaitUntil(13, "Ana's game followed its handoff into the dungeon", InDungeonScene, NetSeconds)
-            .Check(14, "Bo's handoff names the town's address and the one dungeon port", _ => _boHandoff is { Address: "" } h && h.Port == DungeonPort)
+            .WaitUntil(13, "Ana's game followed its handoff into the dungeon", InDungeonScene, NetSeconds);
+        AnaEntered(s, 14);
+        s.Check(14, "Bo's handoff names the town's address and the one dungeon port", _ => _boHandoff is { Address: "" } h && h.Port == DungeonPort)
             .At(14, _ => _bo.Connection!.Hop("127.0.0.1", _boHandoff!.Port), "Bo's connection hops to the dungeon")
             .WaitUntil(14, "the dungeon welcomed Bo", _ => _bo.Connection!.Status == ConnectionStatus.Connected, NetSeconds);
         if (boJoins)

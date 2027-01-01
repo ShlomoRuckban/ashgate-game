@@ -322,6 +322,80 @@ public sealed class DungeonReportLimitsScenario : DungeonDropScenario
     private static bool Near(PresencePose a, PresencePose b) => Math.Abs(a.X - b.X) < 0.01f && Math.Abs(a.Y - b.Y) < 0.01f && Math.Abs(a.Z - b.Z) < 0.01f;
 }
 /// <summary>
+/// Ana (the game) and Bo (a bot connection reporting by hand), a party in one dungeon process, at real time, against the dungeon
+/// scene's floor on the server. Bo stands at his start pose (taken: it is on the floor), then reports walking up off the floor, 0.07 m
+/// a tick: forced state 1 and the <c>Floor</c> log line, before he is half a metre up. Back at the held pose, he reports an air
+/// state rising 0.3 m and hovers there: forced state 2 and the <c>Fall</c> log line within a second.
+/// </summary>
+public sealed class DungeonFloorLimitsScenario : DungeonDropScenario
+{
+    private const int Settle = 30;
+    private HandReporter? _hand;
+    private PresencePose _floor;
+    private float _risen;
+
+    public override string Name => "dungeon_floor_limits";
+
+    public override void Build(ScenarioScript s)
+    {
+        SetUpPartyInDungeon(s);
+        NoteDungeonIds(s);
+        s.At(17, _ =>
+        {
+            _hand = new HandReporter(_bo.Connection!);
+            _hand.Watch();
+            _floor = _hand.Pose;
+        }, "Bo reports by hand from his start pose");
+        var f = Stand(s, 18, Settle);
+        WaitDungeon(s, f, () => $"motion {_bo.Character}", r => r.Split(' ') is ["ok", "0", _, "0", ..], "standing on the floor at his start pose broke nothing");
+        f++;
+        for (var d = 0; d < 40; d++)
+        {
+            s.At(f + d, _ =>
+            {
+                if (_hand!.Forced.Count >= 1)
+                {
+                    _hand.Send();
+                    return;
+                }
+                _risen += 0.07f;
+                _hand.Send(_floor with { Y = _floor.Y + _risen, State = PoseState.Moving });
+            }, "Bo walks up off the floor, 0.07 m a tick");
+        }
+        f += 40;
+        s.WaitUntil(f, "Bo was sent forced state 1, back on the floor", _ => _hand!.Forced.Any(m => m.Id == 1 && Math.Abs(m.Pose.Y - _floor.Y) < 0.5f), NetSeconds)
+            .WaitUntil(f, "the dungeon logged the floor limit", _ => DungeonLogged($"player {_boDungeonId} {DungeonMotion.ForcedLine}: Floor"), NetSeconds);
+        f = Stand(s, f + 1, 70);
+        for (var d = 0; d < 90; d++)
+        {
+            var up = Math.Min(0.1f * (d + 1), 0.3f);
+            s.At(f + d, _ =>
+            {
+                if (_hand!.Forced.Count >= 2) _hand.Send();
+                else _hand.Send(_hand.Pose with { Y = _hand.Pose.Y + up, State = PoseState.Airborne }, MotorKind.Air);
+            }, "Bo jumps 0.3 m and hovers there");
+        }
+        f += 90;
+        s.WaitUntil(f, "Bo was sent forced state 2", _ => _hand!.Forced.Any(m => m.Id == 2), NetSeconds)
+            .WaitUntil(f, "the dungeon logged the fall limit", _ => DungeonLogged($"player {_boDungeonId} {DungeonMotion.ForcedLine}: Fall"), NetSeconds);
+        f = Stand(s, f + 1, Settle);
+        WaitDungeon(s, f, () => $"motion {_bo.Character}", r => r.Split(' ') is ["ok", "2", _, "2", "0", ..], "the dungeon holds 2 breaks for Bo, forced state 2 acknowledged");
+        AnaLeavesRun(s, f + 1);
+        WaitRoutine(s, f + 4, () => $"dungeon_routine {InstanceId} send_back {_bo.Character}", r => r == "ok sent", "ask the dungeon to send Bo back");
+        WaitInstanceEnded(s, f + 5);
+        s.At(f + 6, _ => _bo.Connection?.QueueFree(), "close Bo")
+            .End(f + 7);
+    }
+
+    // Bo stands where the dungeon holds him for `frames` frames, a report each; returns the frame after.
+    private int Stand(ScenarioScript s, int from, int frames)
+    {
+        for (var i = 0; i < frames; i++) s.At(from + i, _ => _hand!.Send(), "Bo stands still");
+        return from + frames;
+    }
+}
+
+/// <summary>
 /// Ana (the game) and Bo (a bot connection standing still, reporting), a party in one dungeon process, at real time. Ana jumps,
 /// slams with S+LMB once she is high enough, lands, and taps L1 on the tick after the slam's recovery ends, well inside the slam's
 /// whole length (its drop is only the longest it may last). The L1 starts, and the dungeon took it all with no limit broken and no

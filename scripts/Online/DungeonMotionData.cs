@@ -56,6 +56,12 @@ public partial class DungeonMotionData : Resource
     [Export(PropertyHint.Range, "1,600,1,suffix:ticks")] public int SyncPingIntervalTicks { get; set; } = Defaults.SyncPingIntervalTicks;
     [Export(PropertyHint.Range, "1,600,1,suffix:ticks")] public int SyncSpanTicks { get; set; } = Defaults.SyncSpanTicks;
     [Export(PropertyHint.Range, "0,60,1,suffix:ticks")] public int HitstunJitterTicks { get; set; } = Defaults.HitstunJitterTicks;
+    [Export(PropertyHint.Range, "0,10,0.01,suffix:m")] public float FloorToleranceM { get; set; } = Defaults.FloorToleranceM;
+    [Export(PropertyHint.Range, "0,10,0.01,suffix:m")] public float OnFloorToleranceM { get; set; } = Defaults.OnFloorToleranceM;
+    [Export(PropertyHint.Range, "0,600,1,suffix:ticks")] public int AirOnFloorTicks { get; set; } = Defaults.AirOnFloorTicks;
+    [Export(PropertyHint.Range, "0,60,1,suffix:ticks")] public int FallSlackTicks { get; set; } = Defaults.FallSlackTicks;
+    [Export(PropertyHint.Range, "0,600,1,suffix:ticks")] public int DodgeHitStopTicks { get; set; } = Defaults.DodgeHitStopTicks;
+    [Export(PropertyHint.Range, "1,1000,0.1,suffix:m")] public float FloorProbeDepthM { get; set; } = Defaults.FloorProbeDepthM;
 
     public MotionTuning ToTuning() => new()
     {
@@ -99,6 +105,12 @@ public partial class DungeonMotionData : Resource
         SyncPingIntervalTicks = SyncPingIntervalTicks,
         SyncSpanTicks = SyncSpanTicks,
         HitstunJitterTicks = HitstunJitterTicks,
+        FloorToleranceM = FloorToleranceM,
+        OnFloorToleranceM = OnFloorToleranceM,
+        AirOnFloorTicks = AirOnFloorTicks,
+        FallSlackTicks = FallSlackTicks,
+        DodgeHitStopTicks = DodgeHitStopTicks,
+        FloorProbeDepthM = FloorProbeDepthM,
     };
 
     /// <summary>

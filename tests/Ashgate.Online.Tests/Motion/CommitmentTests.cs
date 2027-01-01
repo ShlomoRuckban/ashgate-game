@@ -136,8 +136,10 @@ public class CommitmentTests
 
         foreach (var shown in new[] { MotorKind.Knockback, MotorKind.Other })
         {
-            var hit = Walked(Motion(Actions));
+            var motion = Motion(Actions);
+            var hit = Walked(motion);
             Assert.Equal(MotionOutcome.Taken, hit.Step(0, MotorKind.Attack, start: StartKind.Attack, actionId: "a").Outcome);
+            motion.Hitstun(hit.Id, new ReactionState(ReactionKind.Flinch, hit.Own + 1, 0, 1, 0, 1.2f, 8, 30), hit.Server);
             Assert.Equal(MotionOutcome.Taken, hit.Step(0.05f, shown).Outcome);
         }
 
@@ -167,14 +169,15 @@ public class CommitmentTests
     [Fact]
     public void The_rise_limit_is_the_movement_datas_jump_and_its_break_logs_the_height_and_allowance()
     {
-        var up = 8f / 60f;
-        var high = new MovementTuning { JumpHeight = 3f };
+        // A steady climb under a light gravity, so only the rise holds it (not the fall under gravity).
+        var up = 7f / 60f;
+        var high = new MovementTuning { JumpHeight = 3f, Gravity = 1f };
         var jumper = Walked(Motion(Actions, high));
-        for (var i = 0; i < 24; i++) Assert.Equal(MotionOutcome.Taken, jumper.Step(0, MotorKind.Air, dy: up).Outcome);
+        for (var i = 0; i < 22; i++) Assert.Equal(MotionOutcome.Taken, jumper.Step(0, MotorKind.Air, dy: up).Outcome);
 
-        var plain = Walked(Motion(Actions));
+        var plain = Walked(Motion(Actions, new MovementTuning { Gravity = 1f }));
         MotionResult? broken = null;
-        for (var i = 0; i < 24 && broken is null; i++)
+        for (var i = 0; i < 22 && broken is null; i++)
             if (plain.Step(0, MotorKind.Air, dy: up) is { Outcome: MotionOutcome.Forced } r) broken = r;
         Assert.Equal(MotionLimit.Rise, broken?.Broken);
         // The allowance is the default jump's 1.3 m times the 1.25 slack plus the 0.05 m slack distance.

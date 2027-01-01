@@ -1,3 +1,4 @@
+using Ashgate.Combat.Movement;
 using Ashgate.Online.Protocol;
 
 namespace Ashgate.Online.Motion;
@@ -102,7 +103,13 @@ public sealed class ReportBuilder
         if (_frames.Count > 0 && _frames[^1].Tick == own) _frames[^1] = stamped;
         else _frames.Add(stamped);
         while (_frames.Count > _tuning.RedundantInputFrames) _frames.RemoveAt(0);
-        foreach (var (kind, id) in started) _starts.Add(new ReportedStart(own, kind, kind == StartKind.Dodge ? "" : id));
+        _lastOwn = own;
+        foreach (var (kind, id) in started)
+        {
+            _starts.Add(new ReportedStart(own, kind, kind == StartKind.Dodge ? "" : id));
+            if (kind == StartKind.Dodge) _lastDodge = own;
+            else _lastAction = (own, id);
+        }
         _starts.RemoveAll(s => s.OwnTick < _frames[0].Tick);
         while (_starts.Count > PlayerReportMessage.MaxStarts) _starts.RemoveAt(0);
         var view = viewTick is { } v ? (long)Math.Floor(v) : own - Math.Max(interpolationDelayTicks, 0);
@@ -125,6 +132,26 @@ public sealed class ReportBuilder
         return true;
     }
 
+    private long? _lastOwn;
+    private long? _lastDodge;
+    private (long Tick, string Id)? _lastAction;
+
+    /// <summary>
+    /// After a forced state: the own ticks from the last report's until a dodge start, and until an attack or skill start, is outside the
+    /// spacing the server carries over a limit break (<see cref="DungeonMotion"/> refuses a start inside it, with no i-frames or hits),
+    /// counted from this client's newest starts, taken back or not (the server's spacing is never newer). 0 when none holds.
+    /// </summary>
+    /// <param name="actions">The attack and skill frame data by id, as the server's lookup has it (<see cref="ActionTimings"/>).</param>
+    public StartHold CarriedHold(DodgeTuning dodge, Func<string, ActionTiming?> actions)
+    {
+        if (_lastOwn is not { } now) return default;
+        var dodgeLeft = _lastDodge is { } d ? d + dodge.Sanitized(out _).TotalTicks - _tuning.DodgeSlackTicks - now : 0;
+        var actionLeft = _lastAction is { } a
+            ? a.Tick + (actions(a.Id)?.SpacingTicks ?? _tuning.MinAttackSpacingTicks) - _tuning.AttackSlackTicks - now
+            : 0;
+        return new StartHold((int)Math.Clamp(dodgeLeft, 0, int.MaxValue), (int)Math.Clamp(actionLeft, 0, int.MaxValue));
+    }
+
     /// <summary>A forced state arrived; true when it is new and the player must be moved to its pose (a re-send of the one applied isn't).</summary>
     public bool Apply(ForcedStateMessage forced)
     {
@@ -136,3 +163,6 @@ public sealed class ReportBuilder
         return true;
     }
 }
+
+/// <summary>Own ticks a client holds back its dodge starts and its attack and skill starts after a forced state (<see cref="ReportBuilder.CarriedHold"/>).</summary>
+public readonly record struct StartHold(int DodgeTicks, int ActionTicks);

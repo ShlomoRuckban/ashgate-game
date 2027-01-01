@@ -35,6 +35,8 @@ public partial class TownPresenceClient : Node
     private PresenceTuning _tuning = new();
     private int _join;
     private ReportBuilder? _dungeon;
+    // The attack and skill frame data by id, as the dungeon server's lookup has it; built at the first forced state.
+    private Dictionary<string, ActionTiming>? _actions;
 
     public SnapshotTimeline Timeline { get; private set; } = new(new PresenceTuning().InterpolationDelayTicks);
 
@@ -150,7 +152,13 @@ public partial class TownPresenceClient : Node
                 player.Teleport(at, forced.Pose.Yaw);
                 // A press buffered before the move would start an action the server refuses (a dodge from a mashed press).
                 player.DropBufferedPresses();
-                GD.Print($"{Tag} forced state {forced.Id} from the server: moved to {at}, actions from own tick {forced.CancelFromTick} taken back");
+                // As would a start inside the spacing the server carries past the move.
+                var (dodge, movement, attacks) = player.ReportData();
+                _actions ??= DungeonActions.Build(attacks, movement);
+                var hold = _dungeon.CarriedHold(dodge, id => _actions.TryGetValue(id, out var timing) ? timing : null);
+                player.HoldStarts(hold.DodgeTicks, hold.ActionTicks);
+                GD.Print($"{Tag} forced state {forced.Id} from the server: moved to {at}, actions from own tick {forced.CancelFromTick} taken back; "
+                    + $"dodges held {hold.DodgeTicks} ticks, attacks and skills {hold.ActionTicks}");
                 break;
             case TownSnapshotMessage snapshot:
                 if (!Timeline.Arrive(snapshot.ServerTick)) break;

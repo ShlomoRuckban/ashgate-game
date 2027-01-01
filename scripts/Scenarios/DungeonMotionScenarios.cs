@@ -409,14 +409,28 @@ public abstract class DungeonEntryMotionScenario : DungeonDropScenario
 
     protected virtual void MoreChecks(ScenarioScript s, int frame) { }
 
+    /// <summary>The one-way delay on Ana's connection.</summary>
+    protected virtual int DelayMs => 100;
+
     protected override void AnaEntered(ScenarioScript s, int frame)
     {
         s.At(frame, _ => _entry = Ana.GlobalPosition, "note where Ana came in");
         Moves(s, frame);
+        var reported = false;
+        for (var f = frame; f <= Last; f++)
+        {
+            var at = f;
+            s.At(f, ctx =>
+            {
+                if (reported || Presence(ctx)?.ReportsSent is not > 0) return;
+                reported = true;
+                ctx.Measured($"Ana's first report went {at - frame} frames after she came in");
+            }, "note Ana's first report");
+        }
     }
 
     protected override void BeforeEnter(ScenarioScript s, int frame) =>
-        s.At(frame, ctx => Connection(ctx).Conditions = new NetworkConditions(100, 0, 0, 1), "100 ms one way on Ana's connection");
+        s.At(frame, ctx => Connection(ctx).Conditions = new NetworkConditions(DelayMs, 0, 0, 1), $"{DelayMs} ms one way on Ana's connection");
 
     protected static PlayerController Ana => PlayerController.Local ?? throw new ScenarioFailure("no local player");
 
@@ -497,10 +511,13 @@ public sealed class DungeonDodgeOnEntryScenario : DungeonEntryMotionScenario
         s.Check(frame, "Ana dodged twice", _ => _dodges == 2);
 }
 
-// Holsters on the first frame and sprints forward.
+// Holsters on the first frame and sprints forward, on a delay long enough that the sprint before the first report passes the
+// teleport distance.
 public sealed class DungeonSprintOnEntryScenario : DungeonEntryMotionScenario
 {
     public override string Name => "dungeon_sprint_on_entry";
+
+    protected override int DelayMs => 300;
 
     protected override void Moves(ScenarioScript s, int entry) => s
         .Tap(entry, InputActions.Holster)

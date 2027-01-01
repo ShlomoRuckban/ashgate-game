@@ -398,6 +398,30 @@ public class ForcedStateTests
     }
 
     [Fact]
+    public void A_client_applying_each_forced_state_of_a_fast_chain_is_not_dropped()
+    {
+        var (motion, bot, first) = Broken();
+        var start = bot.Server;
+        var sent = new Dictionary<long, ForcedStateMessage> { [start] = first };
+        var dropped = new List<long>();
+        // A forced state every 10 ticks; the client applies each 12 ticks after its send, so its reports always name the one before the latest.
+        for (var t = start + 1; t <= start + 400; t++)
+        {
+            if ((t - start) % 10 == 0 && t <= start + 200) sent[t] = motion.Force(bot.Id, MotionBot.Pose(0), t, "room sealed")!;
+            if (sent.TryGetValue(t - 12, out var applying))
+            {
+                bot.Apply(applying);
+                bot.Server = t - 1;
+                var result = bot.Step(0);
+                Assert.Equal(applying.Id == motion.ForcedOf(bot.Id)!.LatestId ? MotionOutcome.Taken : MotionOutcome.StaleForced, result.Outcome);
+            }
+            if (motion.Step(t).Drops.Count > 0) dropped.Add(t);
+        }
+        Assert.Empty(dropped);
+        Assert.False(motion.ForcedOf(bot.Id)!.Pending);
+    }
+
+    [Fact]
     public void A_newer_forced_state_keeps_the_earliest_cancel_tick_still_in_force()
     {
         var (motion, bot, first) = Broken();

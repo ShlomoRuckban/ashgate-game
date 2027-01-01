@@ -46,7 +46,8 @@ public enum ForcedStep
 /// the last id its client applied. While the latest is unacknowledged its re-send comes every <see cref="MotionTuning.ForcedAckLimitTicks"/>
 /// (same id and pose), at most <see cref="MotionTuning.ForcedResendCap"/> times, then the player is dropped. A newer forced state
 /// replaces an unacknowledged one: only the higher id needs acknowledging, it cancels from the earlier cancel tick when that is
-/// earlier, and the drop still comes that long after the first unacknowledged one went out. The acknowledging own tick is the own
+/// earlier, and the drop still comes that long after the first unacknowledged one went out, or after the newest unacknowledged one
+/// a report names as applied. The acknowledging own tick is the own
 /// tick on which the client applied the latest id (the first report naming it says so), else that report's own tick, never later
 /// than that report's and never earlier than the send tick plus <see cref="MotionTuning.MinOneWayDelayTicks"/>. Actions stamped from
 /// the cancel tick up to that own tick are refused, for every forced state whose window a clamped tick can still reach.
@@ -56,6 +57,7 @@ public sealed class ForcedStates
     private const int KeptWindows = 16;
     private readonly MotionTuning _tuning;
     private readonly List<(long From, long Until)> _windows = [];
+    private readonly List<(uint Id, long SentTick)> _unacknowledged = [];
     private long _forcedTick;
     private long _pendingSince;
     private long _lastSentTick;
@@ -99,11 +101,13 @@ public sealed class ForcedStates
         {
             _pendingSince = serverTick;
             Resends = 0;
+            _unacknowledged.Clear();
         }
         Latest = new ForcedStateMessage(LatestId, Math.Max(serverTick, 0), Math.Clamp(cancel, 0, Math.Max(serverTick, 0)), pose, reaction);
         Pending = true;
         AcknowledgedTick = null;
         _forcedTick = _lastSentTick = serverTick;
+        _unacknowledged.Add((LatestId, serverTick));
         // A clamped tick is never older than the view-lag cap, so a window ending before that can refuse nothing more.
         _windows.RemoveAll(w => w.Until < serverTick - _tuning.ViewLagCapTicks);
         while (_windows.Count >= KeptWindows) _windows.RemoveAt(0);
@@ -126,7 +130,22 @@ public sealed class ForcedStates
         var applied = appliedTick is { } at ? Math.Min(at, ownTick) : ownTick;
         AcknowledgedTick = Math.Max(applied, Latest.ServerTick + _tuning.MinOneWayDelayTicks);
         Pending = false;
+        _unacknowledged.Clear();
         _windows.Add((Latest.CancelFromTick, AcknowledgedTick.Value));
+    }
+
+    /// <summary>
+    /// A report named <paramref name="appliedId"/>, an unacknowledged id below the latest: its client is alive and applying, so the
+    /// drop and the re-send cap count again from that forced state's send (a client applying nothing is still dropped on time).
+    /// </summary>
+    public void AppliedEarlier(uint appliedId)
+    {
+        if (!Pending) return;
+        var at = _unacknowledged.FindIndex(u => u.Id == appliedId);
+        if (at < 0) return;
+        _pendingSince = Math.Max(_pendingSince, _unacknowledged[at].SentTick);
+        Resends = 0;
+        _unacknowledged.RemoveRange(0, at + 1);
     }
 
     /// <summary>
@@ -144,7 +163,7 @@ public sealed class ForcedStates
     public ForcedStep Step(long serverTick)
     {
         if (!Pending || Dropped) return ForcedStep.None;
-        // Timed from the first unacknowledged send: newer forced states (room seals) before an acknowledgement don't put it off.
+        // Timed from the first unacknowledged send (or the newest one a report names): newer forced states alone don't put it off.
         var dropAfter = (long)(_tuning.ForcedResendCap + 1) * _tuning.ForcedAckLimitTicks;
         if (serverTick - _pendingSince >= dropAfter || (Resends >= _tuning.ForcedResendCap && serverTick - _lastSentTick >= _tuning.ForcedAckLimitTicks))
         {

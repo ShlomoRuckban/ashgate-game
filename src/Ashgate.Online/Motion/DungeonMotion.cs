@@ -551,6 +551,7 @@ public sealed class DungeonMotion
         }
         if (applied == AppliedIdCheck.Stale)
         {
+            p.Forced.AppliedEarlier(report.AppliedForcedId);
             StaleReports++;
             return MotionResult.Of(MotionOutcome.StaleForced);
         }

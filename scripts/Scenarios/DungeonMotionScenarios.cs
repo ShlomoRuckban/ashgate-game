@@ -107,6 +107,8 @@ public sealed class DungeonMovementSweepScenario : DungeonDropScenario
     {
         SetUpPartyInDungeon(s);
         NoteDungeonIds(s);
+        s.WaitUntil(17, "Ana's game reports to the dungeon (two pongs agreed on the server's tick)", ctx =>
+            ctx.Tree.CurrentScene?.GetNodeOrNull<TownPresenceClient>(TownPresenceClient.NodeName)?.Dungeon is { Synced: true }, NetSeconds, setup: true);
         s.At(17, ctx =>
             {
                 var progress = PlayerController.Local!.SkillProgress ?? throw new ScenarioFailure("Ana has no skill progress");
@@ -325,6 +327,8 @@ public sealed class SlamThenAttackScenario : DungeonDropScenario
     {
         SetUpPartyInDungeon(s);
         NoteDungeonIds(s);
+        s.WaitUntil(17, "Ana's game reports to the dungeon (two pongs agreed on the server's tick)", ctx =>
+            ctx.Tree.CurrentScene?.GetNodeOrNull<TownPresenceClient>(TownPresenceClient.NodeName)?.Dungeon is { Synced: true }, NetSeconds, setup: true);
         s.At(17, _ =>
             {
                 _boHand = new HandReporter(_bo.Connection!);

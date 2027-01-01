@@ -92,6 +92,10 @@ public partial class DungeonServer : Node
     // The dungeon's entry, where a first join starts, and the layers its floors are on (the player's ledge probe's).
     private PresencePose _entry;
     private uint _floorMask = 1;
+    // What the players' bodies stand on (the scene's player's collision mask) and their capsule's radius, for the movement limits' floor query.
+    private uint _bodyMask = 1;
+    private float _bodyRadius;
+    private readonly PhysicsRayQueryParameters3D _floorQuery = new();
 
     public ServerConfig? Config { get; private set; }
 
@@ -197,10 +201,9 @@ public partial class DungeonServer : Node
         _presence = new TownPresence(tuning, spawn, line => GD.Print($"{Tag} {line}"));
         var motionTuning = DungeonMotionData.Load(Tag);
         var (dodge, movement, attacks) = _playerData!.Value;
-        var actions = ActionTimings.Build([.. attacks.Left, .. attacks.Right, attacks.DownAttack], attacks.Slam,
-            [.. SkillCatalog.Current.Skills, .. RunedSkills()], movement, aerial: attacks.Air);
+        var actions = DungeonActions.Build(attacks, movement);
         _motion = new DungeonMotion(motionTuning, dodge, id => actions.TryGetValue(id, out var timing) ? timing : null, line => GD.Print($"{Tag} {line}"),
-            movement: movement);
+            movement: movement, floorBelow: FloorBelow);
         GD.Print($"{Tag} movement limits: view-lag cap {motionTuning.ViewLagCapTicks} ticks, {actions.Count} actions' frame data");
         GD.Print($"{Tag} scene {DungeonRun.DungeonScene}: {_scene!.Rooms.Count} rooms, quiet; players spawn at ({spawn.X:0.##}, {spawn.Y:0.##}, {spawn.Z:0.##}); "
             + $"snapshots every {tuning.SnapshotIntervalTicks} ticks");
@@ -316,6 +319,7 @@ public partial class DungeonServer : Node
             _peer.Close();
         }
         _link?.Dispose();
+        _floorQuery.Dispose();
         _backend?.Dispose();
         _console?.Dispose();
     }
@@ -629,6 +633,8 @@ public partial class DungeonServer : Node
         }
         var spawn = scene.GetNodeOrNull<Node3D>("SpawnPoint")?.Transform ?? player.Transform;
         _floorMask = player.LedgeProbeMask;
+        _bodyMask = player.CollisionMask;
+        _bodyRadius = BodyContacts.FlatRadius(player);
         // The scene's own player carries the data every client's player moves by.
         _playerData = player.ReportData();
         foreach (var child in scene.GetChildren())
@@ -722,6 +728,32 @@ public partial class DungeonServer : Node
         return _scene!.GetWorld3D().DirectSpaceState.IntersectRay(query).Count > 0;
     }
 
+    private static readonly Vector3[] RimDirections = [Vector3.Zero, Vector3.Right, Vector3.Left, Vector3.Forward, Vector3.Back];
+
+    /// <summary>
+    /// The height of the highest floor below <paramref name="pose"/> (what a player's body stands on) under the middle of its capsule or
+    /// four points on its rim, within <see cref="MotionTuning.FloorProbeDepthM"/>, or null; for <see cref="DungeonMotion"/>'s limits.
+    /// Each ray starts a radius above the feet, so a rim point over a slope that rises above them still finds it.
+    /// Cost: 5 ray casts per judged report (estimate, unmeasured).
+    /// </summary>
+    private float? FloorBelow(PresencePose pose)
+    {
+        var space = _scene!.GetWorld3D().DirectSpaceState;
+        var lift = _bodyRadius + FloorProbeLift;
+        var depth = _motion?.Tuning.FloorProbeDepthM ?? new MotionTuning().FloorProbeDepthM;
+        float? highest = null;
+        foreach (var direction in RimDirections)
+        {
+            var at = new Vector3(pose.X, pose.Y, pose.Z) + direction * _bodyRadius;
+            _floorQuery.From = at + Vector3.Up * lift;
+            _floorQuery.To = at + Vector3.Down * depth;
+            _floorQuery.CollisionMask = _bodyMask;
+            using var hit = space.IntersectRay(_floorQuery);
+            if (hit.Count > 0 && hit["position"].AsVector3().Y is var y && (highest is null || y > highest)) highest = y;
+        }
+        return highest;
+    }
+
 #if DEBUG
     /// <summary>Test only: the server moves player <paramref name="playerId"/> to the pose it holds, as a room seal would; the forced state's id, or null.</summary>
     public uint? ForceForTest(long playerId)
@@ -780,15 +812,6 @@ public partial class DungeonServer : Node
         if (result.Outcome is not (MotionOutcome.Taken or MotionOutcome.Forced) || _motion.PoseOf(player.PlayerId) is not { } pose) return;
         _presence!.Taken(player.PlayerId, pose, _motion.LastSequenceOf(player.PlayerId) ?? 0, _tick);
         if (_nodes.TryGetValue(player.PlayerId, out var node)) Place(node, pose);
-    }
-
-    // Every rune copy of a skill the session's items can make: a use resolves from one of them while its rune counts.
-    private static IEnumerable<Ashgate.Combat.Skills.SkillData> RunedSkills()
-    {
-        var runes = LootSession.RuneSkills;
-        foreach (var item in LootSession.Current.Catalog.Items.Where(i => i.Rune is not null))
-            foreach (var rarity in Enum.GetValues<Ashgate.Combat.Items.Rarity>())
-                if (runes.SkillAt(item.Id, rarity) is { } skill) yield return skill;
     }
 
     /// <summary>

@@ -346,21 +346,22 @@ public class ForcedStateTests
         var bot = new MotionBot(motion);
         bot.Join();
         for (var i = 0; i < 60; i++) bot.Step(0.1f);
-        for (var i = 0; i < 10; i++) Assert.Equal(MotionOutcome.Taken, bot.Step(0, MotorKind.Air, dy: 0.15f).Outcome);
+        // Launch states: a steady climb, which an air span's fall under gravity wouldn't allow.
+        for (var i = 0; i < 10; i++) Assert.Equal(MotionOutcome.Taken, bot.Step(0, MotorKind.Launch, dy: 0.15f).Outcome);
         var forced = bot.Step(5f, MotorKind.Air).Forced!;
         Assert.Equal(1.5f, forced.Pose.Y, 3);
         bot.Apply(forced);
         // From the forced pose 1.5 m up, still airborne: the jump's rise counts from the ground it left, not from there.
-        Assert.Equal(MotionOutcome.Taken, bot.Step(0, MotorKind.Air, dy: 0.15f).Outcome);
-        Assert.Equal(MotionLimit.Rise, bot.Step(0, MotorKind.Air, dy: 0.15f).Broken);
+        Assert.Equal(MotionOutcome.Taken, bot.Step(0, MotorKind.Launch, dy: 0.15f).Outcome);
+        Assert.Equal(MotionLimit.Rise, bot.Step(0, MotorKind.Launch, dy: 0.15f).Broken);
 
         // A move by the server puts it somewhere new: the rise counts afresh from there.
         var moved = new MotionBot(motion, id: 2);
         moved.Join();
         for (var i = 0; i < 60; i++) moved.Step(0.1f);
-        for (var i = 0; i < 10; i++) moved.Step(0, MotorKind.Air, dy: 0.15f);
+        for (var i = 0; i < 10; i++) moved.Step(0, MotorKind.Launch, dy: 0.15f);
         moved.Apply(motion.Force(moved.Id, MotionBot.Pose(moved.X, 5), moved.Server, "room sealed")!);
-        for (var i = 0; i < 8; i++) Assert.Equal(MotionOutcome.Taken, moved.Step(0, MotorKind.Air, dy: 0.15f).Outcome);
+        for (var i = 0; i < 8; i++) Assert.Equal(MotionOutcome.Taken, moved.Step(0, MotorKind.Launch, dy: 0.15f).Outcome);
     }
 
     [Fact]

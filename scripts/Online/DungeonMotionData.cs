@@ -24,6 +24,7 @@ public partial class DungeonMotionData : Resource
     [Export(PropertyHint.Range, "0,6000,1,suffix:ticks")] public int ClockSlewIntervalTicks { get; set; } = Defaults.ClockSlewIntervalTicks;
     [Export(PropertyHint.Range, "0,100,0.01")] public float ClockRateLimit { get; set; } = Defaults.ClockRateLimit;
     [Export(PropertyHint.Range, "0,6000,1,suffix:ticks")] public int ClockBankTicks { get; set; } = Defaults.ClockBankTicks;
+    [Export(PropertyHint.Range, "0,6000,1,suffix:ticks")] public int StallRecoveryTicks { get; set; } = Defaults.StallRecoveryTicks;
     [Export(PropertyHint.Range, "0,6000,1,suffix:ticks")] public int FirstReportTicks { get; set; } = Defaults.FirstReportTicks;
     [Export(PropertyHint.Range, "0,100,0.01")] public float WalkSpeedCap { get; set; } = Defaults.WalkSpeedCap;
     [Export(PropertyHint.Range, "0,100,0.01")] public float SprintSpeedCap { get; set; } = Defaults.SprintSpeedCap;
@@ -55,6 +56,8 @@ public partial class DungeonMotionData : Resource
     [Export(PropertyHint.Range, "1,600,1,suffix:ticks")] public int PingIntervalTicks { get; set; } = Defaults.PingIntervalTicks;
     [Export(PropertyHint.Range, "1,600,1,suffix:ticks")] public int SyncPingIntervalTicks { get; set; } = Defaults.SyncPingIntervalTicks;
     [Export(PropertyHint.Range, "1,600,1,suffix:ticks")] public int SyncSpanTicks { get; set; } = Defaults.SyncSpanTicks;
+    [Export(PropertyHint.Range, "0,60,1,suffix:ticks")] public int SyncToleranceTicks { get; set; } = Defaults.SyncToleranceTicks;
+    [Export(PropertyHint.Range, "1,6000,1,suffix:ticks")] public int SyncTimeoutTicks { get; set; } = Defaults.SyncTimeoutTicks;
     [Export(PropertyHint.Range, "0,60,1,suffix:ticks")] public int HitstunJitterTicks { get; set; } = Defaults.HitstunJitterTicks;
 
     public MotionTuning ToTuning() => new()
@@ -67,6 +70,7 @@ public partial class DungeonMotionData : Resource
         ClockSlewIntervalTicks = ClockSlewIntervalTicks,
         ClockRateLimit = ClockRateLimit,
         ClockBankTicks = ClockBankTicks,
+        StallRecoveryTicks = StallRecoveryTicks,
         FirstReportTicks = FirstReportTicks,
         WalkSpeedCap = WalkSpeedCap,
         SprintSpeedCap = SprintSpeedCap,
@@ -98,6 +102,8 @@ public partial class DungeonMotionData : Resource
         PingIntervalTicks = PingIntervalTicks,
         SyncPingIntervalTicks = SyncPingIntervalTicks,
         SyncSpanTicks = SyncSpanTicks,
+        SyncToleranceTicks = SyncToleranceTicks,
+        SyncTimeoutTicks = SyncTimeoutTicks,
         HitstunJitterTicks = HitstunJitterTicks,
     };
 

@@ -156,7 +156,7 @@ public class DungeonMotionTests
     }
 
     [Fact]
-    public void A_client_clock_running_one_and_a_half_times_fast_breaks_the_own_tick_rate_limit()
+    public void A_client_clock_running_one_and_a_half_times_fast_breaks_an_own_tick_limit()
     {
         var motion = Motion();
         var bot = Walked(motion);
@@ -169,8 +169,9 @@ public class DungeonMotionTests
             serverTicks += advance;
             result = bot.Step(0.1f, serverTicks: advance);
         }
-        Assert.Equal(MotionLimit.OwnTickRate, result!.Broken);
-        // The 60-tick bank drains by 0.45 a server tick: about 133 server ticks (the arithmetic of the defaults).
+        // Its lead grows by 0.5 a server tick and passes the bank plus the tolerance (62) after about 124 server ticks, before the
+        // 60-tick bank, draining by 0.45 a server tick, is empty after about 133 (the arithmetic of the defaults).
+        Assert.Equal(MotionLimit.OwnTickLead, result!.Broken);
         Assert.InRange(serverTicks, 110, 160);
     }
 

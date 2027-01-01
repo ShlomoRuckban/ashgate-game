@@ -37,10 +37,19 @@ public sealed record MotionTuning
     public float ClockRateLimit { get; init; } = 1.05f;
 
     /// <summary>
-    /// The most own ticks a player can have banked: a report may move its own tick this far at once (reports held back by a
-    /// stall arrive together), and a client clock running fast drains the bank by its excess until a report breaks the limit.
+    /// The most own ticks a player can have banked, spent by its own ticks as sent: a report may move its own tick this far at once
+    /// (reports held back by a stall arrive together), and a client clock running fast drains the bank by its excess until a report
+    /// breaks the limit. It is the longest supported stall or server hitch: an honest one longer than about this breaks
+    /// <see cref="MotionLimit.OwnTickRate"/> once. An own tick more than this plus <see cref="OwnTickToleranceTicks"/> ahead of the
+    /// server breaks <see cref="MotionLimit.OwnTickLead"/>.
     /// </summary>
     public int ClockBankTicks { get; init; } = 60;
+
+    /// <summary>
+    /// Server ticks, after a stall's held reports start to arrive, within which the server takes a current report from the player
+    /// again (one whose own tick the view-lag cap didn't clamp): the stall scenarios' bound.
+    /// </summary>
+    public int StallRecoveryTicks { get; init; } = 10;
 
     /// <summary>
     /// The most own ticks a player's first report after a forced state or getting back up is judged over (the town's first report has 30). The first
@@ -134,8 +143,11 @@ public sealed record MotionTuning
     /// <summary>Re-sends of one forced state before the player is dropped as a dead connection.</summary>
     public int ForcedResendCap { get; init; } = 5;
 
-    /// <summary>The fewest ticks a forced state takes to reach its client; the acknowledging own tick is never earlier than its send tick plus this.</summary>
-    public int MinOneWayDelayTicks { get; init; } = 0;
+    /// <summary>
+    /// The fewest ticks a forced state takes to reach its client; the acknowledging own tick is never earlier than its send tick plus
+    /// this, and a measured round trip is never shorter than twice this.
+    /// </summary>
+    public int MinOneWayDelayTicks { get; init; } = 1;
 
     /// <summary>Own ticks of accepted reports each player's history keeps: the hold (the view-lag cap) with room to spare.</summary>
     public int HistoryTicks { get; init; } = 60;
@@ -154,6 +166,16 @@ public sealed record MotionTuning
     /// <see cref="OwnTickToleranceTicks"/>: a span its ticks still catch up on a load's hitch over doesn't agree.
     /// </summary>
     public int SyncSpanTicks { get; init; } = 20;
+
+    /// <summary>How far apart the client's ping samples may be and still agree on the server's tick (<see cref="SyncSpanTicks"/>).</summary>
+    public int SyncToleranceTicks { get; init; } = 2;
+
+    /// <summary>
+    /// Local ticks after the first pong when the client's reports start even though no samples agreed (a link whose round trip
+    /// swings too much), from the sample with the shortest round trip: the first report after a join then still comes within the
+    /// clock bank on a supported link.
+    /// </summary>
+    public int SyncTimeoutTicks { get; init; } = 30;
 
     /// <summary>
     /// Ticks of jitter margin on a hit reaction's window, after the reports already in flight (the player's round trip) when the
@@ -204,6 +226,7 @@ public sealed record MotionTuning
             ClockSlewIntervalTicks = Ticks(ClockSlewIntervalTicks, 1, 600, d.ClockSlewIntervalTicks, nameof(ClockSlewIntervalTicks)),
             ClockRateLimit = Between(ClockRateLimit, 1, 2, d.ClockRateLimit, nameof(ClockRateLimit)),
             ClockBankTicks = Ticks(ClockBankTicks, 1, 600, d.ClockBankTicks, nameof(ClockBankTicks)),
+            StallRecoveryTicks = Ticks(StallRecoveryTicks, 0, 600, d.StallRecoveryTicks, nameof(StallRecoveryTicks)),
             FirstReportTicks = Ticks(FirstReportTicks, 1, 600, d.FirstReportTicks, nameof(FirstReportTicks)),
             WalkSpeedCap = Positive(WalkSpeedCap, d.WalkSpeedCap, nameof(WalkSpeedCap)),
             SprintSpeedCap = Positive(SprintSpeedCap, d.SprintSpeedCap, nameof(SprintSpeedCap)),
@@ -235,6 +258,8 @@ public sealed record MotionTuning
             PingIntervalTicks = Ticks(PingIntervalTicks, 1, 600, d.PingIntervalTicks, nameof(PingIntervalTicks)),
             SyncPingIntervalTicks = Ticks(SyncPingIntervalTicks, 1, 600, d.SyncPingIntervalTicks, nameof(SyncPingIntervalTicks)),
             SyncSpanTicks = Ticks(SyncSpanTicks, 1, 600, d.SyncSpanTicks, nameof(SyncSpanTicks)),
+            SyncToleranceTicks = Ticks(SyncToleranceTicks, 0, 60, d.SyncToleranceTicks, nameof(SyncToleranceTicks)),
+            SyncTimeoutTicks = Ticks(SyncTimeoutTicks, 1, 6000, d.SyncTimeoutTicks, nameof(SyncTimeoutTicks)),
             HitstunJitterTicks = Ticks(HitstunJitterTicks, 0, 60, d.HitstunJitterTicks, nameof(HitstunJitterTicks)),
         };
         // Shorter than these, a re-send would come before any report could acknowledge, and the hold would read ticks the history lost.

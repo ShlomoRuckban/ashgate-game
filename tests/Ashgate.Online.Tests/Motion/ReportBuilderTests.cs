@@ -131,8 +131,8 @@ public class ReportBuilderSyncTests
     public void A_pong_taken_while_the_client_catches_up_on_a_hitch_doesnt_start_the_reports()
     {
         // As measured in a dungeon scenario on one core: the first pong came while the client's ticks were 9 behind its schedule,
-        // the next ones after it caught up (30 local ticks in 356 ms).
-        var b = new ReportBuilder(new MotionTuning(), 0);
+        // the next ones after it caught up (30 local ticks in 356 ms). These pongs come 30 ticks apart, so no timeout may start them.
+        var b = new ReportBuilder(new MotionTuning { SyncTimeoutTicks = 600 }, 0);
         b.Clock.Welcome(40, 5);
         b.Pong(pingSentLocalTick: 20, replyTick: 59, localTick: 21);
         b.Pong(pingSentLocalTick: 50, replyTick: 80, localTick: 51);
@@ -189,5 +189,41 @@ public class ReportBuilderSyncTests
         var own = b.Next(100, false, null, 6, new PresencePose(0, 0, 0, 0, PoseState.Idle, PoseFlags.None), MotorKind.Walk, MotionFlags.None,
             new ReportedInput(0, 0, 0, 0, HeldButtons.None, 0, new ValueList<ReportedPress>([])), []).OwnTick;
         Assert.InRange(own - 1000, 100 - 1, 100 + 1);
+    }
+
+    [Fact]
+    public void Of_the_samples_that_agree_the_one_with_the_shortest_round_trip_is_taken()
+    {
+        // All within the tolerance of the newest; the first two are exact, the newest (a 4-tick round trip whose out leg took 3) is 2 over.
+        var tuning = new MotionTuning();
+        var b = new ReportBuilder(tuning, 0);
+        b.Clock.Welcome(1000, 0);
+        b.Pong(pingSentLocalTick: 2, replyTick: 1006, localTick: 10);
+        b.Pong(pingSentLocalTick: 18, replyTick: 1019, localTick: 20);
+        b.Pong(pingSentLocalTick: 26, replyTick: 1030, localTick: 10 + tuning.SyncSpanTicks);
+        Assert.True(b.Synced);
+        Assert.False(b.SyncTimedOut);
+        Assert.Equal(1040, b.Clock.TargetTick(40));
+    }
+
+    [Fact]
+    public void Samples_that_never_agree_start_the_reports_at_the_timeout_from_the_shortest_round_trip()
+    {
+        // A link whose round trip swings between 2 ticks (exact samples) and 14 (a slow out leg: 4 over), so no run of samples agrees.
+        var tuning = new MotionTuning();
+        var b = new ReportBuilder(tuning, 0);
+        b.Clock.Welcome(1000, 0);
+        var first = 10L;
+        var local = first;
+        for (var i = 0; !b.Synced && local < 200; i++, local += tuning.SyncPingIntervalTicks)
+        {
+            var exact = i % 2 == 1;
+            b.Pong(local - (exact ? 2 : 14), exact ? 999 + local : 997 + local, local);
+        }
+        Assert.True(b.Synced);
+        Assert.True(b.SyncTimedOut);
+        Assert.InRange(local - tuning.SyncPingIntervalTicks - first, tuning.SyncTimeoutTicks, tuning.SyncTimeoutTicks + tuning.SyncPingIntervalTicks);
+        // The 2-tick samples are exact.
+        Assert.Equal(1300, b.Clock.TargetTick(300));
     }
 }

@@ -68,9 +68,10 @@ public static class DungeonRoutines
                     + FormattableString.Invariant($"{server.ReportsNotInDungeon} {at.X:0.###} {at.Y:0.###} {at.Z:0.###}");
             },
             // "motion <character id>": "<breaks> <clamps> <latest forced id> <pending 0|1> <re-sends> <refused reports> <town reports ignored>
-            // <starts taken>": the player's limit breaks and clamped ticks, its latest forced state and whether it waits for its acknowledgement
-            // with its re-sends, then the reports refused for a forced-state id never sent and the town pose reports ignored (all players), and
-            // the player's dodge, attack and skill starts taken.
+            // <starts taken> <stalls> <last stall's recovery ticks, -1 for none> <round trip ticks>": the player's limit breaks and clamped ticks,
+            // its latest forced state and whether it waits for its acknowledgement with its re-sends, then the reports refused for a forced-state
+            // id never sent and the town pose reports ignored (all players), the player's dodge, attack and skill starts taken, its stalls, the
+            // server ticks its last stall took to recover, and the round trip its cancel windows use.
             ["motion"] = (server, args) =>
             {
                 var players = server.Players ?? throw new InvalidOperationException("the dungeon has no players yet");
@@ -79,7 +80,8 @@ public static class DungeonRoutines
                 var player = players.Players.FirstOrDefault(p => p.CharacterId == id) ?? throw new InvalidOperationException($"character {id} isn't in the dungeon");
                 var forced = motion.ForcedOf(player.PlayerId) ?? throw new InvalidOperationException($"player {player.PlayerId} has no movement");
                 return $"{motion.BreaksOf(player.PlayerId)} {motion.ClampsOf(player.PlayerId)} {forced.LatestId} {(forced.Pending ? 1 : 0)} {forced.Resends} "
-                    + $"{motion.RefusedReports} {server.TownReportsIgnored} {motion.StartsTakenOf(player.PlayerId)}";
+                    + $"{motion.RefusedReports} {server.TownReportsIgnored} {motion.StartsTakenOf(player.PlayerId)} "
+                    + $"{motion.StallsOf(player.PlayerId)} {motion.LastStallRecoveryOf(player.PlayerId) ?? -1} {motion.RoundTripOf(player.PlayerId)}";
             },
             // "force <character id>": the server moves the player to the pose it holds (as a room seal would): "<forced id>".
             ["force"] = (server, args) =>

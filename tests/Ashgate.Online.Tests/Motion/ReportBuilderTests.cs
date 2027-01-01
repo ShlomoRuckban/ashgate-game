@@ -91,14 +91,33 @@ public class ReportBuilderTests
 public class ReportBuilderSyncTests
 {
     [Fact]
-    public void Reports_wait_for_the_first_pong_which_corrects_a_late_welcome_sample()
+    public void Reports_wait_for_two_pongs_that_agree_which_correct_a_late_welcome_sample()
     {
         var b = new ReportBuilder(new MotionTuning(), 0);
-        // The welcome's sample is 15 ticks behind (a load hitch after it): only a pong sets it right.
+        // The welcome's sample is 15 ticks behind (a load hitch after it): only pongs set it right.
         b.Clock.Welcome(1000, 10);
         Assert.False(b.Synced);
         b.Pong(pingSentLocalTick: 20, replyTick: 1026, localTick: 22);
-        Assert.True(b.Synced);
+        Assert.False(b.Synced);
         Assert.Equal(1027, b.Clock.TargetTick(22));
+        b.Pong(pingSentLocalTick: 50, replyTick: 1056, localTick: 52);
+        Assert.True(b.Synced);
+    }
+
+    [Fact]
+    public void A_pong_taken_while_the_client_catches_up_on_a_hitch_doesnt_start_the_reports()
+    {
+        // As measured in a dungeon scenario on one core: the first pong came while the client's ticks were 9 behind its schedule,
+        // the next ones after it caught up (30 local ticks in 356 ms).
+        var b = new ReportBuilder(new MotionTuning(), 0);
+        b.Clock.Welcome(40, 5);
+        b.Pong(pingSentLocalTick: 20, replyTick: 59, localTick: 21);
+        b.Pong(pingSentLocalTick: 50, replyTick: 80, localTick: 51);
+        Assert.False(b.Synced);
+        b.Pong(pingSentLocalTick: 80, replyTick: 110, localTick: 81);
+        Assert.True(b.Synced);
+        var own = b.Next(82, false, null, 6, new PresencePose(0, 0, 0, 0, PoseState.Idle, PoseFlags.None), MotorKind.Walk, MotionFlags.None,
+            new ReportedInput(0, 0, 0, 0, HeldButtons.None, 0, new ValueList<ReportedPress>([])), []).OwnTick;
+        Assert.InRange(own - 111, -2, 2);
     }
 }

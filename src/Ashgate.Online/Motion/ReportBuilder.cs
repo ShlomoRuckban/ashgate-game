@@ -27,16 +27,24 @@ public sealed class ReportBuilder
     public ServerTickEstimate Clock { get; }
 
     /// <summary>
-    /// A pong came back (<see cref="ServerTickEstimate.Pong"/>). Until the first, the estimate has only the welcome's tick, which a
-    /// scene load's hitch can leave far behind, so no report is sent before it.
+    /// A pong came back (<see cref="ServerTickEstimate.Pong"/>). The welcome's tick alone can be far behind after a scene load's
+    /// hitch, and a pong that comes while the client's ticks still catch up on that hitch overstates the server's lead, which the
+    /// own tick, never going back, would keep. So reports wait until two pongs in a row agree within
+    /// <see cref="MotionTuning.OwnTickToleranceTicks"/>.
     /// </summary>
     public void Pong(long pingSentLocalTick, long replyTick, long localTick)
     {
         Clock.Pong(pingSentLocalTick, replyTick, localTick);
-        Synced = true;
+        var roundTrip = localTick - pingSentLocalTick;
+        if (roundTrip < 0 || replyTick < 0) return;
+        var sample = replyTick + roundTrip / 2.0 - localTick;
+        if (_lastSample is { } last && Math.Abs(sample - last) <= _tuning.OwnTickToleranceTicks) Synced = true;
+        _lastSample = sample;
     }
 
-    /// <summary>A pong has come back: reports may go.</summary>
+    private double? _lastSample;
+
+    /// <summary>Two pongs in a row agreed on the server's tick: reports may go.</summary>
     public bool Synced { get; private set; }
 
     /// <summary>The last forced state applied, which every report names.</summary>

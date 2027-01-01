@@ -773,7 +773,6 @@ public partial class DungeonServer : Node
         if (_nodes.TryGetValue(player.PlayerId, out var node)) Place(node, pose);
     }
 
-    /// <summary>Each tick: forced states still unacknowledged are sent again, and a player that never acknowledged one is dropped.</summary>
     // Every rune copy of a skill the session's items can make: a use resolves from one of them while its rune counts.
     private static IEnumerable<Ashgate.Combat.Skills.SkillData> RunedSkills()
     {
@@ -783,6 +782,7 @@ public partial class DungeonServer : Node
                 if (runes.SkillAt(item.Id, rarity) is { } skill) yield return skill;
     }
 
+    /// <summary>Each tick: forced states still unacknowledged are sent again, and a player that never acknowledged one is dropped.</summary>
     private void StepMotion()
     {
         var step = _motion!.Step(_tick);

@@ -580,8 +580,8 @@ public sealed class DungeonMovementSweepDelayScenario : DungeonMovementSweepScen
     protected override int DelayMs => 50;
 }
 
-// The shield charge from the dungeon scene's first frame (dodge held, forward held until 35 frames in): the charge run's speed
-// is over the entry allowance's cap for the ground, so only the server ticks before Ana could move keep it inside.
+// The shield charge from the dungeon scene's first frame (dodge held, forward held until 35 frames in). The scene's load runs
+// several physics ticks in its first frames, so the first report can cover the whole 60-tick entry allowance of dodge and charge.
 public sealed class DungeonChargeOnEntryScenario : DungeonEntryMotionScenario
 {
     private bool _charged;

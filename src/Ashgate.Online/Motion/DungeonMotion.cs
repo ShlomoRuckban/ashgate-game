@@ -795,7 +795,7 @@ public sealed class DungeonMotion
         else
         {
             // The first report after a join: its client may have moved since the join, while its clock settled, in any way it moves on
-            // the ground (dodges and sprints included), so it is judged at the fastest of them.
+            // the ground (dodges, sprints and the shield charge's run included), so it is judged at the fastest of them.
             joinReport = true;
             ticks = p.JoinedAt is { } joined
                 ? (int)Math.Clamp(serverTick - joined, _tuning.FirstReportTicks, Math.Max(_tuning.ClockBankTicks, _tuning.FirstReportTicks))
@@ -1101,8 +1101,9 @@ public sealed class DungeonMotion
 
     private long Clamp(long tick, long serverTick) => Clamp(tick, serverTick, _tuning.ViewLagCapTicks);
 
-    // The fastest a player moves on the ground with no action's budget: a sprint, or dodges back to back.
-    private float JoinSpeedCap => Math.Max(_tuning.SprintSpeedCap, _dodge.Distance * MotionRules.TicksPerSecond / Math.Max(_dodge.TotalTicks, 1));
+    // The fastest a player moves on the ground: a sprint, dodges back to back, or a charge run (its start isn't seen before the first report).
+    private float JoinSpeedCap => Math.Max(Math.Max(_tuning.SprintSpeedCap, _tuning.ChargeRunSpeedCap),
+        _dodge.Distance * MotionRules.TicksPerSecond / Math.Max(_dodge.TotalTicks, 1));
 
     private double Refill(Player p, long serverTick) =>
         Math.Min(p.ClockBank + Math.Max(serverTick - p.LastServerTick, 0) * (double)_tuning.ClockRateLimit, _tuning.ClockBankTicks);

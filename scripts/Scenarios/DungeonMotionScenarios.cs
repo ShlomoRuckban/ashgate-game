@@ -108,7 +108,7 @@ public sealed class DungeonMovementSweepScenario : DungeonDropScenario
     {
         SetUpPartyInDungeon(s);
         NoteDungeonIds(s);
-        s.WaitUntil(17, "Ana's game reports to the dungeon (two pongs agreed on the server's tick)", ctx =>
+        s.WaitUntil(17, "Ana's game reports to the dungeon (its ping samples agreed on the server's tick)", ctx =>
             ctx.Tree.CurrentScene?.GetNodeOrNull<TownPresenceClient>(TownPresenceClient.NodeName)?.Dungeon is { Synced: true }, NetSeconds, setup: true);
         s.At(17, ctx =>
             {
@@ -328,7 +328,7 @@ public sealed class SlamThenAttackScenario : DungeonDropScenario
     {
         SetUpPartyInDungeon(s);
         NoteDungeonIds(s);
-        s.WaitUntil(17, "Ana's game reports to the dungeon (two pongs agreed on the server's tick)", ctx =>
+        s.WaitUntil(17, "Ana's game reports to the dungeon (its ping samples agreed on the server's tick)", ctx =>
             ctx.Tree.CurrentScene?.GetNodeOrNull<TownPresenceClient>(TownPresenceClient.NodeName)?.Dungeon is { Synced: true }, NetSeconds, setup: true);
         s.At(17, _ =>
             {

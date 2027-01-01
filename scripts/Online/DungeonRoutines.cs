@@ -52,7 +52,7 @@ public static class DungeonRoutines
                 return $"{players.EndTimeoutTicks}";
             },
             // "presence <character id>": "<x> <y> <z> <last sequence> <stale> <clamps> <not in dungeon> <node x> <node y> <node z>", the pose the
-            // dungeon holds for the player, the number of its last report taken, the reports ignored as stale and clamped (all players), the
+            // dungeon holds for the player, the number of its last report taken, the reports ignored as stale (all players), its clamped ticks, the
             // reports from connections with no player here, and where the player's node stands.
             ["presence"] = (server, args) =>
             {
@@ -63,11 +63,25 @@ public static class DungeonRoutines
                 var pose = presence.PoseOf(player.PlayerId) ?? throw new InvalidOperationException($"player {player.PlayerId} has no pose");
                 var node = server.NodeOf(player.PlayerId) ?? throw new InvalidOperationException($"player {player.PlayerId} has no node");
                 var at = node.GlobalPosition;
-                return FormattableString.Invariant($"{pose.X:0.###} {pose.Y:0.###} {pose.Z:0.###} {presence.LastSequenceOf(player.PlayerId)} {presence.StaleReports} {presence.Clamps} ")
+                var motion = server.Motion ?? throw new InvalidOperationException("the dungeon has no movement yet");
+                return FormattableString.Invariant($"{pose.X:0.###} {pose.Y:0.###} {pose.Z:0.###} {motion.LastSequenceOf(player.PlayerId)} {motion.StaleReports} {motion.ClampsOf(player.PlayerId)} ")
                     + FormattableString.Invariant($"{server.ReportsNotInDungeon} {at.X:0.###} {at.Y:0.###} {at.Z:0.###}");
             },
+            // "motion <character id>": "<breaks> <clamps> <latest forced id> <pending 0|1> <re-sends> <refused reports> <town reports ignored>": the
+            // player's limit breaks and clamped ticks, its latest forced state and whether it waits for its acknowledgement with its re-sends,
+            // then the reports refused for a forced-state id never sent and the town pose reports ignored (all players).
+            ["motion"] = (server, args) =>
+            {
+                var players = server.Players ?? throw new InvalidOperationException("the dungeon has no players yet");
+                var motion = server.Motion ?? throw new InvalidOperationException("the dungeon has no movement yet");
+                if (args.Length != 1 || !Guid.TryParse(args[0], out var id)) throw new ArgumentException("expected one character id");
+                var player = players.Players.FirstOrDefault(p => p.CharacterId == id) ?? throw new InvalidOperationException($"character {id} isn't in the dungeon");
+                var forced = motion.ForcedOf(player.PlayerId) ?? throw new InvalidOperationException($"player {player.PlayerId} has no movement");
+                return $"{motion.BreaksOf(player.PlayerId)} {motion.ClampsOf(player.PlayerId)} {forced.LatestId} {(forced.Pending ? 1 : 0)} {forced.Resends} "
+                    + $"{motion.RefusedReports} {server.TownReportsIgnored}";
+            },
             // "<files checked>": every data file the dungeon loaded (and the cache holds) stays loaded through a full collection; fails naming any lost.
-            ["gc_check"] = (_, _) => DataFileCheck.Routine(TownPresenceData.Path),
+            ["gc_check"] = (_, _) => DataFileCheck.Routine(TownPresenceData.Path, DungeonMotionData.Path),
             // "<next> <remaining> <asked>": the next item id the dungeon issues, the ids left in its ranges, and whether it waits for a refill (1).
             ["item_ids"] = (server, _) =>
             {

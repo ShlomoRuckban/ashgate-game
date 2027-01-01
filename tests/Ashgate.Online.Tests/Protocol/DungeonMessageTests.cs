@@ -31,7 +31,8 @@ public class DungeonMessageTests
 
         var pose = new PresencePose(1, 0, 19.5f, 1.2f, PoseState.Idle, PoseFlags.None);
         foreach (var sent in new[] { new StartPoseMessage(pose, StartLife.Dead, 2), new StartPoseMessage(pose, StartLife.Living, null), new StartPoseMessage(pose, StartLife.Dead, 0),
-            new StartPoseMessage(pose, StartLife.Out, 0), new StartPoseMessage(pose, StartLife.Out, null) })
+            new StartPoseMessage(pose, StartLife.Out, 0), new StartPoseMessage(pose, StartLife.Out, null), new StartPoseMessage(pose, StartLife.Living, null, 7),
+            new StartPoseMessage(pose, StartLife.Dead, 1, uint.MaxValue) })
         {
             Assert.True(MessageCodec.TryEncode(sent, out var bytes, out _));
             Assert.Equal(sent, MessageCodec.Decode(bytes).Message);

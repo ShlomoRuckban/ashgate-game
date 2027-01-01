@@ -95,6 +95,12 @@ public partial class ClientConnection : Node
     public string StatusText { get; private set; } = "";
 
     public Welcome? Welcome => _session?.Welcome;
+
+    /// <summary>The local tick (<see cref="LocalTick"/>) the welcome arrived on.</summary>
+    public long WelcomeLocalTick { get; private set; }
+
+    /// <summary>This connection's physics ticks since it opened; pings carry it as their sent tick.</summary>
+    public long LocalTick => _tick;
     public HelloRefused? Refusal => _session?.Refusal;
     public Disconnect? Goodbye => _session?.Goodbye;
     public long? RoundTripTicks => _session?.LastRoundTripTicks;
@@ -458,6 +464,25 @@ public partial class ClientConnection : Node
         return true;
     }
 
+    /// <summary>
+    /// Sends the player's dungeon report (unreliable, the pose reports' channel) for a scene entered on join <paramref name="sceneJoin"/>;
+    /// false unless connected and still on that join.
+    /// </summary>
+    public bool SendPlayerReport(int sceneJoin, PlayerReportMessage report)
+    {
+        if (Status != ConnectionStatus.Connected || JoinResult is not { Joined: true } || Joins != sceneJoin) return false;
+        Send(report);
+        return true;
+    }
+
+    /// <summary>Sends a dungeon report built by the caller (a scenario's bots); false unless connected and joined.</summary>
+    public bool SendPlayerReport(PlayerReportMessage report)
+    {
+        if (Status != ConnectionStatus.Connected || JoinResult is not { Joined: true }) return false;
+        Send(report);
+        return true;
+    }
+
     /// <summary>Sends a pose report numbered by the caller (a scenario's bots); false unless connected and joined.</summary>
     public bool SendPoseReport(PoseReportMessage report)
     {
@@ -801,6 +826,7 @@ public partial class ClientConnection : Node
         switch (outcome.Message)
         {
             case Welcome welcome:
+                WelcomeLocalTick = _tick;
                 GD.Print($"{Tag} welcomed as peer {welcome.PeerId}");
                 SetStatus(ConnectionStatus.Connected, "");
                 break;

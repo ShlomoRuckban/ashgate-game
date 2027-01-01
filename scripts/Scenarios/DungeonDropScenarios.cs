@@ -173,8 +173,8 @@ public sealed class DungeonReconnectStateScenario : DungeonDropScenario
     {
         SetUpPartyInDungeon(s);
         NoteDungeonIds(s);
-        s.Check(17, "Bo reports a step away from the entry", _ => _bo.Connection!.SendPoseReport(new PoseReportMessage(1,
-            new PresencePose(1.2f, 0, 20.4f, 0.8f, PoseState.Moving, PoseFlags.None), new ReportedInput(1, 0, 0, 0, HeldButtons.None, 0, ValueList<ReportedPress>.Empty))));
+        s.Check(17, "Bo reports a step away from the entry", _ => _bo.Connection!.SendPlayerReport(BotReports.Report(_bo.Connection, 1,
+            new PresencePose(1.2f, 0, 20.4f, 0.8f, PoseState.Moving, PoseFlags.None))));
         WaitDungeon(s, 17, () => $"presence {_bo.Character}", r =>
         {
             if (Pose(r) is not { } at || at.DistanceTo(Entry) < 1) return false;

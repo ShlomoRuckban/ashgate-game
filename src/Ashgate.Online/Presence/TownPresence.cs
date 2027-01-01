@@ -146,6 +146,19 @@ public sealed class TownPresence
         return true;
     }
 
+    /// <summary>
+    /// The player's pose from report <paramref name="sequence"/> that its server judged elsewhere (the dungeon's movement limits): held as
+    /// is, and the report counts as heard, so its client is sent the others from the next snapshot tick. False when the player isn't here.
+    /// </summary>
+    public bool Taken(long playerId, PresencePose pose, uint sequence, long tick)
+    {
+        if (!_players.TryGetValue(playerId, out var p)) return false;
+        p.Pose = pose;
+        p.LastSequence = Math.Max(p.LastSequence, sequence);
+        p.LastReportTick = tick;
+        return true;
+    }
+
     /// <summary>Takes a report from <paramref name="playerId"/>'s client at server tick <paramref name="tick"/>.</summary>
     public ReportOutcome Report(long playerId, PoseReportMessage report, long tick)
     {

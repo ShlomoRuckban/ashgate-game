@@ -34,6 +34,9 @@ public abstract class DungeonHandoffScenario : EnterWorldScenario
 
     protected static long AnaId => WorldEntry.PlayerId;
 
+    // In the dungeon the game's reports are judged against the server's real-time ticks.
+    public override bool RealTime => true;
+
     protected virtual string ExtraConfig => "";
 
     /// <summary>Whether Ana's game follows the handoff itself; false, a scenario joins the dungeon with its own connection.</summary>

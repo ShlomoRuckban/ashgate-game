@@ -25,6 +25,12 @@ public abstract class Scenario
     public virtual bool ExpectFailure => false;
 
     /// <summary>
+    /// Frames run at real time (60 a second), as a bot's do, instead of as fast as the machine allows: for a scenario whose game
+    /// reports to a server that counts its own ticks against real time (a networked dungeon).
+    /// </summary>
+    public virtual bool RealTime => false;
+
+    /// <summary>
     /// Harness self-tests that prove a setup error is reported set this to true: the runner exits 2 for them and
     /// <c>tools/run-scenarios.sh</c> counts that, with the runner's ERROR line, as the expected result.
     /// </summary>

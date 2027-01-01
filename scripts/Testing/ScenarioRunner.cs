@@ -194,6 +194,8 @@ public partial class ScenarioRunner : Node
             Directory.CreateDirectory(_screenshotDir);
         }
 
+        if (!botRun && _scenario.RealTime) _sleep = new ShortSleep();
+
         _script = new ScenarioScript();
         try
         {
@@ -242,7 +244,7 @@ public partial class ScenarioRunner : Node
             Finish(Outcome.Stopped, $"frame {_context?.Frame ?? 0}: stopped by its scenario");
             return;
         }
-        if (_botRun && _phase is Phase.Loading or Phase.Running && PaceBotFrame() is { } thrown)
+        if ((_botRun || _scenario?.RealTime == true) && _phase is Phase.Loading or Phase.Running && PaceBotFrame() is { } thrown)
         {
             Finish(false, $"frame {_context?.Frame ?? 0}: a handler between frames threw {thrown.GetType().Name}: {thrown.Message}");
             return;

@@ -66,6 +66,17 @@ public sealed class ServerTickEstimate
         Take(replyTick + roundTrip / 2.0 - localTick, snap: false);
     }
 
+    /// <summary>
+    /// Takes the pong's sample whole, as the estimate (no snap counted): for a sample the client checked against others, which a
+    /// wrong earlier sample easing in would otherwise keep off for a while.
+    /// </summary>
+    public void Settle(long pingSentLocalTick, long replyTick, long localTick)
+    {
+        var roundTrip = localTick - pingSentLocalTick;
+        if (roundTrip < 0 || replyTick < 0) return;
+        _offset = replyTick + roundTrip / 2.0 - localTick;
+    }
+
     /// <summary>The estimated server tick on local tick <paramref name="localTick"/> (the local tick itself before any sample).</summary>
     public long TargetTick(long localTick) => Math.Max((long)Math.Round(localTick + (_offset ?? 0)), 0);
 

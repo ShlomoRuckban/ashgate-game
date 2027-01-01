@@ -195,4 +195,47 @@ public class CommitmentTests
         for (var i = 0; i < 10; i++) Assert.Equal(MotionOutcome.Taken, honest.Step(Tuning.SprintSpeedCap / 60f, MotorKind.Sprint).Outcome);
         Assert.Equal(MotionOutcome.Taken, honest.Step(0.74f, MotorKind.Walk, ticks: 3, serverTicks: 1).Outcome);
     }
+    // An honest client: an attack at T (commitment 22, length 31), then a dodge at T + dodgeAt or a walk at T + 31; a server hitch
+    // covers the last `hitch` ticks before it, so those reports are handled together on one server tick (as in DungeonMotionTests'
+    // hitch test); `delay` ticks of one-way delay. Returns the first limit broken.
+    private MotionLimit Hitched(int delay, int hitch, int leaveAt, bool dodge)
+    {
+        var motion = Motion(id => id == "a" ? new ActionTiming(31, 31, 0, CommitTicks: dodge ? 22 : 31) : null);
+        var bot = new MotionBot(motion);
+        bot.Join();
+        bot.Own -= delay;
+        for (var i = 0; i < 60; i++) Assert.Equal(MotionOutcome.Taken, bot.Step(0.1f).Outcome);
+        Assert.Equal(MotionOutcome.Taken, bot.Step(0, MotorKind.Attack, start: StartKind.Attack, actionId: "a").Outcome);
+        var normal = leaveAt - Math.Max(hitch, 1);
+        for (var i = 1; i < normal; i++) Assert.Equal(MotionOutcome.Taken, bot.Step(0, MotorKind.Attack).Outcome);
+        var held = new List<PlayerReportMessage>();
+        for (var i = Math.Max(normal, 1); i < leaveAt; i++)
+            held.Add(bot.Build(0, MotorKind.Attack, serverTicks: 0, presses: dodge && i == leaveAt - 1 ? [CommandKind.Dodge] : null));
+        held.Add(dodge ? bot.Build(0.3f, MotorKind.Dodge, serverTicks: 0, start: StartKind.Dodge) : bot.Build(0.1f, MotorKind.Walk, serverTicks: 0));
+        bot.Server += 1;
+        foreach (var r in held)
+            if (bot.Send(r).Broken is not MotionLimit.None and var broken) return broken;
+        return MotionLimit.None;
+    }
+
+    [Theory]
+    [InlineData(0, 4)]
+    [InlineData(0, 6)]
+    [InlineData(0, 8)]
+    [InlineData(3, 6)]
+    [InlineData(3, 8)]
+    public void A_server_hitch_before_a_dodge_at_the_cancel_window_breaks_no_commitment(int delay, int hitch) =>
+        Assert.Equal(MotionLimit.None, Hitched(delay, hitch, 22, dodge: true));
+
+    [Theory]
+    [InlineData(0, 8)]
+    [InlineData(3, 8)]
+    public void A_server_hitch_over_an_attacks_end_breaks_no_commitment_with_the_walk_after(int delay, int hitch) =>
+        Assert.Equal(MotionLimit.None, Hitched(delay, hitch, 31, dodge: false));
+
+    [Theory]
+    [InlineData(0, 2)]
+    [InlineData(3, 2)]
+    public void A_dodge_two_ticks_into_an_attack_still_breaks_the_commitment_under_a_server_hitch(int delay, int hitch) =>
+        Assert.Equal(MotionLimit.Committed, Hitched(delay, hitch, 2, dodge: true));
 }

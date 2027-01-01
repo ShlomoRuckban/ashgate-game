@@ -190,6 +190,9 @@ public sealed class DungeonMotion
         public long DodgeAt;
         public long StartAt;
 
+        /// <summary>The action's start in the own ticks the server credited (<see cref="Player.Credited"/>), or null when none were to count from.</summary>
+        public long? StartCredited;
+
         /// <summary>The running dodge's start was refused (inside a carried spacing): it moves as a dodge but has no i-frames.</summary>
         public bool DodgeRefused;
         public float DodgeBudget;
@@ -239,6 +242,12 @@ public sealed class DungeonMotion
 
         /// <summary>The newest own tick as sent of the reports taken since <see cref="LastOwnTick"/> was set.</summary>
         public long LastSentOwnTick { get; set; }
+
+        /// <summary>
+        /// Own ticks the taken reports were judged over, in all: a commitment counts them, since a server hitch bunches judged ticks
+        /// at the clock's lead while these follow the ticks as sent, within the clock bank.
+        /// </summary>
+        public long Credited { get; set; }
 
         /// <summary>The own tick, as sent, of the last report allowed to repeat an own tick over one tick.</summary>
         public long? LastRepeatTick { get; set; }
@@ -624,7 +633,7 @@ public sealed class DungeonMotion
             {
                 var refused = false;
                 if (!TakeDodgePress(p, dodgePresses, start.OwnTick)) broken = MotionLimit.DodgeWithoutPress;
-                else if (CommittedAt(act, at) is { } c)
+                else if (CommittedAt(act, at, CreditedAt(p, sent.OwnTick, serverTick)) is { } c)
                 {
                     broken = MotionLimit.Committed;
                     commitBreak = c;
@@ -660,6 +669,7 @@ public sealed class DungeonMotion
                 if (outOfDodge || (tooSoon && !space.ActionCarried)) broken = MotionLimit.AttackTooSoon;
                 act.Start = start.OwnTick;
                 act.StartAt = at;
+                act.StartCredited = CreditedAt(p, sent.OwnTick, serverTick);
                 act.Kind = start.Kind;
                 act.Timing = timing;
                 act.Budget = Metres(timing?.Distance) * _tuning.SpeedSlack;
@@ -766,7 +776,7 @@ public sealed class DungeonMotion
             if (broken == MotionLimit.None && !grounded && report.Pose.Y - p.BaseY > riseBudget + _tuning.SlackDistance) broken = MotionLimit.Rise;
             // A hit reaction (knockback, other), a new start or an action state of its own may end an action early; nothing else may.
             if (broken == MotionLimit.None && report.Motor is MotorKind.Walk or MotorKind.Sprint or MotorKind.Air or MotorKind.Dodge
-                && CommittedAt(act, judgeTick) is { } c)
+                && CommittedAt(act, judgeTick, p.LastOwnTick is null ? null : p.Credited + ticks) is { } c)
             {
                 broken = MotionLimit.Committed;
                 commitBreak = c;
@@ -815,6 +825,7 @@ public sealed class DungeonMotion
         p.Pose = report.Pose;
         p.Motor = report.Motor;
         p.LastSentOwnTick = p.LastOwnTick is null ? report.OwnTick : Math.Max(report.OwnTick, p.LastSentOwnTick);
+        p.Credited += ticks;
         p.LastOwnTick = Math.Max(judgeTick, p.LastOwnTick ?? long.MinValue);
         p.JudgeFromServerTick = null;
         p.LastServerTick = serverTick;
@@ -1023,13 +1034,23 @@ public sealed class DungeonMotion
     /// owner may not yet leave it other than by a new start (<see cref="ActionTiming.CommitTicks"/>, less the attack slack); else null.
     /// A dodge started after it had already left it.
     /// </summary>
-    private (long Elapsed, int Commit)? CommittedAt(in Actions a, long tick)
+    /// <param name="credited">The own ticks the server credited up to that moment (<see cref="CreditedAt"/>), when known: the ticks since the start count by these if more.</param>
+    private (long Elapsed, int Commit)? CommittedAt(in Actions a, long tick, long? credited)
     {
         if (a.Start is null || a.Timing is not { CommitTicks: > 0 } timing) return null;
         if (a.DodgeStart is not null && a.DodgeAt > a.StartAt) return null;
         var elapsed = tick - a.StartAt;
+        if (credited is { } now && a.StartCredited is { } from) elapsed = Math.Max(elapsed, now - from);
         return elapsed < timing.CommitTicks - _tuning.AttackSlackTicks ? (elapsed, timing.CommitTicks) : null;
     }
+
+    /// <summary>
+    /// The credited own ticks (<see cref="Player.Credited"/>) at own tick <paramref name="sentTick"/>, as sent, of the report being judged:
+    /// those of the reports taken, plus its ticks as sent past the newest taken, at most what the clock bank holds now. Null before a
+    /// first report after a join or a forced state has been taken (nothing to count from).
+    /// </summary>
+    private long? CreditedAt(Player p, long sentTick, long serverTick) => p.LastOwnTick is null ? null
+        : p.Credited + Math.Clamp(sentTick - p.LastSentOwnTick, 0, (long)Math.Floor(Refill(p, serverTick)));
 
     private float Budgeted(float cap, float budget, int ticks) =>
         Math.Min(cap, _tuning.WalkSpeedCap + budget * MotionRules.TicksPerSecond / (_tuning.SpeedSlack * Math.Max(ticks, 1)));

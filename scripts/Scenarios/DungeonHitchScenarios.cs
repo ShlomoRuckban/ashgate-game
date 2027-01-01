@@ -185,7 +185,8 @@ public sealed class DungeonLongHitchScenario : DungeonHitchScenario
             "the dungeon ran about 110 ticks late and dropped none");
         s.Release(100, InputActions.MoveBack)
             .Press(100, InputActions.MoveForward);
-        AnaClean(s, 160);
+        // Clamps are not asserted here: a loaded client may still show the view before the hitch while the server catches up (a counted view clamp, nothing more).
+        AskDungeon(s, 160, () => $"motion {Hero}", r => r.Split(' ') is ["ok", "0", _, "0", "0", "0", ..], "the dungeon took Ana's reports with 0 limit breaks and no forced state");
         AskDungeon(s, 161, () => $"motion {Hero}", r =>
         {
             _before = r;

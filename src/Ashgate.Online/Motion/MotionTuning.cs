@@ -122,12 +122,6 @@ public sealed record MotionTuning
     /// <summary>Ticks of rounding an attack's or skill's spacing and duration get, like <see cref="DodgeSlackTicks"/> for the dodge.</summary>
     public int AttackSlackTicks { get; init; } = 1;
 
-    /// <summary>
-    /// Metres an airborne span may rise above the last ground report, before the slack and the rise of its skills' data:
-    /// <c>MovementTuning.JumpHeight</c>.
-    /// </summary>
-    public float JumpRise { get; init; } = 1.3f;
-
     /// <summary>Server ticks a forced state waits for its acknowledgement before it is sent again: the view-lag cap plus 2.</summary>
     public int ForcedAckLimitTicks { get; init; } = 19;
 
@@ -226,7 +220,6 @@ public sealed record MotionTuning
             DodgeSlackTicks = Ticks(DodgeSlackTicks, 0, 60, d.DodgeSlackTicks, nameof(DodgeSlackTicks)),
             MinAttackSpacingTicks = Ticks(MinAttackSpacingTicks, 1, 600, d.MinAttackSpacingTicks, nameof(MinAttackSpacingTicks)),
             AttackSlackTicks = Ticks(AttackSlackTicks, 0, 60, d.AttackSlackTicks, nameof(AttackSlackTicks)),
-            JumpRise = Positive(JumpRise, d.JumpRise, nameof(JumpRise)),
             ForcedAckLimitTicks = Ticks(ForcedAckLimitTicks, 1, 600, d.ForcedAckLimitTicks, nameof(ForcedAckLimitTicks)),
             ForcedResendCap = Ticks(ForcedResendCap, 0, 100, d.ForcedResendCap, nameof(ForcedResendCap)),
             MinOneWayDelayTicks = Ticks(MinOneWayDelayTicks, 0, 60, d.MinOneWayDelayTicks, nameof(MinOneWayDelayTicks)),

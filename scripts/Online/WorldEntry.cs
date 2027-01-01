@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using Ashgate.Characters;
 using Ashgate.Dungeon;
 using Ashgate.Items;
@@ -134,8 +135,11 @@ public static class WorldEntry
         }
         if (scene is DungeonRun run)
         {
-            // Set before it enters the tree: the run and its rooms stay quiet from their first tick.
+            // Set before it enters the tree: the run and its rooms stay quiet from their first tick. The server decides hits and
+            // loot (ADR 0004, "Online"), so here no activation opens and no drop is rolled or claimed while the scene is in.
             run.Online = true;
+            Ashgate.Hits.HitPipeline.Instance?.HoldQuiet(run);
+            foreach (var drops in run.GetChildren().OfType<GroundDrops>()) drops.Quiet = true;
             run.AddChild(new OnlineDungeon { Name = OnlineDungeon.NodeName });
             run.AddChild(new TownPresenceClient { Name = TownPresenceClient.NodeName });
         }

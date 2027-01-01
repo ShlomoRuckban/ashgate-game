@@ -46,7 +46,6 @@ public partial class DungeonMotionData : Resource
     [Export(PropertyHint.Range, "0,6000,1,suffix:ticks")] public int DodgeSlackTicks { get; set; } = Defaults.DodgeSlackTicks;
     [Export(PropertyHint.Range, "0,6000,1,suffix:ticks")] public int MinAttackSpacingTicks { get; set; } = Defaults.MinAttackSpacingTicks;
     [Export(PropertyHint.Range, "0,6000,1,suffix:ticks")] public int AttackSlackTicks { get; set; } = Defaults.AttackSlackTicks;
-    [Export(PropertyHint.Range, "0,100,0.01")] public float JumpRise { get; set; } = Defaults.JumpRise;
     [Export(PropertyHint.Range, "0,6000,1,suffix:ticks")] public int ForcedAckLimitTicks { get; set; } = Defaults.ForcedAckLimitTicks;
     [Export(PropertyHint.Range, "0,100,1")] public int ForcedResendCap { get; set; } = Defaults.ForcedResendCap;
     [Export(PropertyHint.Range, "0,6000,1,suffix:ticks")] public int MinOneWayDelayTicks { get; set; } = Defaults.MinOneWayDelayTicks;
@@ -89,7 +88,6 @@ public partial class DungeonMotionData : Resource
         DodgeSlackTicks = DodgeSlackTicks,
         MinAttackSpacingTicks = MinAttackSpacingTicks,
         AttackSlackTicks = AttackSlackTicks,
-        JumpRise = JumpRise,
         ForcedAckLimitTicks = ForcedAckLimitTicks,
         ForcedResendCap = ForcedResendCap,
         MinOneWayDelayTicks = MinOneWayDelayTicks,

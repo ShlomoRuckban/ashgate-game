@@ -46,6 +46,12 @@ public partial class GroundDrops : Node3D
     /// <summary>The ground drops of the current scene, if it has any.</summary>
     public static GroundDrops? Current { get; private set; }
 
+    /// <summary>
+    /// Set on a networked dungeon's client (<see cref="Online.WorldEntry"/>), where the server decides loot: no death rolls drops
+    /// here and no pick-up press makes a claim.
+    /// </summary>
+    public bool Quiet { get; set; }
+
     private ItemSession? _session;
     private GroundLoot? _floor;
     private GroundLootTuning _tuning = new();
@@ -138,6 +144,7 @@ public partial class GroundDrops : Node3D
     public override void _PhysicsProcess(double delta)
     {
         Hud.Step();
+        if (Quiet) return;
         var pressed = false;
         foreach (var player in _players)
             if (IsInstanceValid(player) && player.PickUpPressed)
@@ -261,7 +268,7 @@ public partial class GroundDrops : Node3D
 
     private void OnEnemyDied(Enemy enemy, long tick)
     {
-        if (!IsInsideTree() || !IsInstanceValid(enemy) || !enemy.IsInsideTree() || enemy.GetTree() != GetTree()) return;
+        if (Quiet || !IsInsideTree() || !IsInstanceValid(enemy) || !enemy.IsInsideTree() || enemy.GetTree() != GetTree()) return;
         var floor = EnsureFloor();
         var rolled = LootSession.RollDrops(enemy.Kind);
         // The scatter redraws places depending on what already lies there, so it gets its own generator: each death costs the

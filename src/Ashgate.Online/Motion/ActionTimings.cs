@@ -14,19 +14,23 @@ namespace Ashgate.Online.Motion;
 /// Spacing: the soonest the frame data lets any attack or skill start after this one (a chain step at its chain window, a skill or
 /// down attack in its cancel window, a movement skill's halt skipping to its recovery, the slam landing, else its whole length).
 /// Duration: its length plus every hit's hit-stop, since hit-stop holds the owner's clock while its own ticks run on, plus the
-/// hit-stop allowance for the freezes it takes or repeats. Distance: its lunge, its moves and its share of the run speed. A skill
-/// takes the widest of every rank, pick set and rune copy (the use that runs is one of them). Spacing and duration are at least 1;
-/// bad distances are none.
+/// hit-stop allowance for the freezes it takes or repeats. Distance: its lunge, its moves and its share of the run speed. Commit: the
+/// soonest its owner may leave it other than by a new start (a dodge or guard cancel window, a movement skill's halt skipping to its
+/// recovery, the slam landing, else its whole length; hit-stop only makes it later); an aerial attack commits to nothing, since a
+/// floor contact ends it on any tick. A skill takes the widest of every rank, pick set and rune copy (the use that runs is one of
+/// them). Spacing and duration are at least 1; bad distances are none.
 /// </remarks>
 public static class ActionTimings
 {
     /// <param name="slam">The air slam: it goes to its recovery on the tick it lands, so its drop may end at once.</param>
     /// <param name="skills">Each skill's data and every rune copy of it (<c>RuneSkills</c>), under the skill's id.</param>
+    /// <param name="aerial">The aerial chain's attacks: a floor contact ends them on any tick, so they commit to nothing.</param>
     public static Dictionary<string, ActionTiming> Build(IEnumerable<AttackData> attacks, AttackData? slam, IEnumerable<SkillData> skills,
-        MovementTuning movement, int hitStopAllowanceTicks = HitReaction.MaxHitStopTicks)
+        MovementTuning movement, int hitStopAllowanceTicks = HitReaction.MaxHitStopTicks, IEnumerable<AttackData>? aerial = null)
     {
         var all = new Dictionary<string, ActionTiming>(StringComparer.Ordinal);
         foreach (var a in attacks) all.TryAdd(a.Id, Of(a, movement, hitStopAllowanceTicks));
+        foreach (var a in aerial ?? []) all.TryAdd(a.Id, Of(a, movement, hitStopAllowanceTicks) with { CommitTicks = 0 });
         if (slam is not null) all[slam.Id] = OfSlam(slam, movement, hitStopAllowanceTicks);
         foreach (var s in skills.Where(s => !s.IsPassive))
         {
@@ -43,12 +47,15 @@ public static class ActionTimings
         if (!a.CancelWindow.IsEmpty && (a.CancelledBy & (AttackCancels.Skill | AttackCancels.DownAttack | AttackCancels.Slam)) != 0)
             spacing = Math.Min(spacing, a.CancelWindow.Start);
         return new ActionTiming(Ticks(spacing), Ticks(a.TotalTicks + Math.Max(a.HitStopTicks, 0) + Allowance(hitStopAllowanceTicks)),
-            Metres(a.LungeDistance) + Walked(a, movement));
+            Metres(a.LungeDistance) + Walked(a, movement), CommitTicks: Committed(a, a.TotalTicks));
     }
 
     /// <summary>The slam: landing skips the rest of its drop, on its first tick at the soonest (on an enemy), so its spacing is its recovery after that tick.</summary>
-    public static ActionTiming OfSlam(AttackData slam, MovementTuning movement, int hitStopAllowanceTicks = HitReaction.MaxHitStopTicks) =>
-        Of(slam, movement, hitStopAllowanceTicks) with { SpacingTicks = Ticks(Math.Min(slam.TotalTicks, 1 + Math.Max(slam.RecoveryTicks, 0))) };
+    public static ActionTiming OfSlam(AttackData slam, MovementTuning movement, int hitStopAllowanceTicks = HitReaction.MaxHitStopTicks)
+    {
+        var landed = Math.Min(slam.TotalTicks, 1 + Math.Max(slam.RecoveryTicks, 0));
+        return Of(slam, movement, hitStopAllowanceTicks) with { SpacingTicks = Ticks(landed), CommitTicks = Committed(slam, landed) };
+    }
 
     public static ActionTiming Of(SkillData s, MovementTuning movement, int hitStopAllowanceTicks = HitReaction.MaxHitStopTicks)
     {
@@ -60,18 +67,34 @@ public static class ActionTimings
         var moves = s.Moves.Sum(m => Metres(m.Distance));
         var duration = 0;
         var distance = 0f;
+        var commit = int.MaxValue;
         foreach (var use in s.AllVariants())
         {
             var hitStop = use.Hits.Sum(h => Math.Max(h.Hit.HitStopTicks, 0)) + Math.Max(use.RunBlast?.Hit.HitStopTicks ?? 0, 0);
             duration = Math.Max(duration, use.TotalTicks + hitStop);
             distance = Math.Max(distance, Metres(use.Frames.LungeDistance) + moves + Walked(use.Frames, movement));
+            var u = use.Frames;
+            // A halt (a movement skill's, or a run's) skips to the recovery.
+            var left = s.Role == SkillRole.Movement || s.HasRun ? Math.Min(u.TotalTicks, u.StartupTicks + u.RecoveryTicks) : u.TotalTicks;
+            commit = Math.Min(commit, Committed(u, left));
         }
         var motors = (s.HasRun ? ActionMotors.ChargeRun : ActionMotors.None) | (s.HoversInAir ? ActionMotors.Hover : ActionMotors.None);
-        return new ActionTiming(Ticks(spacing), Ticks(duration + Allowance(hitStopAllowanceTicks)), distance, 0, motors);
+        return new ActionTiming(Ticks(spacing), Ticks(duration + Allowance(hitStopAllowanceTicks)), distance, 0, motors,
+            commit == int.MaxValue ? 0 : commit, s.Role == SkillRole.Movement);
     }
 
     private static ActionTiming Widest(ActionTiming a, ActionTiming b) => new(Math.Min(a.SpacingTicks, b.SpacingTicks),
-        Math.Max(a.DurationTicks, b.DurationTicks), Math.Max(a.Distance, b.Distance), Math.Max(a.Rise, b.Rise), a.Motors | b.Motors);
+        Math.Max(a.DurationTicks, b.DurationTicks), Math.Max(a.Distance, b.Distance), Math.Max(a.Rise, b.Rise), a.Motors | b.Motors,
+        Math.Min(a.CommitTicks, b.CommitTicks), a.MovementSkill || b.MovementSkill);
+
+    // The soonest frames may be left without a new start: at their end (ends), or in a dodge or guard cancel window; bad data commits to nothing.
+    private static int Committed(AttackData frames, int ends)
+    {
+        var commit = ends;
+        if (!frames.CancelWindow.IsEmpty && (frames.CancelledBy & (AttackCancels.Dodge | AttackCancels.Guard)) != 0)
+            commit = Math.Min(commit, frames.CancelWindow.Start);
+        return Math.Max(commit, 0);
+    }
 
     // An attack that lets its user run at a share of the run speed covers that share for its whole length.
     private static float Walked(AttackData a, MovementTuning movement) =>

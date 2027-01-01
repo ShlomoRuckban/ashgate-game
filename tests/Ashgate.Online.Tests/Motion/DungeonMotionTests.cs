@@ -483,7 +483,7 @@ public class DungeonMotionTests
         Assert.Equal(1, motion.ClampsOf(bot.Id));
     }
 
-    private static ActionTiming? Charge(string id) => id == "charge" ? new ActionTiming(30, 20, 5, 0, ActionMotors.ChargeRun) : null;
+    private static ActionTiming? Charge(string id) => id == "charge" ? new ActionTiming(30, 20, 5, 0, ActionMotors.ChargeRun, MovementSkill: true) : null;
 
     /// <summary>Steps a bot until a report isn't taken (or <paramref name="steps"/> run out) and returns that report's result.</summary>
     private static MotionResult? FirstForced(int steps, Func<int, MotionResult> step)
@@ -608,10 +608,11 @@ public class DungeonMotionTests
     public void Air_rise_past_a_jump_apex_is_forced()
     {
         var up = Distance(8, 1);
-        var bot = Walked(Motion());
+        var motion = Motion();
+        var bot = Walked(motion);
         var result = FirstForced(600, _ => bot.Step(0, MotorKind.Air, dy: up));
         Assert.Equal(MotionLimit.Rise, result?.Broken);
-        Assert.InRange(bot.Y, Tuning.JumpRise * Tuning.SpeedSlack, Tuning.JumpRise * Tuning.SpeedSlack + 2 * up);
+        Assert.InRange(bot.Y, motion.JumpBudget, motion.JumpBudget + 2 * up);
 
         // A launch adds its data's rise to the jump's.
         var launched = Walked(Motion(id => id == "launcher" ? new ActionTiming(30, 40, 0, 3, ActionMotors.Launch) : null));

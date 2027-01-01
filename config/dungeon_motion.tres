@@ -34,7 +34,6 @@ TeleportDistance = 10.0
 DodgeSlackTicks = 1
 MinAttackSpacingTicks = 6
 AttackSlackTicks = 1
-JumpRise = 1.3
 ForcedAckLimitTicks = 19
 ForcedResendCap = 5
 MinOneWayDelayTicks = 0

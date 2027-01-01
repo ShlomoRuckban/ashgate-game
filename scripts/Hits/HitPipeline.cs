@@ -13,6 +13,8 @@ namespace Ashgate.Hits;
 /// <see cref="Hitbox.PhysicsPriority"/>; once per physics tick, after them,
 /// this resolves the claims, applies each hit event to its target and raises
 /// <see cref="HitResolved"/>. Presentation reacts only to those events.
+/// On a networked dungeon's client the server decides hits (ADR 0004, "Online"), so while that dungeon's scene is in the tree it
+/// holds the pipeline quiet (<see cref="HoldQuiet"/>): no activation opens, so no claim is made or resolved.
 /// </summary>
 public partial class HitPipeline : Node
 {
@@ -46,6 +48,20 @@ public partial class HitPipeline : Node
 
     /// <summary>Activations opened since start, ended or not.</summary>
     public int ActivationsBegun { get; private set; }
+
+    /// <summary>Activations asked for while quiet (none opened), since start.</summary>
+    public int QuietRefusals { get; private set; }
+
+    private Node? _quietBy;
+
+    /// <summary>Whether the scene holding the pipeline quiet (<see cref="HoldQuiet"/>) is in the tree: no activation opens.</summary>
+    public bool Quiet => _quietBy is { } by && IsInstanceValid(by) && by.IsInsideTree();
+
+    /// <summary>
+    /// <paramref name="owner"/> (a networked dungeon's scene on its client) holds the pipeline quiet for as long as it is in the tree;
+    /// the latest holder replaces any earlier one.
+    /// </summary>
+    public void HoldQuiet(Node owner) => _quietBy = owner;
 
     /// <summary>Claims submitted this tick and not yet resolved (resolved at <see cref="PhysicsPriority"/>).</summary>
     public int PendingClaims => _resolver.PendingCount;
@@ -88,6 +104,11 @@ public partial class HitPipeline : Node
     public bool BeginActivation(ulong attackerId, string attackId, long activationId, Team team, BodyPose? fixedSource = null, ulong? sourceId = null,
         AttackSpec? use = null)
     {
+        if (Quiet)
+        {
+            QuietRefusals++;
+            return false;
+        }
         if (_resolver.BeginActivation(attackerId, attackId, activationId, team, sourceId, fixedSource, use))
         {
             ActivationsBegun++;

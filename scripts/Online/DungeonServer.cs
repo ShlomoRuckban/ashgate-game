@@ -197,9 +197,10 @@ public partial class DungeonServer : Node
         _presence = new TownPresence(tuning, spawn, line => GD.Print($"{Tag} {line}"));
         var motionTuning = DungeonMotionData.Load(Tag);
         var (dodge, movement, attacks) = _playerData!.Value;
-        var actions = ActionTimings.Build([.. attacks.Left, .. attacks.Right, attacks.DownAttack, .. attacks.Air], attacks.Slam,
-            [.. SkillCatalog.Current.Skills, .. RunedSkills()], movement);
-        _motion = new DungeonMotion(motionTuning, dodge, id => actions.TryGetValue(id, out var timing) ? timing : null, line => GD.Print($"{Tag} {line}"));
+        var actions = ActionTimings.Build([.. attacks.Left, .. attacks.Right, attacks.DownAttack], attacks.Slam,
+            [.. SkillCatalog.Current.Skills, .. RunedSkills()], movement, aerial: attacks.Air);
+        _motion = new DungeonMotion(motionTuning, dodge, id => actions.TryGetValue(id, out var timing) ? timing : null, line => GD.Print($"{Tag} {line}"),
+            movement: movement);
         GD.Print($"{Tag} movement limits: view-lag cap {motionTuning.ViewLagCapTicks} ticks, {actions.Count} actions' frame data");
         GD.Print($"{Tag} scene {DungeonRun.DungeonScene}: {_scene!.Rooms.Count} rooms, quiet; players spawn at ({spawn.X:0.##}, {spawn.Y:0.##}, {spawn.Z:0.##}); "
             + $"snapshots every {tuning.SnapshotIntervalTicks} ticks");

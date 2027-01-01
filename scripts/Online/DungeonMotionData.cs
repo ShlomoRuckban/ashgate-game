@@ -24,6 +24,7 @@ public partial class DungeonMotionData : Resource
     [Export(PropertyHint.Range, "0,6000,1,suffix:ticks")] public int ClockSlewIntervalTicks { get; set; } = Defaults.ClockSlewIntervalTicks;
     [Export(PropertyHint.Range, "0,100,0.01")] public float ClockRateLimit { get; set; } = Defaults.ClockRateLimit;
     [Export(PropertyHint.Range, "0,6000,1,suffix:ticks")] public int ClockBankTicks { get; set; } = Defaults.ClockBankTicks;
+    [Export(PropertyHint.Range, "0,6000,1,suffix:ticks")] public int HitchCreditTicks { get; set; } = Defaults.HitchCreditTicks;
     [Export(PropertyHint.Range, "0,6000,1,suffix:ticks")] public int FirstReportTicks { get; set; } = Defaults.FirstReportTicks;
     [Export(PropertyHint.Range, "0,100,0.01")] public float WalkSpeedCap { get; set; } = Defaults.WalkSpeedCap;
     [Export(PropertyHint.Range, "0,100,0.01")] public float SprintSpeedCap { get; set; } = Defaults.SprintSpeedCap;
@@ -46,7 +47,6 @@ public partial class DungeonMotionData : Resource
     [Export(PropertyHint.Range, "0,6000,1,suffix:ticks")] public int DodgeSlackTicks { get; set; } = Defaults.DodgeSlackTicks;
     [Export(PropertyHint.Range, "0,6000,1,suffix:ticks")] public int MinAttackSpacingTicks { get; set; } = Defaults.MinAttackSpacingTicks;
     [Export(PropertyHint.Range, "0,6000,1,suffix:ticks")] public int AttackSlackTicks { get; set; } = Defaults.AttackSlackTicks;
-    [Export(PropertyHint.Range, "0,100,0.01")] public float JumpRise { get; set; } = Defaults.JumpRise;
     [Export(PropertyHint.Range, "0,6000,1,suffix:ticks")] public int ForcedAckLimitTicks { get; set; } = Defaults.ForcedAckLimitTicks;
     [Export(PropertyHint.Range, "0,100,1")] public int ForcedResendCap { get; set; } = Defaults.ForcedResendCap;
     [Export(PropertyHint.Range, "0,6000,1,suffix:ticks")] public int MinOneWayDelayTicks { get; set; } = Defaults.MinOneWayDelayTicks;
@@ -67,6 +67,7 @@ public partial class DungeonMotionData : Resource
         ClockSlewIntervalTicks = ClockSlewIntervalTicks,
         ClockRateLimit = ClockRateLimit,
         ClockBankTicks = ClockBankTicks,
+        HitchCreditTicks = HitchCreditTicks,
         FirstReportTicks = FirstReportTicks,
         WalkSpeedCap = WalkSpeedCap,
         SprintSpeedCap = SprintSpeedCap,
@@ -89,7 +90,6 @@ public partial class DungeonMotionData : Resource
         DodgeSlackTicks = DodgeSlackTicks,
         MinAttackSpacingTicks = MinAttackSpacingTicks,
         AttackSlackTicks = AttackSlackTicks,
-        JumpRise = JumpRise,
         ForcedAckLimitTicks = ForcedAckLimitTicks,
         ForcedResendCap = ForcedResendCap,
         MinOneWayDelayTicks = MinOneWayDelayTicks,

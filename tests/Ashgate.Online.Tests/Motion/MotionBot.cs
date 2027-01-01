@@ -21,6 +21,11 @@ internal sealed class MotionBot(DungeonMotion motion, long id = 1)
     public float Y { get; set; }
     public uint Applied { get; set; }
 
+    /// <summary>The own tick the report after the last applied forced state was built on, as a client names it (0 for none).</summary>
+    public long AppliedTick { get; set; }
+
+    private bool _appliedUnstamped;
+
     public static PresencePose Pose(float x, float y = 0) => new(x, y, 0, 0, PoseState.Moving, PoseFlags.None);
 
     public static ReportedInput Frame(long tick, params CommandKind[] presses) =>
@@ -41,6 +46,11 @@ internal sealed class MotionBot(DungeonMotion motion, long id = 1)
     {
         Own += ticks;
         Server += serverTicks ?? ticks;
+        if (_appliedUnstamped)
+        {
+            AppliedTick = Own;
+            _appliedUnstamped = false;
+        }
         X += dx;
         Y += dy;
         _frames.Add(Frame(Own, presses ?? []));
@@ -48,7 +58,7 @@ internal sealed class MotionBot(DungeonMotion motion, long id = 1)
         if (start is { } kind) _starts.Add(new ReportedStart(Own, kind, kind == StartKind.Dodge ? "" : actionId));
         _starts.RemoveAll(s => s.OwnTick <= Own - motion.Tuning.RedundantInputFrames);
         return new PlayerReportMessage(++Sequence, Own, Own, Applied, Pose(X, Y), motor, flags,
-            new ValueList<ReportedInput>(_frames), new ValueList<ReportedStart>(_starts));
+            new ValueList<ReportedInput>(_frames), new ValueList<ReportedStart>(_starts), AppliedTick);
     }
 
     /// <summary>A well-behaved client applying a forced state: back to its pose, naming its id from now on.</summary>
@@ -57,5 +67,6 @@ internal sealed class MotionBot(DungeonMotion motion, long id = 1)
         X = forced.Pose.X;
         Y = forced.Pose.Y;
         Applied = forced.Id;
+        _appliedUnstamped = true;
     }
 }

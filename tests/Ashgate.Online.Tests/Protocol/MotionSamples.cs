@@ -17,7 +17,7 @@ internal static class MotionSamples
             new ValueList<ReportedInput>([Frame(97), Frame(98), Frame(99), Frame(100)]), ValueList<ReportedStart>.Empty),
         new PlayerReportMessage(uint.MaxValue, 5000, 4990, 3, Dodging, MotorKind.Dodge, MotionFlags.Guarding,
             new ValueList<ReportedInput>([Frame(4996, new ReportedPress(CommandKind.Dodge, Direction.Left, 0)), Frame(5000)]),
-            new ValueList<ReportedStart>([new ReportedStart(4996, StartKind.Dodge, ""), new ReportedStart(4999, StartKind.Skill, "ShieldCharge")])),
+            new ValueList<ReportedStart>([new ReportedStart(4996, StartKind.Dodge, ""), new ReportedStart(4999, StartKind.Skill, "ShieldCharge")]), 4998),
         new PlayerReportMessage(2, 0, 0, 0, PresenceSamples.Sprinting, MotorKind.Other, MotionFlags.None,
             new ValueList<ReportedInput>([Frame(0)]), new ValueList<ReportedStart>([new ReportedStart(0, StartKind.Attack, "warrior.l1")])),
         new ForcedStateMessage(1, 600, 583, PresenceSamples.Walking),
@@ -30,7 +30,7 @@ internal static class MotionSamples
             new ValueList<ReportedInput>(Enumerable.Range(0, PlayerReportMessage.MaxFrames).Select(i => PresenceSamples.Input(long.MaxValue - PlayerReportMessage.MaxFrames + 1 + i,
                 [.. Enumerable.Range(0, ReportedInput.MaxPresses).Select(j => new ReportedPress(CommandKind.Skill, Direction.Back, 1 + j % 9))]))),
             new ValueList<ReportedStart>(Enumerable.Range(0, PlayerReportMessage.MaxStarts).Select(i =>
-                new ReportedStart(long.MaxValue - PlayerReportMessage.MaxStarts + i, StartKind.Attack, new string('a', ItemWire.MaxIdBytes))))),
+                new ReportedStart(long.MaxValue - PlayerReportMessage.MaxStarts + i, StartKind.Attack, new string('a', ItemWire.MaxIdBytes)))), long.MaxValue),
         new ForcedStateMessage(uint.MaxValue, long.MaxValue, long.MaxValue, PresenceSamples.Sprinting, PlayerHitSamples.Longest),
     ];
 }

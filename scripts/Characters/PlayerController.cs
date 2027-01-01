@@ -1576,6 +1576,9 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         Teleported?.Invoke();
     }
 
+    /// <summary>Drops every buffered press (a server's forced state takes back the actions they would start).</summary>
+    public void DropBufferedPresses() => _input?.ClearBuffer();
+
     /// <summary>Dev console teleport: keeps the current facing.</summary>
     public void TeleportTo(Vector3 position) => Teleport(position, _motor.Yaw);
 

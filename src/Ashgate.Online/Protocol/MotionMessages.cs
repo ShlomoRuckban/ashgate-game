@@ -86,7 +86,9 @@ public sealed record ReportedStart(long OwnTick, StartKind Kind, string ActionId
 /// server's tick when it stepped, <see cref="ViewTick"/> the server tick of the snapshot it was showing then.
 /// <see cref="AppliedForcedId"/> is the last forced state the client applied (0 for none). The report carries the pose, the
 /// motor state behind its speed cap, whether the guard is raised, the last few input frames (stamped with own ticks, oldest
-/// first, the newest at most <see cref="OwnTick"/>) and the starts of those ticks.
+/// first, the newest at most <see cref="OwnTick"/>) and the starts of those ticks. <see cref="AppliedTick"/> is the own tick of the
+/// first report the client built after applying <see cref="AppliedForcedId"/> (0 for none, at most <see cref="OwnTick"/>), so the
+/// server finds the acknowledging own tick even when that report was lost.
 /// </summary>
 public sealed record PlayerReportMessage(
     uint Sequence,
@@ -97,7 +99,8 @@ public sealed record PlayerReportMessage(
     MotorKind Motor,
     MotionFlags Flags,
     ValueList<ReportedInput> Frames,
-    ValueList<ReportedStart> Starts) : IMessage
+    ValueList<ReportedStart> Starts,
+    long AppliedTick = 0) : IMessage
 {
     /// <summary>The most input frames one report repeats (the tuning's count is at most this).</summary>
     public const int MaxFrames = 8;
@@ -105,7 +108,7 @@ public sealed record PlayerReportMessage(
     public const int MaxStarts = 8;
 
     public const int MaxBytes = 1 + 4 + 8 + 8 + 4 + PresencePose.Bytes + 1 + 1
-        + 1 + MaxFrames * ReportedInput.MaxBytes + 1 + MaxStarts * ReportedStart.MaxBytes;
+        + 1 + MaxFrames * ReportedInput.MaxBytes + 1 + MaxStarts * ReportedStart.MaxBytes + 8;
 
     public MessageKind Kind => MessageKind.PlayerReport;
 
@@ -114,7 +117,7 @@ public sealed record PlayerReportMessage(
     {
         get
         {
-            if (Sequence == 0 || OwnTick < 0 || ViewTick < 0 || (Flags & ~MotionFlags.Guarding) != 0 || !Enum.IsDefined(Motor)) return false;
+            if (Sequence == 0 || OwnTick < 0 || ViewTick < 0 || AppliedTick < 0 || AppliedTick > OwnTick || (Flags & ~MotionFlags.Guarding) != 0 || !Enum.IsDefined(Motor)) return false;
             if (Frames.Count < 1 || Frames.Count > MaxFrames || Starts.Count > MaxStarts) return false;
             for (var i = 0; i < Frames.Count; i++)
                 if (Frames[i].Tick > OwnTick || (i > 0 && Frames[i].Tick <= Frames[i - 1].Tick)) return false;
@@ -138,6 +141,7 @@ public sealed record PlayerReportMessage(
         foreach (var f in Frames.Take(MaxFrames)) f.Write(w);
         w.U8((byte)Math.Min(Starts.Count, MaxStarts));
         foreach (var s in Starts.Take(MaxStarts)) s.Write(w);
+        w.I64(AppliedTick);
     }
 
     public static IMessage? Read(PacketReader r)
@@ -154,8 +158,9 @@ public sealed record PlayerReportMessage(
         var starts = new ReportedStart[startCount];
         for (var i = 0; i < startCount; i++)
             if ((starts[i] = ReportedStart.Read(r)!) is null) return null;
+        if (!r.I64(out var appliedTick)) return null;
         var report = new PlayerReportMessage(sequence, ownTick, viewTick, applied, pose, motor, (MotionFlags)flags,
-            new ValueList<ReportedInput>(frames), new ValueList<ReportedStart>(starts));
+            new ValueList<ReportedInput>(frames), new ValueList<ReportedStart>(starts), appliedTick);
         if (!report.IsInRange) { r.Fail(RefusalReason.OutOfRange); return null; }
         return report;
     }

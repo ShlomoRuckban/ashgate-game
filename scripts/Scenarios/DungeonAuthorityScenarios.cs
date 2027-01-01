@@ -64,7 +64,7 @@ public sealed class DungeonClientNoAuthorityScenario : DungeonDropScenario
                 if ((Ana.LastEvents & MotorEvents.AttackStarted) != 0) _anaStarts++;
                 var swing = (at >= BoSwing && at < BoSwing + SwingFrames) || (at >= BoSwingAgain && at < BoSwingAgain + SwingFrames);
                 var start = at == BoSwing || at == BoSwingAgain ? "L1" : null;
-                _boHand!.Send(_boHand.Pose with { State = swing ? PoseState.Other : PoseState.Idle }, swing ? MotorKind.Attack : MotorKind.Walk, attackStart: start);
+                _boHand!.Send(_boHand.Pose with { State = swing ? PoseState.Other : PoseState.Idle }, swing ? MotorKind.Attack : MotorKind.Walk, attackId: start);
             }, "count Ana's attack starts; Bo swings L1 (his report names it) and stands");
         }
         s.Check(Last, "Ana did an L1 chain", ctx =>
@@ -197,7 +197,7 @@ public sealed class DungeonActionCommitmentScenario : DungeonDropScenario
         {
             if (frame == swing)
             {
-                hand.Send(hand.Pose with { State = PoseState.Other }, MotorKind.Attack, attackStart: "L1");
+                hand.Send(hand.Pose with { State = PoseState.Other }, MotorKind.Attack, attackId: "L1");
                 return;
             }
             if (frame > swing && frame < swing + dodgeAfter)

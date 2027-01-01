@@ -320,6 +320,8 @@ public partial class ClientConnection : Node
         else SessionStarted?.Invoke();
 #if DEBUG
         _arrived.Clear();
+        _holdSends = false;
+        _heldSends.Clear();
         _outLink = Conditions is { IsNone: false } c ? new ConditionedLink<Held>(c, 1) : null;
         _inLink = Conditions is { IsNone: false } d ? new ConditionedLink<Held>(d, 2) : null;
         if (Conditions is { IsNone: false }) GD.Print($"{Tag} test link conditions: {Conditions}");
@@ -670,6 +672,26 @@ public partial class ClientConnection : Node
     /// </summary>
     public bool HoldForTest { get; set; }
 
+    /// <summary>
+    /// Test only: while true, every packet this client sends is held back, as a stalled link holds it (the client itself ticks on);
+    /// set false, they go out at once, in order, through <see cref="Conditions"/> if set.
+    /// </summary>
+    public bool HoldSendsForTest
+    {
+        get => _holdSends;
+        set
+        {
+            _holdSends = value;
+            if (value) return;
+            var held = _heldSends.ToArray();
+            _heldSends.Clear();
+            foreach (var h in held) Put(h.Packet, h.Delivery, h.Channel);
+        }
+    }
+
+    private bool _holdSends;
+    private readonly List<Held> _heldSends = [];
+
     /// <summary>Test only: closes the transport under the client, as a socket error does (no disconnect signal).</summary>
     public void CloseTransportForTest() => _peer?.Close();
 
@@ -893,6 +915,11 @@ public partial class ClientConnection : Node
     private void Put(byte[] packet, PacketDelivery delivery, int channel)
     {
 #if DEBUG
+        if (_holdSends)
+        {
+            _heldSends.Add(new Held(ServerId, packet, channel, delivery));
+            return;
+        }
         if (_outLink is not null)
         {
             _outLink.Submit(new Held(ServerId, packet, channel, delivery), delivery, channel, (long)Time.GetTicksUsec());

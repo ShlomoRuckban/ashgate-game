@@ -552,15 +552,16 @@ public class DungeonClaimsTests
     [Fact]
     public void Future_stamped_dodge_supersedes()
     {
-        // The dodge's press, start and reports are stamped 1000 ticks ahead: the server clamps them to its tick, where its i-frames land.
+        // The dodge's press, start and reports are stamped 40 ticks ahead (within the clock bank, past which a lead breaks a limit):
+        // the server clamps them to its tick, where its i-frames land.
         var bot = Walked();
         var start = Attack(bot);
         Reported(bot, 0);
-        bot.Own += 1000;
+        bot.Own += 40;
         Reported(bot, 0, presses: [CommandKind.Dodge]);
         var dodge = Reported(bot, 0, MotorKind.Dodge, start: StartKind.Dodge);
         Assert.Equal(start + 3, Assert.Single(dodge.Starts).OwnTick);
-        Assert.True(Assert.Single(dodge.SentStarts).OwnTick > start + 1000);
+        Assert.True(Assert.Single(dodge.SentStarts).OwnTick > start + 40);
         for (var i = 0; i < 4; i++) Reported(bot, 0.1f, MotorKind.Dodge);
         _claims.Submit(bot.Id, Claim(start, start + 6), bot.Server);
         _claims.Submit(bot.Id, Claim(start, start + 2), bot.Server);

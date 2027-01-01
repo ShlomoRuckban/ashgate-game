@@ -66,8 +66,10 @@ public sealed class ForcedStateNeverAckedScenario : DungeonDropScenario
                 WatchAna(ctx);
             }, "Bo, still naming id 0, reports poses 20 m away with dodge and attack starts; watch Ana's view of him");
         }
-        WaitDungeon(s, f, () => $"motion {_bo.Character}", r => r.Split(' ') is ["ok", "1", _, "1", "1", _, _, _, "0"],
-            "the dungeon holds 1 break for Bo, forced state 1 still unacknowledged, and took none of his starts");
+        // Re-sends come every acknowledgement limit while he ignores it, so any count from 1 on holds (the check's timing varies under load).
+        WaitDungeon(s, f, () => $"motion {_bo.Character}", r => r.Split(' ') is ["ok", "1", _, "1", var resends, _, _, _, "0", ..]
+                && int.TryParse(resends, out var n) && n >= 1,
+            "the dungeon holds 1 break for Bo, forced state 1 still unacknowledged and re-sent, and took none of his starts");
         s.WaitUntil(f, "the dungeon re-sent forced state 1 and logged it", _ => _resentAt >= 0 && DungeonLogged($"player {_boDungeonId} {DungeonMotion.ResendLine} 1"), NetSeconds)
             .Check(f, "the re-send came within the acknowledgement limit", ctx =>
             {
@@ -96,7 +98,7 @@ public sealed class ForcedStateNeverAckedScenario : DungeonDropScenario
                 else _hand!.Send();
             }, "Bo stands at the forced pose, naming its id, and dodges once in place");
         }
-        WaitDungeon(s, f, () => $"motion {_bo.Character}", r => r.Split(' ') is ["ok", "1", _, "1", "0", _, _, _, "1"],
+        WaitDungeon(s, f, () => $"motion {_bo.Character}", r => r.Split(' ') is ["ok", "1", _, "1", "0", _, _, _, "1", ..],
             "the acknowledgement came: 1 break, nothing pending, and his honest dodge was taken");
         WaitDungeon(s, f, () => $"presence {_bo.Character}", r => r.Split(' ') is ["ok", var x, var y, var z, ..]
             && Math.Abs(P(x) - _forcedPose.X) < 0.01f && Math.Abs(P(y) - _forcedPose.Y) < 0.01f && Math.Abs(P(z) - _forcedPose.Z) < 0.01f,
@@ -167,9 +169,13 @@ public sealed class ForcedStateIdsRejoinScenario : DungeonDropScenario
                 _hand.Watch();
             }, "Bo's fresh game reports by hand from its start pose");
         f++;
-        for (var i = 0; i < 10; i++, f++) s.At(f, _ => _hand!.Send(), "Bo's fresh game stands still, naming forced state 1");
+        s.At(f, _ => _hand!.Send(), "Bo's fresh game sends its first report, naming forced state 1");
+        WaitDungeon(s, f + 1, () => $"presence {_bo.Character}", r => r.Split(' ') is ["ok", _, _, _, var seq, ..] && seq == "1",
+            "the dungeon took the fresh game's first report");
+        f += 2;
+        for (var i = 0; i < 9; i++, f++) s.At(f, _ => _hand!.Send(), "Bo's fresh game stands still, naming forced state 1");
         WaitDungeon(s, f, () => $"presence {_bo.Character}", r => r.Split(' ') is ["ok", _, _, _, var seq, ..] && seq == "10",
-            "the dungeon took the fresh game's reports from the first one on");
+            "the dungeon took the fresh game's reports after it");
         WaitDungeon(s, f, () => $"motion {_bo.Character}", r => r.Split(' ') is ["ok", "1", _, "1", "0", ..], "1 break, forced state 1 acknowledged by the rejoin");
         AnaLeavesRun(s, f + 1);
         WaitRoutine(s, f + 4, () => $"dungeon_routine {InstanceId} send_back {_bo.Character}", r => r == "ok sent", "ask the dungeon to send Bo back");

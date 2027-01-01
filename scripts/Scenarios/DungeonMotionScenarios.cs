@@ -28,13 +28,14 @@ internal static class BotReports
     public static long OwnTick(ClientConnection c) => (c.Welcome?.ServerTick ?? 0) + c.LocalTick - c.WelcomeLocalTick;
 
     /// <summary>
-    /// A report numbered <paramref name="sequence"/> of <paramref name="pose"/> on the connection's own tick, with one input frame; an
-    /// <paramref name="attackId"/> names a basic attack started on that tick by its frame data id.
+    /// A report numbered <paramref name="sequence"/> of <paramref name="pose"/> on the connection's own tick (moved by
+    /// <paramref name="ownShift"/>: a clock set ahead or running fast), with one input frame; an <paramref name="attackId"/>
+    /// names a basic attack started on that tick by its frame data id.
     /// </summary>
     public static PlayerReportMessage Report(ClientConnection c, uint sequence, PresencePose pose, MotorKind motor = MotorKind.Walk, uint appliedForcedId = 0,
-        bool dodgePress = false, bool dodgeStart = false, string? attackId = null)
+        bool dodgePress = false, bool dodgeStart = false, string? attackId = null, long ownShift = 0)
     {
-        var own = OwnTick(c);
+        var own = OwnTick(c) + ownShift;
         var presses = dodgePress ? new[] { new ReportedPress(CommandKind.Dodge, Direction.Forward, 0) } : [];
         var frame = new ReportedInput(own, 0, 0, 0, HeldButtons.None, 0, new ValueList<ReportedPress>(presses));
         var starts = new List<ReportedStart>();
@@ -86,7 +87,22 @@ internal sealed class HandReporter(ClientConnection connection)
 
     public bool Send(PresencePose? pose = null, MotorKind motor = MotorKind.Walk, bool dodgePress = false, bool dodgeStart = false, string? attackId = null,
         uint? applied = null) =>
-        connection.SendPlayerReport(BotReports.Report(connection, ++_sequence, pose ?? Pose, motor, applied ?? Applied, dodgePress, dodgeStart, attackId));
+        connection.SendPlayerReport(BotReports.Report(connection, ++_sequence, pose ?? Pose, motor, applied ?? Applied, dodgePress, dodgeStart, attackId, Shift()));
+
+    private double _rate = 1;
+    private long _rateFrom;
+    private long _shiftBase;
+
+    /// <summary>From now on its own ticks run <paramref name="rate"/> times as fast as its local ticks (1 is an honest clock).</summary>
+    public void RunClock(double rate)
+    {
+        _shiftBase = Shift();
+        _rateFrom = connection.LocalTick;
+        _rate = rate;
+    }
+
+    /// <summary>Own ticks its clock is ahead of the honest one.</summary>
+    public long Shift() => _shiftBase + (long)Math.Floor((_rate - 1) * (connection.LocalTick - _rateFrom));
 
 }
 
@@ -96,8 +112,9 @@ internal sealed class HandReporter(ClientConnection connection)
 /// run, then walks back and does a far Lunge. Bo's connection gets each of her poses (moving, airborne, dodging, moving holstered, and in an action; he
 /// stands still, reporting) within two snapshots of her game entering it, so his view shows it within the interpolation delay plus
 /// two snapshots; the dungeon process took her whole sweep with no limit broken and no tick clamped, so it sent her no forced state.
+/// <see cref="DelayMs"/> puts a one-way delay on Ana's connection (the reporting side); Bo then gets each pose that much later too.
 /// </summary>
-public sealed class DungeonMovementSweepScenario : DungeonDropScenario
+public class DungeonMovementSweepScenario : DungeonDropScenario
 {
     private const int Go = 20;
     private const int JumpAt = Go + 40;
@@ -122,6 +139,14 @@ public sealed class DungeonMovementSweepScenario : DungeonDropScenario
     public override string Name => "dungeon_movement_sweep";
 
     protected override int AnaLevel => 5;
+
+    /// <summary>The one-way delay on Ana's connection (0 for none).</summary>
+    protected virtual int DelayMs => 0;
+
+    protected override void BeforeEnter(ScenarioScript s, int frame)
+    {
+        if (DelayMs > 0) s.At(frame, ctx => Connection(ctx).Conditions = new NetworkConditions(DelayMs, 0, 0, 1), $"{DelayMs} ms one way on Ana's connection");
+    }
 
     public override void Build(ScenarioScript s)
     {
@@ -168,6 +193,9 @@ public sealed class DungeonMovementSweepScenario : DungeonDropScenario
                 WatchAna();
                 _boHand!.Send();
             }, "watch Ana's motor; Bo stands");
+        // Read before the logging and checks below: that step costs Ana's game one long frame (about 130 ms measured), which the
+        // reports sent after it show as extra lag, past the cap at the delay.
+        WaitDungeon(s, Last, () => $"motion {Hero}", r => r.Split(' ') is ["ok", "0", "0", "0", "0", "0", ..], "the dungeon took Ana's sweep with 0 limit breaks, 0 clamps and no forced state");
         s.At(Last, ctx =>
             {
                 _bo.Connection!.MessageReceived -= OnBoMessage;
@@ -179,16 +207,15 @@ public sealed class DungeonMovementSweepScenario : DungeonDropScenario
         foreach (var (pose, ana) in new[] { ("Moving", "Moving"), ("Airborne", "Airborne"), ("Dodging", "Dodging"), ("Moving+holstered", "Moving+holstered"),
                      ("Other", "Attack"), ("Other@charge", "ChargeRun") })
         {
-            s.Check(Last, $"Bo got Ana's {ana} pose within two snapshots, so his view shows it within the interpolation delay plus two snapshots", ctx =>
+            s.Check(Last, $"Bo got Ana's {ana} pose within two snapshots (plus the delay on her connection), so his view shows it within the interpolation delay plus two snapshots", ctx =>
             {
-                var most = 2 * TownPresenceData.Load("[scenario]").SnapshotIntervalTicks;
+                var most = 2 * TownPresenceData.Load("[scenario]").SnapshotIntervalTicks + (DelayMs * 60 + 999) / 1000;
                 if (!_boFirst.TryGetValue(pose, out var shown) || !_anaFirst.TryGetValue(ana, out var entered)) return false;
                 ctx.Measured($"Bo got {ana} {shown - entered} frames after Ana entered it (most {most})");
                 return shown >= entered && shown - entered <= most;
             });
         }
         s.Check(Last, "Ana's game was sent no forced state", ctx => ctx.Tree.CurrentScene?.GetNodeOrNull<TownPresenceClient>(TownPresenceClient.NodeName)?.Dungeon is { ForcedApplied: 0, AppliedForcedId: 0 });
-        WaitDungeon(s, Last + 1, () => $"motion {Hero}", r => r.Split(' ') is ["ok", "0", "0", "0", "0", "0", ..], "the dungeon took Ana's sweep with 0 limit breaks, 0 clamps and no forced state");
         AnaLeavesRun(s, Last + 2);
         WaitRoutine(s, Last + 5, () => $"dungeon_routine {InstanceId} send_back {_bo.Character}", r => r == "ok sent", "ask the dungeon to send Bo back");
         WaitInstanceEnded(s, Last + 6);
@@ -431,6 +458,9 @@ public abstract class DungeonEntryMotionScenario : DungeonDropScenario
     /// <summary>The one-way delay on Ana's connection.</summary>
     protected virtual int DelayMs => 100;
 
+    /// <summary>Metres from where she came in that her moves take her at least.</summary>
+    protected virtual float MinAway => 5;
+
     protected override void AnaEntered(ScenarioScript s, int frame)
     {
         s.At(frame, _ => _entry = Ana.GlobalPosition, "note where Ana came in");
@@ -471,7 +501,7 @@ public abstract class DungeonEntryMotionScenario : DungeonDropScenario
             {
                 var away = Ana.GlobalPosition.DistanceTo(_entry);
                 ctx.Measured($"Ana is {away:0.00} m from where she came in");
-                return away > 5;
+                return away > MinAway;
             });
         WaitDungeon(s, Last + 1, () => $"motion {Hero}", r => r.Split(' ') is ["ok", "0", _, "0", "0", ..], "the dungeon took Ana's moves from her first report with no limit broken and no forced state");
         AnaLeavesRun(s, Last + 2);
@@ -541,5 +571,44 @@ public sealed class DungeonSprintOnEntryScenario : DungeonEntryMotionScenario
     protected override void Moves(ScenarioScript s, int entry) => s
         .Tap(entry, InputActions.Holster)
         .Press(entry, InputActions.MoveForward);
+}
+/// <summary>The sweep with 50 ms one way on Ana's connection: still 0 clamps, no limit broken and no forced state.</summary>
+public sealed class DungeonMovementSweepDelayScenario : DungeonMovementSweepScenario
+{
+    public override string Name => "dungeon_movement_sweep_delay";
+
+    protected override int DelayMs => 50;
+}
+
+// The shield charge from the dungeon scene's first frame (dodge held, forward held until 35 frames in). The scene's load runs
+// several physics ticks in its first frames, so the first report can cover the whole 60-tick entry allowance of dodge and charge.
+public sealed class DungeonChargeOnEntryScenario : DungeonEntryMotionScenario
+{
+    private bool _charged;
+
+    public override string Name => "dungeon_charge_on_entry";
+
+    protected override int AnaLevel => 5;
+
+    protected override float MinAway => 4;
+
+    protected override void Moves(ScenarioScript s, int entry)
+    {
+        s.At(entry, _ =>
+            {
+                var progress = PlayerController.Local!.SkillProgress ?? throw new ScenarioFailure("Ana has no skill progress");
+                var unlock = progress.Tree.Unlock(ChargeWatch.ChargeId, 5, progress.Tree.PointsSpent + progress.Tree.Data.PointsPerRank);
+                if (unlock != SkillTreeResult.Done) throw new ScenarioSetupError($"learning the shield charge at level 5: {unlock}");
+            }, "Ana learns the shield charge")
+            .Press(entry, InputActions.MoveForward)
+            .Press(entry, InputActions.Dodge)
+            .Release(entry + 35, InputActions.MoveForward)
+            .Release(entry + 35, InputActions.Dodge);
+        for (var f = entry; f <= entry + 60; f++)
+            s.At(f, _ => _charged |= Ana.Motor is { State: MotorState.Attacking, IsRunning: true }, "watch for Ana's charge run");
+    }
+
+    protected override void MoreChecks(ScenarioScript s, int frame) =>
+        s.Check(frame, "Ana's shield charge ran", _ => _charged);
 }
 #endif

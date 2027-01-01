@@ -791,10 +791,14 @@ public partial class DungeonServer : Node
                 if (runes.SkillAt(item.Id, rarity) is { } skill) yield return skill;
     }
 
-    /// <summary>Each tick: forced states still unacknowledged are sent again, and a player that never acknowledged one is dropped.</summary>
+    /// <summary>
+    /// Each tick: forced states still unacknowledged are sent again, a player that never acknowledged one is dropped, and each
+    /// player's round trip follows its reports (it sizes forced states' cancel windows and hit reactions' windows).
+    /// </summary>
     private void StepMotion()
     {
-        var step = _motion!.Step(_tick);
+        _motion!.ApplyMeasuredRoundTrips();
+        var step = _motion.Step(_tick);
         // As for presence: nothing more goes to a closing peer.
         foreach (var send in step.Sends)
             if (PeerOf(send.PlayerId) is { } peer && !_closing.Contains(peer)) Send(peer, send.Message);

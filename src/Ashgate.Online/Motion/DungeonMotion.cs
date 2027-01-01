@@ -42,10 +42,17 @@ public enum MotionLimit
     None,
 
     /// <summary>
-    /// Its own tick moved further than the server's time allows (<see cref="MotionTuning.ClockRateLimit"/>), or a report that moved
-    /// repeated its own tick as sent sooner than the client's slew may hold it (<see cref="MotionTuning.ClockSlewIntervalTicks"/>).
+    /// Its own tick, as sent, moved further than the server's time allows (<see cref="MotionTuning.ClockRateLimit"/>, within
+    /// <see cref="MotionTuning.ClockBankTicks"/>), or a report that moved repeated its own tick as sent sooner than the client's slew
+    /// may hold it (<see cref="MotionTuning.ClockSlewIntervalTicks"/>).
     /// </summary>
     OwnTickRate,
+
+    /// <summary>
+    /// Its own tick, as sent, is further ahead of the server's than <see cref="MotionTuning.ClockBankTicks"/> plus
+    /// <see cref="MotionTuning.OwnTickToleranceTicks"/>: a clock that stays ahead, which the clamp alone would only count.
+    /// </summary>
+    OwnTickLead,
 
     /// <summary>It moved further than <see cref="MotionTuning.TeleportDistance"/> in one report.</summary>
     Teleport,
@@ -258,6 +265,14 @@ public sealed class DungeonMotion
         public long StallCredit { get; set; }
         public long StallCreditTick { get; set; }
 
+        /// <summary>Silences longer than the view-lag cap so far, the server tick the last one ended, and the ticks until a current report was taken after it.</summary>
+        public long Stalls { get; set; }
+        public long? StallEndTick { get; set; }
+        public long? LastStallRecovery { get; set; }
+
+        /// <summary>The smoothed server ticks from a current report's own tick to its arrival (its one-way delay), or null before the first.</summary>
+        public double? OneWay { get; set; }
+
         /// <summary>The send tick of the forced state the next accepted report acknowledges (it is judged from then); null otherwise.</summary>
         public long? JudgeFromServerTick { get; set; }
 
@@ -408,6 +423,15 @@ public sealed class DungeonMotion
     /// <summary>Dodge, attack and skill starts of the player taken so far.</summary>
     public long StartsTakenOf(long playerId) => _players.TryGetValue(playerId, out var p) ? p.StartsTaken : 0;
 
+    /// <summary>Silences of the player longer than the view-lag cap so far (stalls: its reports held back, then arriving together).</summary>
+    public long StallsOf(long playerId) => _players.TryGetValue(playerId, out var p) ? p.Stalls : 0;
+
+    /// <summary>
+    /// Server ticks from the end of the player's last stall (its first report arriving after the silence) to the first current report
+    /// taken after it (one whose own tick the view-lag cap didn't clamp); null before any stall, or while it waits for one.
+    /// </summary>
+    public long? LastStallRecoveryOf(long playerId) => _players.TryGetValue(playerId, out var p) ? p.LastStallRecovery : null;
+
     /// <summary>Forced states sent to the player for its hit reactions (hitstun corrections) so far; they don't count in <see cref="BreaksOf"/>.</summary>
     public long HitstunCorrectionsOf(long playerId) => _players.TryGetValue(playerId, out var p) ? p.HitstunCorrections : 0;
 
@@ -510,7 +534,10 @@ public sealed class DungeonMotion
         p.LastSentOwnTick = 0;
         p.LastArrivalTick = serverTick;
         p.StallCredit = 0;
+        p.StallEndTick = null;
         p.Space = default;
+        // The new client's own ticks needn't continue the old one's, and the history keeps one order of own ticks.
+        p.History.Clear();
         EndActions(p);
         return p.Forced.Welcomed(serverTick);
     }
@@ -521,13 +548,30 @@ public sealed class DungeonMotion
     /// </summary>
     public void Leave(long playerId) => _players.Remove(playerId);
 
-    /// <summary>The player's measured round trip in ticks as set (<see cref="SetRoundTrip"/>; the view-lag cap until then), or the cap for a player not here.</summary>
+    /// <summary>The player's round trip in ticks as set (<see cref="SetRoundTrip"/>; the view-lag cap until then), or the cap for a player not here.</summary>
     public int RoundTripOf(long playerId) => _players.TryGetValue(playerId, out var p) ? p.RoundTripTicks : _tuning.ViewLagCapTicks;
 
-    /// <summary>The player's measured round trip, which sizes a forced state's cancel window (at most the view-lag cap).</summary>
+    /// <summary>The player's round trip, which sizes a forced state's cancel window and a hit reaction's window (at most the view-lag cap).</summary>
     public void SetRoundTrip(long playerId, int ticks)
     {
         if (_players.TryGetValue(playerId, out var p)) p.RoundTripTicks = Math.Clamp(ticks, 0, _tuning.ViewLagCapTicks);
+    }
+
+    /// <summary>
+    /// The player's round trip as its reports show it: twice the smoothed ticks from a current report's own tick to its arrival, at
+    /// least twice <see cref="MotionTuning.MinOneWayDelayTicks"/> and at most the view-lag cap; null before its first current report.
+    /// A clock set ahead only shortens it to that floor.
+    /// </summary>
+    public int? MeasuredRoundTripOf(long playerId) =>
+        _players.TryGetValue(playerId, out var p) && p.OneWay is { } oneWay
+            ? (int)Math.Clamp(Math.Round(2 * oneWay), 2L * _tuning.MinOneWayDelayTicks, _tuning.ViewLagCapTicks)
+            : null;
+
+    /// <summary>Sets every player's round trip (<see cref="SetRoundTrip"/>) to the one its reports show (<see cref="MeasuredRoundTripOf"/>), where they show one.</summary>
+    public void ApplyMeasuredRoundTrips()
+    {
+        foreach (var p in _players.Values)
+            if (MeasuredRoundTripOf(p.Id) is { } ticks) p.RoundTripTicks = ticks;
     }
 
     /// <summary>
@@ -575,9 +619,11 @@ public sealed class DungeonMotion
         {
             p.Forced.AppliedEarlier(report.AppliedForcedId);
             StaleReports++;
+            // A new report naming an older forced state shows a live client, not a stall: acknowledging late earns no stall credit.
+            p.LastArrivalTick = Math.Max(p.LastArrivalTick, serverTick);
             return MotionResult.Of(MotionOutcome.StaleForced);
         }
-        // Only a report judged here ends a silence: a refused or stale packet doesn't shorten the stall it is credited from.
+        // A refused or repeated packet doesn't end a silence: it doesn't shorten the stall it is credited from.
         var credit = StallCreditOf(p, serverTick);
 
         var own = TickClamp.Clamp(report.OwnTick, serverTick, _tuning.ViewLagCapTicks);
@@ -713,8 +759,10 @@ public sealed class DungeonMotion
             if (!p.LastStartTick.TryGetValue(sent.Kind, out var last) || sent.OwnTick > last) p.LastStartTick[sent.Kind] = sent.OwnTick;
 
         // Own ticks the move is judged over, at most what the bank of server time allows. Ticks the clamp merged that differ as
-        // sent are judged by their gap as sent. An own tick repeated as sent gets 1 at most once per slew interval of own ticks (the
-        // client's slew hold), else none. A join's first report gets the server ticks since the join (within the fixed span and the bank); the acknowledging report the ticks since the forced state went out.
+        // sent are judged by their gap as sent. The bank is spent by the own tick's move as sent, which an honest clock keeps to
+        // server time however the server's ticks bunch (a hitch) or the clamp moves the judged ones. An own tick repeated as sent
+        // gets 1 at most once per slew interval of own ticks (the client's slew hold), else none. A join's first report gets the
+        // server ticks since the join (within the fixed span and the bank); the acknowledging report the ticks since the forced state went out.
         var judgeTick = Judged(report.OwnTick, serverTick, credit);
         long? repeatAt = null;
         var repeatRefused = false;
@@ -725,18 +773,18 @@ public sealed class DungeonMotion
         {
             bank = Refill(p, serverTick);
             long judged = judgeTick - lastOwn;
-            var sentGap = report.OwnTick - p.LastSentOwnTick;
-            if (judged <= 0 && sentGap > 0) judged = sentGap;
-            else if (judged <= 0)
+            long spent = report.OwnTick - p.LastSentOwnTick;
+            if (spent <= 0)
             {
                 var allowed = p.LastRepeatTick is not { } lastRepeat || report.OwnTick - lastRepeat >= _tuning.ClockSlewIntervalTicks - 1;
-                judged = allowed ? 1 : 0;
+                spent = allowed ? 1 : 0;
                 repeatRefused = !allowed;
                 if (allowed) repeatAt = report.OwnTick;
             }
-            if (judged > bank && broken == MotionLimit.None) broken = MotionLimit.OwnTickRate;
+            if (judged <= 0) judged = spent;
+            if (spent > bank && broken == MotionLimit.None) broken = MotionLimit.OwnTickRate;
             ticks = (int)Math.Min(judged, Math.Floor(bank));
-            bank -= ticks;
+            bank = Math.Max(bank - spent, 0);
         }
         else if (p.JudgeFromServerTick is { } sentTick)
         {
@@ -747,7 +795,7 @@ public sealed class DungeonMotion
         else
         {
             // The first report after a join: its client may have moved since the join, while its clock settled, in any way it moves on
-            // the ground (dodges and sprints included), so it is judged at the fastest of them.
+            // the ground (dodges, sprints and the shield charge's run included), so it is judged at the fastest of them.
             joinReport = true;
             ticks = p.JoinedAt is { } joined
                 ? (int)Math.Clamp(serverTick - joined, _tuning.FirstReportTicks, Math.Max(_tuning.ClockBankTicks, _tuning.FirstReportTicks))
@@ -755,6 +803,9 @@ public sealed class DungeonMotion
             bank = _tuning.ClockBankTicks;
             p.JoinedAt = null;
         }
+        // A lead the bank couldn't have paid for (a first report set ahead, or a clock that ran fast and stays ahead).
+        var lead = report.OwnTick - serverTick;
+        if (broken == MotionLimit.None && lead > _tuning.ClockBankTicks + _tuning.OwnTickToleranceTicks) broken = MotionLimit.OwnTickLead;
         // The join's and a forced state's first reports are judged over server ticks already, so they spend none of it.
         var creditBank = CreditRefill(p, serverTick);
         var creditTicks = p.LastOwnTick is null ? ticks : (int)Math.Min(ticks, Math.Floor(creditBank));
@@ -857,6 +908,17 @@ public sealed class DungeonMotion
         p.LastServerTick = serverTick;
         p.ClockBank = bank;
         p.SlackBank = slackBank - move.SlackUsed;
+        if (!own.Clamped)
+        {
+            // A current report: the stall it followed is over, and its own tick's age on arrival is its one-way delay.
+            if (p.StallEndTick is { } stallEnd)
+            {
+                p.LastStallRecovery = serverTick - stallEnd;
+                p.StallEndTick = null;
+            }
+            var oneWay = (double)(serverTick - report.OwnTick);
+            p.OneWay = p.OneWay is { } smoothed ? smoothed + _tuning.ClockSmoothing * (oneWay - smoothed) : oneWay;
+        }
         var dodging = report.Motor == MotorKind.Dodge && !act.DodgeRefused ? act.DodgeStart : null;
         // In a reaction the player neither dodges nor guards.
         var guarding = (report.Flags & MotionFlags.Guarding) != 0 && reaction is null;
@@ -1012,6 +1074,13 @@ public sealed class DungeonMotion
     {
         var silence = serverTick - p.LastArrivalTick;
         p.LastArrivalTick = Math.Max(p.LastArrivalTick, serverTick);
+        // The wait for a join's first report (the scene loads, the clock syncs) is no stall.
+        if (silence > _tuning.ViewLagCapTicks && p.JoinedAt is null)
+        {
+            p.Stalls++;
+            p.StallEndTick = serverTick;
+            p.LastStallRecovery = null;
+        }
         var credit = Math.Max(p.StallCredit - Math.Max(serverTick - p.StallCreditTick, 0), 0);
         if (silence > _tuning.ViewLagCapTicks && Math.Min(silence, _tuning.ClockBankTicks) > credit)
         {
@@ -1032,8 +1101,9 @@ public sealed class DungeonMotion
 
     private long Clamp(long tick, long serverTick) => Clamp(tick, serverTick, _tuning.ViewLagCapTicks);
 
-    // The fastest a player moves on the ground with no action's budget: a sprint, or dodges back to back.
-    private float JoinSpeedCap => Math.Max(_tuning.SprintSpeedCap, _dodge.Distance * MotionRules.TicksPerSecond / Math.Max(_dodge.TotalTicks, 1));
+    // The fastest a player moves on the ground: a sprint, dodges back to back, or a charge run (its start isn't seen before the first report).
+    private float JoinSpeedCap => Math.Max(Math.Max(_tuning.SprintSpeedCap, _tuning.ChargeRunSpeedCap),
+        _dodge.Distance * MotionRules.TicksPerSecond / Math.Max(_dodge.TotalTicks, 1));
 
     private double Refill(Player p, long serverTick) =>
         Math.Min(p.ClockBank + Math.Max(serverTick - p.LastServerTick, 0) * (double)_tuning.ClockRateLimit, _tuning.ClockBankTicks);

@@ -49,6 +49,16 @@ public sealed class ReportHistory
     }
 
     /// <summary>
+    /// Starts afresh (a fresh client joined, whose own ticks needn't continue the old one's): no entries and nothing forgotten, so
+    /// the new client's first own tick is kept whatever the old one's were, and none of its ticks reads as past the history.
+    /// </summary>
+    public void Clear()
+    {
+        _entries.Clear();
+        ForgottenThrough = null;
+    }
+
+    /// <summary>
     /// The player at own tick <paramref name="tick"/>: that tick's report, or when it was lost the nearest accepted one at or
     /// after it, never an older one. Null while no report at or after it has arrived (the caller waits within the hold).
     /// </summary>

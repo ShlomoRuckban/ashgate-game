@@ -50,7 +50,7 @@ public class DungeonMotionTests
     }
 
     [Fact]
-    public void The_first_report_after_a_join_covers_sprints_and_dodges_since_the_join_and_only_it_goes_past_the_teleport_distance()
+    public void The_first_report_after_a_join_covers_sprints_dodges_and_charge_runs_since_the_join_and_only_it_goes_past_the_teleport_distance()
     {
         // Sprinting 52 ticks before the first report, reported as a walk once the client synced: 10.4 m, past the teleport distance.
         var sprint = new MotionBot(Motion());
@@ -62,10 +62,15 @@ public class DungeonMotionTests
         dodges.Join();
         Assert.Equal(MotionOutcome.Taken, dodges.Step(2 * Dodge.Distance, ticks: 50, serverTicks: 70).Outcome);
 
-        // More than a sprint allows over the bank's ticks still breaks (the raised teleport distance is that allowance).
+        // A dodge into a shield charge run for the bank's ticks, reported as a walk once it ended: 15.33 m, more than a sprint allows.
+        var charge = new MotionBot(Motion(), id: 4);
+        charge.Join();
+        Assert.Equal(MotionOutcome.Taken, charge.Step(15.33f, ticks: Tuning.ClockBankTicks, serverTicks: 70).Outcome);
+
+        // More than a charge run allows over the bank's ticks still breaks (the raised teleport distance is that allowance).
         var over = new MotionBot(Motion(), id: 3);
         over.Join();
-        var result = over.Step(Distance(Tuning.SprintSpeedCap * Tuning.SpeedSlack, Tuning.ClockBankTicks) + 0.5f, ticks: Tuning.ClockBankTicks);
+        var result = over.Step(Distance(Tuning.ChargeRunSpeedCap * Tuning.SpeedSlack, Tuning.ClockBankTicks) + 0.5f, ticks: Tuning.ClockBankTicks);
         Assert.Equal(MotionOutcome.Forced, result.Outcome);
 
         // The next report has the usual teleport distance again.
@@ -157,7 +162,7 @@ public class DungeonMotionTests
     }
 
     [Fact]
-    public void A_client_clock_running_one_and_a_half_times_fast_breaks_the_own_tick_rate_limit()
+    public void A_client_clock_running_one_and_a_half_times_fast_breaks_an_own_tick_limit()
     {
         var motion = Motion();
         var bot = Walked(motion);
@@ -170,8 +175,9 @@ public class DungeonMotionTests
             serverTicks += advance;
             result = bot.Step(0.1f, serverTicks: advance);
         }
-        Assert.Equal(MotionLimit.OwnTickRate, result!.Broken);
-        // The 60-tick bank drains by 0.45 a server tick: about 133 server ticks (the arithmetic of the defaults).
+        // Its lead grows by 0.5 a server tick and passes the bank plus the tolerance (62) after about 124 server ticks, before the
+        // 60-tick bank, draining by 0.45 a server tick, is empty after about 133 (the arithmetic of the defaults).
+        Assert.Equal(MotionLimit.OwnTickLead, result!.Broken);
         Assert.InRange(serverTicks, 110, 160);
     }
 

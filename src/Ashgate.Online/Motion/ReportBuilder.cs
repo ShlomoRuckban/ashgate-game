@@ -31,7 +31,10 @@ public sealed class ReportBuilder
     /// A pong came back (<see cref="ServerTickEstimate.Pong"/>). The welcome's tick alone can be far behind after a scene load's
     /// hitch, and a pong that comes while the client's ticks still catch up on that hitch overstates the server's lead, which the
     /// own tick, never going back, would keep. So reports wait until the samples over at least <see cref="MotionTuning.SyncSpanTicks"/>
-    /// local ticks agree within <see cref="MotionTuning.OwnTickToleranceTicks"/>, and the estimate then takes the newest whole.
+    /// local ticks agree within <see cref="MotionTuning.SyncToleranceTicks"/>, and the estimate then takes the lowest of them whole:
+    /// an estimate too high stays in the own tick (it only slows down to lose it), one too low is caught up at once. If none agree
+    /// within <see cref="MotionTuning.SyncTimeoutTicks"/> local ticks of the first pong, it takes the lowest of those kept and reports
+    /// start anyway (<see cref="SyncTimedOut"/>).
     /// </summary>
     public void Pong(long pingSentLocalTick, long replyTick, long localTick)
     {
@@ -40,21 +43,42 @@ public sealed class ReportBuilder
         if (roundTrip < 0 || replyTick < 0) return;
         Pongs++;
         if (Synced) return;
-        var sample = replyTick + roundTrip / 2.0 - localTick;
-        _samples.Add((localTick, sample));
+        _firstPong ??= localTick;
+        var sample = new SyncSample(pingSentLocalTick, replyTick, localTick);
+        _samples.Add(sample);
         _samples.RemoveAll(s => s.Local < localTick - 2 * _tuning.SyncSpanTicks);
         for (var i = _samples.Count - 2; i >= 0; i--)
         {
-            if (Math.Abs(_samples[i].Sample - sample) > _tuning.OwnTickToleranceTicks) break;
+            if (Math.Abs(_samples[i].Offset - sample.Offset) > _tuning.SyncToleranceTicks) break;
             if (localTick - _samples[i].Local < _tuning.SyncSpanTicks) continue;
-            Synced = true;
-            Clock.Settle(pingSentLocalTick, replyTick, localTick);
-            _samples.Clear();
+            Settle(_samples.GetRange(i, _samples.Count - i));
             return;
         }
+        if (localTick - _firstPong.Value < _tuning.SyncTimeoutTicks) return;
+        SyncTimedOut = true;
+        Settle(_samples);
     }
 
-    private readonly List<(long Local, double Sample)> _samples = [];
+    private void Settle(List<SyncSample> agreeing)
+    {
+        var best = agreeing.OrderBy(s => s.Offset).ThenByDescending(s => s.Local).First();
+        Synced = true;
+        Clock.Settle(best.PingSent, best.Reply, best.Local);
+        _samples.Clear();
+    }
+
+    /// <summary>A ping's sample: sent and answered on these ticks, back on <see cref="Local"/>; the server's tick less the local one it shows.</summary>
+    private readonly record struct SyncSample(long PingSent, long Reply, long Local)
+    {
+        public long RoundTrip => Local - PingSent;
+        public double Offset => Reply + RoundTrip / 2.0 - Local;
+    }
+
+    private readonly List<SyncSample> _samples = [];
+    private long? _firstPong;
+
+    /// <summary>Reports started because no samples agreed within <see cref="MotionTuning.SyncTimeoutTicks"/> of the first pong.</summary>
+    public bool SyncTimedOut { get; private set; }
 
     /// <summary>Pongs taken so far.</summary>
     public int Pongs { get; private set; }

@@ -8,7 +8,7 @@ namespace Ashgate.Online.Tests.Motion;
 
 /// <summary>
 /// The limits that read the dungeon's floor (<c>floorBelow</c>) and the fall under gravity: walks stay on the floor, states that
-/// may leave it are grounded on it, a ramp jump's base, air on the floor, the carry held off the floor, an air span's fall; a
+/// may leave it are grounded on it, a ramp jump's base, air on the floor, the carry held off the floor, the fall of every state off it; a
 /// knockback or other state with no reaction the server holds; the dodge's hit-stop allowance; the shipped motor over a ledge;
 /// and the spacing a client holds after a forced state.
 /// </summary>
@@ -20,8 +20,8 @@ public class FloorLimitTests
 
     private readonly List<string> _log = [];
 
-    private DungeonMotion Motion(Func<PresencePose, float?>? floor, Func<string, ActionTiming?>? actions = null) =>
-        new(Tuning, Dodge, actions ?? (_ => null), _log.Add, movement: Movement, floorBelow: floor);
+    private DungeonMotion Motion(Func<PresencePose, float?>? floor, Func<string, ActionTiming?>? actions = null, MovementTuning? movement = null) =>
+        new(Tuning, Dodge, actions ?? (_ => null), _log.Add, movement: movement ?? Movement, floorBelow: floor);
 
     private static float? Flat(PresencePose _) => 0f;
 
@@ -78,12 +78,14 @@ public class FloorLimitTests
     [InlineData(MotorKind.ChargeRun)]
     public void A_state_that_may_leave_the_floor_climbing_off_it_is_airborne_and_held_to_the_rise(MotorKind motor)
     {
-        var bot = Walked(Motion(Flat));
+        // A light gravity, so the steady climb isn't a fall's break first.
+        var light = new MovementTuning { Gravity = 1f };
+        var bot = Walked(Motion(Flat, movement: light));
         var broken = FirstForced(60, _ => bot.Step(0, motor, dy: 0.05f));
         Assert.Equal(MotionLimit.Rise, broken?.Broken);
 
         // With no floor known it keeps the last span (the ground): only the upward speed holds it.
-        var unknown = Walked(Motion(null));
+        var unknown = Walked(Motion(null, movement: light));
         Assert.Null(FirstForced(60, _ => unknown.Step(0, motor, dy: 0.05f)));
     }
 
@@ -138,7 +140,7 @@ public class FloorLimitTests
         for (var i = 0; i < 5; i++) Assert.Equal(MotionOutcome.Taken, hover.Step(0, MotorKind.Air, dy: 0.1f).Outcome);
         var broken = FirstForced(90, _ => hover.Step(0.05f, MotorKind.Air));
         Assert.Equal(MotionLimit.Fall, broken?.Broken);
-        Assert.Contains(_log, l => l.Contains(": Fall (0.30 m above its air span's first report, allowed "));
+        Assert.Contains(_log, l => l.Contains(": Fall (0.30 m above its fall span's first report, allowed "));
 
         // A full jump and its landing, on the motor's numbers, with no floor known too (the fall needs none).
         foreach (var floor in new Func<PresencePose, float?>?[] { Flat, null })
@@ -164,6 +166,67 @@ public class FloorLimitTests
         });
         Assert.Equal(MotionLimit.Fall, broken?.Broken);
         Assert.True(ticks < Tuning.MaxAirCarryTicks, $"held the dodge's speed for {ticks} ticks");
+    }
+
+    // A jump over the flat floor to its top on the motor's numbers, at 5.4 m/s.
+    private static MotionBot AtTheTop(DungeonMotion motion)
+    {
+        var bot = Walked(motion);
+        for (var t = 1; Jump(t) >= Jump(t - 1); t++) Assert.Equal(MotionOutcome.Taken, bot.Step(0.09f, MotorKind.Air, dy: Jump(t) - Jump(t - 1)).Outcome);
+        Assert.True(bot.Y > 1.2f, $"topped at {bot.Y:0.00} m");
+        return bot;
+    }
+
+    [Theory]
+    [InlineData(MotorKind.Attack)]
+    [InlineData(MotorKind.Knockback)]
+    [InlineData(MotorKind.Other)]
+    [InlineData(MotorKind.ChargeRun)]
+    public void A_state_off_the_floor_with_nothing_letting_it_hang_must_fall_under_gravity(MotorKind motor)
+    {
+        var bot = AtTheTop(Motion(Flat));
+        var ticks = 0;
+        var broken = FirstForced(600, _ =>
+        {
+            ticks++;
+            return bot.Step(0.09f, motor);
+        });
+        Assert.Equal(MotionLimit.Fall, broken?.Broken);
+        Assert.True(ticks <= 60, $"hovered {ticks} ticks");
+    }
+
+    [Fact]
+    public void An_air_span_broken_up_by_attack_reports_still_falls_under_gravity()
+    {
+        var bot = AtTheTop(Motion(Flat));
+        var ticks = 0;
+        var broken = FirstForced(600, i =>
+        {
+            ticks++;
+            return bot.Step(0.09f, i % 4 == 3 ? MotorKind.Attack : MotorKind.Air);
+        });
+        Assert.Equal(MotionLimit.Fall, broken?.Broken);
+        Assert.True(ticks <= 60, $"hovered {ticks} ticks");
+    }
+
+    [Fact]
+    public void An_attack_taken_in_the_air_or_a_reaction_the_server_holds_may_hang_and_the_fall_after_starts_afresh()
+    {
+        // An aerial attack lasting 40 ticks: it hangs at the top (a slam's startup, the hit-stop it deals), then falls.
+        var bot = AtTheTop(Motion(Flat, id => id == "air" ? new ActionTiming(20, 40, 0) : null));
+        Assert.Equal(MotionOutcome.Taken, bot.Step(0, MotorKind.Attack, start: StartKind.Attack, actionId: "air").Outcome);
+        for (var i = 0; i < 39; i++) Assert.Equal(MotionOutcome.Taken, bot.Step(0, MotorKind.Attack).Outcome);
+        for (var t = 1; bot.Y > 0; t++)
+        {
+            var drop = Math.Min(Movement.Gravity * Movement.FallGravityMultiplier * t / 60f, Movement.MaxFallSpeed) / 60f;
+            Assert.Equal(MotionOutcome.Taken, bot.Step(0.05f, MotorKind.Air, dy: -Math.Min(drop, bot.Y)).Outcome);
+        }
+
+        // A knockdown the server holds keeps its pose off the floor through its ticks.
+        var motion = Motion(Flat);
+        var knocked = AtTheTop(motion);
+        motion.Hitstun(knocked.Id, new ReactionState(ReactionKind.Knockdown, knocked.Own + 1, 0, 1, 0, 1.5f, 12, 60), knocked.Server);
+        for (var i = 0; i < 50; i++) Assert.Equal(MotionOutcome.Taken, knocked.Step(0, MotorKind.Other).Outcome);
     }
 
     [Fact]

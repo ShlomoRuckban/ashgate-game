@@ -95,6 +95,7 @@ public partial class DungeonServer : Node
     // What the players' bodies stand on (the scene's player's collision mask) and their capsule's radius, for the movement limits' floor query.
     private uint _bodyMask = 1;
     private float _bodyRadius;
+    private readonly PhysicsRayQueryParameters3D _floorQuery = new();
 
     public ServerConfig? Config { get; private set; }
 
@@ -318,6 +319,7 @@ public partial class DungeonServer : Node
             _peer.Close();
         }
         _link?.Dispose();
+        _floorQuery.Dispose();
         _backend?.Dispose();
         _console?.Dispose();
     }
@@ -743,8 +745,10 @@ public partial class DungeonServer : Node
         foreach (var direction in RimDirections)
         {
             var at = new Vector3(pose.X, pose.Y, pose.Z) + direction * _bodyRadius;
-            using var query = PhysicsRayQueryParameters3D.Create(at + Vector3.Up * lift, at + Vector3.Down * depth, _bodyMask);
-            var hit = space.IntersectRay(query);
+            _floorQuery.From = at + Vector3.Up * lift;
+            _floorQuery.To = at + Vector3.Down * depth;
+            _floorQuery.CollisionMask = _bodyMask;
+            using var hit = space.IntersectRay(_floorQuery);
             if (hit.Count > 0 && hit["position"].AsVector3().Y is var y && (highest is null || y > highest)) highest = y;
         }
         return highest;

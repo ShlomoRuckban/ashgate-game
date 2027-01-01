@@ -286,6 +286,7 @@ public sealed class DungeonMotion
         public long Breaks { get; set; }
         public long Clamps { get; set; }
         public long RefusedActions { get; set; }
+        public long StartsTaken { get; set; }
         public long BreaksSinceLine { get; set; }
         public long? LastBreakLine { get; set; }
         public long ClampsSinceLine { get; set; }
@@ -382,6 +383,9 @@ public sealed class DungeonMotion
     /// <summary>Presses and starts of the player refused inside a forced state's window so far.</summary>
     public long RefusedActionsOf(long playerId) => _players.TryGetValue(playerId, out var p) ? p.RefusedActions : 0;
 
+    /// <summary>Dodge, attack and skill starts of the player taken so far.</summary>
+    public long StartsTakenOf(long playerId) => _players.TryGetValue(playerId, out var p) ? p.StartsTaken : 0;
+
     /// <summary>Forced states sent to the player for its hit reactions (hitstun corrections) so far; they don't count in <see cref="BreaksOf"/>.</summary>
     public long HitstunCorrectionsOf(long playerId) => _players.TryGetValue(playerId, out var p) ? p.HitstunCorrections : 0;
 
@@ -477,6 +481,11 @@ public sealed class DungeonMotion
         p.JoinedAt = serverTick;
         p.LastFrameTick = long.MinValue;
         p.LastStartTick.Clear();
+        // The new client's presses start afresh: none of the old one's may back its starts or guard windows.
+        p.DodgePresses.Clear();
+        p.GuardPressTick = null;
+        p.LastRepeatTick = null;
+        p.LastSentOwnTick = 0;
         p.LastArrivalTick = serverTick;
         p.StallCredit = 0;
         p.Space = default;
@@ -509,14 +518,15 @@ public sealed class DungeonMotion
         p.Pose = pose;
         if (p.Reaction is { } r) r.Start = pose;
         // The player broke nothing: its next starts aren't held to the spacing of the actions the move ended.
-        var message = SendForced(p, serverTick, keepSpacing: false);
+        var message = SendForced(p, serverTick, keepSpacing: false, keepRise: false);
         _log($"player {p.Id} moved by the server ({reason}); forced state {message.Id}");
         return message;
     }
 
     /// <summary>
-    /// A request stamped with own tick <paramref name="ownTick"/> (clamped here) against the player's forced state; a player not
-    /// here is refused.
+    /// A request (a claim, a pick-up, an interaction) stamped with own tick <paramref name="ownTick"/> (clamped here) against the
+    /// player's forced states (<see cref="ForcedStates.Judge"/>): one stamped inside an unacknowledged forced state's window is held
+    /// until the acknowledgement or the limit, never judged at a pose the client is taking back. A player not here is refused.
     /// </summary>
     public RequestGate JudgeRequest(long playerId, long ownTick, long serverTick)
     {
@@ -528,7 +538,6 @@ public sealed class DungeonMotion
     public MotionResult Report(long playerId, PlayerReportMessage report, long serverTick)
     {
         if (!_players.TryGetValue(playerId, out var p)) return MotionResult.Of(MotionOutcome.NotHere);
-        var credit = StallCreditOf(p, serverTick);
         var applied = p.Forced.Check(report.AppliedForcedId);
         if (applied == AppliedIdCheck.Refused)
         {
@@ -542,9 +551,12 @@ public sealed class DungeonMotion
         }
         if (applied == AppliedIdCheck.Stale)
         {
+            p.Forced.AppliedEarlier(report.AppliedForcedId);
             StaleReports++;
             return MotionResult.Of(MotionOutcome.StaleForced);
         }
+        // Only a report judged here ends a silence: a refused or stale packet doesn't shorten the stall it is credited from.
+        var credit = StallCreditOf(p, serverTick);
 
         var own = TickClamp.Clamp(report.OwnTick, serverTick, _tuning.ViewLagCapTicks);
         var view = TickClamp.Clamp(report.ViewTick, serverTick, _tuning.ViewLagCapTicks);
@@ -552,7 +564,8 @@ public sealed class DungeonMotion
         var ownCounted = own.Clamped && !(report.OwnTick > serverTick && report.OwnTick - serverTick <= _tuning.OwnTickToleranceTicks);
         CountClamps(p, ownCounted, view.Clamped, report, serverTick);
         var tick = own.Tick;
-        if (applied == AppliedIdCheck.Acknowledges) p.Forced.Acknowledge(tick);
+        if (applied == AppliedIdCheck.Acknowledges)
+            p.Forced.Acknowledge(tick, report.AppliedTick > 0 ? Clamp(report.AppliedTick, serverTick) : null);
         if (p.Down)
         {
             p.LastSequence = report.Sequence;
@@ -609,7 +622,12 @@ public sealed class DungeonMotion
             if (start.Kind == StartKind.Dodge)
             {
                 var refused = false;
-                if (!TakeDodgePress(p, dodgePresses, start.OwnTick)) broken = MotionLimit.DodgeWithoutPress;
+                if (!TakeDodgePress(p, dodgePresses, start.OwnTick))
+                {
+                    // Its press may be one a forced state's window refused (the client's buffer held it across the move): refused, not broken.
+                    if (p.Forced.Overlaps(start.OwnTick - _dodge.BufferTicks - _tuning.DodgeSlackTicks, start.OwnTick)) refused = true;
+                    else broken = MotionLimit.DodgeWithoutPress;
+                }
                 else if (inDodge && space.DodgeCarried) refused = true;
                 else if (inDodge) broken = MotionLimit.DodgeTooSoon;
                 // Starts the stall credit judged apart can clamp closer: the later one gets no i-frames, as a refused start.
@@ -709,7 +727,7 @@ public sealed class DungeonMotion
             p.JoinedAt = null;
         }
         var slackBank = p.LastOwnTick is null ? _tuning.SlackDistance
-            : Math.Min(p.SlackBank + Math.Max(serverTick - p.LastServerTick, 0) * _tuning.SlackDistance / 60f, _tuning.SlackDistance);
+            : Math.Min(p.SlackBank + Math.Max(serverTick - p.LastServerTick, 0) * _tuning.SlackDistance / MotionRules.TicksPerSecond, _tuning.SlackDistance);
 
         var from = p.LastOwnTick ?? tick - ticks;
         var span = Math.Max(ticks, 1);
@@ -749,6 +767,9 @@ public sealed class DungeonMotion
 
         p.LastSequence = report.Sequence;
         p.RefusedActions += refusedPresses + refusedStarts.Count;
+        if (broken == MotionLimit.None) p.StartsTaken += starts.Count;
+        // Its presses are seen, taken or not: the next report's redundant frames can't bring them back.
+        if (report.Frames.Count > 0) p.LastFrameTick = Math.Max(p.LastFrameTick, report.Frames[^1].Tick);
         if (broken != MotionLimit.None)
         {
             p.Breaks++;
@@ -757,7 +778,6 @@ public sealed class DungeonMotion
             return new MotionResult(MotionOutcome.Forced, broken, forced, [], refusedStarts, [], refusedPresses, own, view, [], [], report.OwnTick);
         }
 
-        if (report.Frames.Count > 0) p.LastFrameTick = Math.Max(p.LastFrameTick, report.Frames[^1].Tick);
         p.DodgePresses.AddRange(dodgePresses);
         p.DodgePresses.RemoveAll(t => t < tick - _dodge.BufferTicks - _tuning.DodgeSlackTicks);
         if (guardPress is not null) p.GuardPressTick = guardPress;
@@ -820,8 +840,13 @@ public sealed class DungeonMotion
         return new MotionStep(sends ?? [], drops ?? []);
     }
 
-    private ForcedStateMessage SendForced(Player p, long serverTick, bool keepSpacing, long? cancelFrom = null)
+    /// <param name="keepRise">
+    /// An airborne player keeps its rise base and budget (it can't jump again before it lands), so breaks can't climb; false when
+    /// the server moves it elsewhere.
+    /// </param>
+    private ForcedStateMessage SendForced(Player p, long serverTick, bool keepSpacing, long? cancelFrom = null, bool keepRise = true)
     {
+        var (airborne, baseY, riseBudget) = (!p.Grounded, p.BaseY, p.RiseBudget);
         // During a reaction every forced state carries it, from its start point, and counts as its one.
         var r = p.Reaction is { } running && serverTick < running.State.EndTick ? running : null;
         if (r is not null)
@@ -835,6 +860,12 @@ public sealed class DungeonMotion
         p.LastOwnTick = null;
         p.JudgeFromServerTick = serverTick;
         EndActions(p);
+        if (keepRise && airborne)
+        {
+            p.Grounded = false;
+            p.BaseY = baseY;
+            p.RiseBudget = riseBudget;
+        }
         if (keepSpacing) p.Space.DodgeCarried = p.Space.ActionCarried = true;
         else p.Space = default;
         return message;

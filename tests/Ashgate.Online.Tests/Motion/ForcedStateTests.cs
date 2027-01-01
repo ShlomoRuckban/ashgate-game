@@ -16,27 +16,28 @@ public class ForcedStateTests
     [Fact]
     public void A_hits_cancel_tick_takes_back_from_the_hit_when_earlier_than_the_round_trip_but_never_past_the_cap()
     {
-        var forced = new ForcedStates(Tuning);
+        // A fresh record each: an unacknowledged earlier forced state would keep its own cancel tick in force.
+        ForcedStates Forced() => new(Tuning);
         var pose = MotionBot.Pose(0);
-        Assert.Equal(94, forced.Force(pose, 100, 6).CancelFromTick);
-        Assert.Equal(94, forced.Force(pose, 100, 6, cancelFrom: 98).CancelFromTick);
-        Assert.Equal(90, forced.Force(pose, 100, 6, cancelFrom: 90).CancelFromTick);
-        Assert.Equal(100 - Tuning.ViewLagCapTicks, forced.Force(pose, 100, 6, cancelFrom: 10).CancelFromTick);
+        Assert.Equal(94, Forced().Force(pose, 100, 6).CancelFromTick);
+        Assert.Equal(94, Forced().Force(pose, 100, 6, cancelFrom: 98).CancelFromTick);
+        Assert.Equal(90, Forced().Force(pose, 100, 6, cancelFrom: 90).CancelFromTick);
+        Assert.Equal(100 - Tuning.ViewLagCapTicks, Forced().Force(pose, 100, 6, cancelFrom: 10).CancelFromTick);
         var reaction = new ReactionState(ReactionKind.Flinch, 95, 0, 1, 0, 1, 8, 20);
-        Assert.Equal(reaction, forced.Force(pose, 100, 6, reaction: reaction).Reaction);
+        Assert.Equal(reaction, Forced().Force(pose, 100, 6, reaction: reaction).Reaction);
     }
 
     [Fact]
     public void A_reactions_forced_state_cancels_from_exactly_its_tick_within_the_cap_and_the_send_tick()
     {
-        var forced = new ForcedStates(Tuning);
+        ForcedStates Forced() => new(Tuning);
         var pose = MotionBot.Pose(0);
         ReactionState At(long from) => new(ReactionKind.Flinch, from, 0, 1, 0, 1, 8, 20);
-        Assert.Equal(98, forced.Force(pose, 100, 6, reaction: At(98)).CancelFromTick);
-        Assert.Equal(98, forced.Force(pose, 100, 6, cancelFrom: 98, reaction: At(98)).CancelFromTick);
-        Assert.Equal(90, forced.Force(pose, 100, 6, reaction: At(90)).CancelFromTick);
-        Assert.Equal(100, forced.Force(pose, 100, 6, reaction: At(103)).CancelFromTick);
-        Assert.Equal(100 - Tuning.ViewLagCapTicks, forced.Force(pose, 100, 6, reaction: At(10)).CancelFromTick);
+        Assert.Equal(98, Forced().Force(pose, 100, 6, reaction: At(98)).CancelFromTick);
+        Assert.Equal(98, Forced().Force(pose, 100, 6, cancelFrom: 98, reaction: At(98)).CancelFromTick);
+        Assert.Equal(90, Forced().Force(pose, 100, 6, reaction: At(90)).CancelFromTick);
+        Assert.Equal(100, Forced().Force(pose, 100, 6, reaction: At(103)).CancelFromTick);
+        Assert.Equal(100 - Tuning.ViewLagCapTicks, Forced().Force(pose, 100, 6, reaction: At(10)).CancelFromTick);
     }
 
     /// <summary>
@@ -170,18 +171,23 @@ public class ForcedStateTests
     public void Starts_and_presses_stamped_inside_the_window_before_the_acknowledgement_are_refused()
     {
         var (motion, bot, forced) = Broken();
-        bot.Apply(forced);
-        // The acknowledging report repeats a dodge press and an attack start of the three ticks before it (the client
+        // The acknowledging report repeats a dodge press and an attack start of the two ticks before it (the client
         // started them before it applied the move): refused, so the press can't back a dodge either.
         bot.Build(0, presses: [CommandKind.Dodge]);
         bot.Build(0, MotorKind.Attack, start: StartKind.Attack, actionId: "a");
+        bot.Apply(forced);
         var ack = bot.Step(0);
         Assert.Equal(MotionOutcome.Taken, ack.Outcome);
         Assert.Single(ack.RefusedStarts);
         Assert.Empty(ack.Starts);
         Assert.Equal(1, ack.RefusedPresses);
         Assert.Equal(2, motion.RefusedActionsOf(bot.Id));
-        Assert.Equal(MotionLimit.DodgeWithoutPress, bot.Step(0, MotorKind.Dodge, start: StartKind.Dodge).Broken);
+        // A dodge the client's buffer fires from that press is refused, not broken: it keeps its movement but has no i-frames.
+        var dodge = bot.Step(0.2f, MotorKind.Dodge, start: StartKind.Dodge);
+        Assert.Equal(MotionOutcome.Taken, dodge.Outcome);
+        Assert.Single(dodge.RefusedStarts);
+        Assert.Null(motion.HistoryOf(bot.Id)!.Newest!.Value.DodgeStartTick);
+        Assert.Equal(1, motion.BreaksOf(bot.Id));
     }
 
     [Fact]
@@ -305,7 +311,8 @@ public class ForcedStateTests
     {
         var (motion, bot, forced) = Broken();
         bot.Apply(forced);
-        bot.Step(0);
+        // Past the dodge buffer after the acknowledgement, so no press the window refused could back a start.
+        for (var i = 0; i < 12; i++) bot.Step(0);
         // A dodge start with no press breaks the limit. Its report arrives 3 server ticks on, and with no round trip measured
         // the cancel window starts after the start, so the window doesn't refuse it.
         motion.SetRoundTrip(bot.Id, 0);
@@ -330,5 +337,146 @@ public class ForcedStateTests
         dodger.Step(0);
         dodger.Step(0, presses: [CommandKind.Dodge]);
         Assert.Equal(MotionOutcome.Taken, dodger.Step(0, MotorKind.Dodge, start: StartKind.Dodge).Outcome);
+    }
+
+    [Fact]
+    public void A_forced_state_in_mid_air_keeps_the_rise_base_so_breaks_cant_climb()
+    {
+        var motion = Motion();
+        var bot = new MotionBot(motion);
+        bot.Join();
+        for (var i = 0; i < 60; i++) bot.Step(0.1f);
+        for (var i = 0; i < 10; i++) Assert.Equal(MotionOutcome.Taken, bot.Step(0, MotorKind.Air, dy: 0.15f).Outcome);
+        var forced = bot.Step(5f, MotorKind.Air).Forced!;
+        Assert.Equal(1.5f, forced.Pose.Y, 3);
+        bot.Apply(forced);
+        // From the forced pose 1.5 m up, still airborne: the jump's rise counts from the ground it left, not from there.
+        Assert.Equal(MotionOutcome.Taken, bot.Step(0, MotorKind.Air, dy: 0.15f).Outcome);
+        Assert.Equal(MotionLimit.Rise, bot.Step(0, MotorKind.Air, dy: 0.15f).Broken);
+
+        // A move by the server puts it somewhere new: the rise counts afresh from there.
+        var moved = new MotionBot(motion, id: 2);
+        moved.Join();
+        for (var i = 0; i < 60; i++) moved.Step(0.1f);
+        for (var i = 0; i < 10; i++) moved.Step(0, MotorKind.Air, dy: 0.15f);
+        moved.Apply(motion.Force(moved.Id, MotionBot.Pose(moved.X, 5), moved.Server, "room sealed")!);
+        for (var i = 0; i < 8; i++) Assert.Equal(MotionOutcome.Taken, moved.Step(0, MotorKind.Air, dy: 0.15f).Outcome);
+    }
+
+    [Fact]
+    public void Presses_in_a_breaking_report_dont_come_back_with_the_next_reports_redundant_frames()
+    {
+        var motion = Motion();
+        var bot = new MotionBot(motion);
+        bot.Join();
+        for (var i = 0; i < 60; i++) bot.Step(0.1f);
+        // No round trip measured: the window starts at the break, after the press.
+        motion.SetRoundTrip(bot.Id, 0);
+        var broken = bot.Step(5f, presses: [CommandKind.Guard]);
+        var press = bot.Own;
+        Assert.Equal(MotionOutcome.Forced, broken.Outcome);
+        bot.Apply(broken.Forced!);
+        var ack = bot.Step(0);
+        Assert.Equal(MotionOutcome.Taken, ack.Outcome);
+        Assert.DoesNotContain(ack.Frames, f => f.Tick == press);
+        Assert.Null(motion.HistoryOf(bot.Id)!.Newest!.Value.GuardPressTick);
+    }
+
+    [Fact]
+    public void Newer_forced_states_before_an_acknowledgement_dont_put_off_the_drop()
+    {
+        var (motion, bot, _) = Broken();
+        var start = bot.Server;
+        long? dropped = null;
+        // A room seals every 10 ticks, sooner than the acknowledgement limit, while the client never answers.
+        for (var t = start + 1; t <= start + 400 && dropped is null; t++)
+        {
+            if ((t - start) % 10 == 0) motion.Force(bot.Id, MotionBot.Pose(0), t, "room sealed");
+            if (motion.Step(t).Drops.Count > 0) dropped = t;
+        }
+        Assert.Equal(start + (Tuning.ForcedResendCap + 1) * Tuning.ForcedAckLimitTicks, dropped);
+    }
+
+    [Fact]
+    public void A_client_applying_each_forced_state_of_a_fast_chain_is_not_dropped()
+    {
+        var (motion, bot, first) = Broken();
+        var start = bot.Server;
+        var sent = new Dictionary<long, ForcedStateMessage> { [start] = first };
+        var dropped = new List<long>();
+        // A forced state every 10 ticks; the client applies each 12 ticks after its send, so its reports always name the one before the latest.
+        for (var t = start + 1; t <= start + 400; t++)
+        {
+            if ((t - start) % 10 == 0 && t <= start + 200) sent[t] = motion.Force(bot.Id, MotionBot.Pose(0), t, "room sealed")!;
+            if (sent.TryGetValue(t - 12, out var applying))
+            {
+                bot.Apply(applying);
+                bot.Server = t - 1;
+                var result = bot.Step(0);
+                Assert.Equal(applying.Id == motion.ForcedOf(bot.Id)!.LatestId ? MotionOutcome.Taken : MotionOutcome.StaleForced, result.Outcome);
+            }
+            if (motion.Step(t).Drops.Count > 0) dropped.Add(t);
+        }
+        Assert.Empty(dropped);
+        Assert.False(motion.ForcedOf(bot.Id)!.Pending);
+    }
+
+    [Fact]
+    public void A_newer_forced_state_keeps_the_earliest_cancel_tick_still_in_force()
+    {
+        var (motion, bot, first) = Broken();
+        // Unacknowledged: the client may only ever apply the second, so it takes back from the first's cancel tick.
+        motion.SetRoundTrip(bot.Id, 0);
+        var second = motion.Force(bot.Id, MotionBot.Pose(0), bot.Server + 5, "room sealed")!;
+        Assert.Equal(first.CancelFromTick, second.CancelFromTick);
+
+        // Acknowledged: its window still refuses a start held back in it after another forced state is acknowledged.
+        var (held, heldBot, heldFirst) = Broken();
+        heldBot.Apply(heldFirst);
+        heldBot.Step(0);
+        held.SetRoundTrip(heldBot.Id, 0);
+        heldBot.Server += 5;
+        heldBot.Own += 5;
+        heldBot.Apply(held.Force(heldBot.Id, MotionBot.Pose(heldBot.X), heldBot.Server, "room sealed")!);
+        heldBot.Step(0);
+        var report = heldBot.Build(0);
+        report = report with { Starts = new ValueList<ReportedStart>([new ReportedStart(heldFirst.CancelFromTick + 1, StartKind.Attack, "a")]) };
+        var result = heldBot.Send(report);
+        Assert.Equal(MotionOutcome.Taken, result.Outcome);
+        Assert.Empty(result.Starts);
+        Assert.Single(result.RefusedStarts);
+        Assert.Equal(RequestGate.Refuse, held.JudgeRequest(heldBot.Id, heldFirst.CancelFromTick + 1, heldBot.Server));
+    }
+
+    [Fact]
+    public void A_lost_acknowledging_report_doesnt_refuse_what_the_client_started_after_applying()
+    {
+        var (motion, bot, forced) = Broken();
+        bot.Apply(forced);
+        // The report built right after applying carries a dodge press, and is lost; the next one starts the dodge.
+        bot.Build(0, presses: [CommandKind.Dodge]);
+        var applied = bot.Own;
+        var dodge = bot.Step(0.2f, MotorKind.Dodge, start: StartKind.Dodge);
+        Assert.Equal(MotionOutcome.Taken, dodge.Outcome);
+        Assert.Equal(applied, motion.ForcedOf(bot.Id)!.AcknowledgedTick);
+        Assert.Single(dodge.Starts);
+        Assert.Empty(dodge.RefusedStarts);
+    }
+
+    [Fact]
+    public void An_interaction_after_the_client_applied_the_move_waits_for_the_acknowledgement_then_stands()
+    {
+        var (motion, bot, forced) = Broken();
+        bot.Apply(forced);
+        // Stamped on the tick the client applied the move, arriving before any report naming it: held, not judged at a pose
+        // the client is taking back.
+        var applied = bot.Own + 1;
+        Assert.Equal(RequestGate.Hold, motion.JudgeRequest(bot.Id, applied, bot.Server + 1));
+        bot.Build(0);
+        bot.Step(0);
+        Assert.Equal(RequestGate.Accept, motion.JudgeRequest(bot.Id, applied, bot.Server));
+        Assert.Equal(RequestGate.Refuse, motion.JudgeRequest(bot.Id, applied - 1, bot.Server));
+        // One stamped before the cancel tick stands all along, as the client's actions from then do.
+        Assert.Equal(RequestGate.Accept, motion.JudgeRequest(bot.Id, forced.CancelFromTick - 1, bot.Server));
     }
 }

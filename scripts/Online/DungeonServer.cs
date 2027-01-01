@@ -722,6 +722,14 @@ public partial class DungeonServer : Node
     }
 
 #if DEBUG
+    /// <summary>Test only: the server moves player <paramref name="playerId"/> to the pose it holds, as a room seal would; the forced state's id, or null.</summary>
+    public uint? ForceForTest(long playerId)
+    {
+        if (_motion?.PoseOf(playerId) is not { } pose || _motion.Force(playerId, pose, _tick, "test routine") is not { } forced) return null;
+        if (PeerOf(playerId) is { } peer && !_closing.Contains(peer)) Send(peer, forced);
+        return forced.Id;
+    }
+
     /// <summary>Test only: puts player <paramref name="playerId"/>'s held pose and node at <paramref name="pose"/>. False when it has no pose here.</summary>
     public bool PlaceForTest(long playerId, PresencePose pose)
     {
@@ -786,8 +794,9 @@ public partial class DungeonServer : Node
     private void StepMotion()
     {
         var step = _motion!.Step(_tick);
+        // As for presence: nothing more goes to a closing peer.
         foreach (var send in step.Sends)
-            if (PeerOf(send.PlayerId) is { } peer) Send(peer, send.Message);
+            if (PeerOf(send.PlayerId) is { } peer && !_closing.Contains(peer)) Send(peer, send.Message);
         foreach (var playerId in step.Drops)
             if (PeerOf(playerId) is { } peer) ForceClose(peer);
     }
@@ -800,7 +809,9 @@ public partial class DungeonServer : Node
         _presenceWatch.Restart();
         var sends = _presence!.Update(_tick);
         if (sends.Count == 0) return;
-        foreach (var send in sends) Send(send.PeerId, send.Message);
+        // A closing peer (a quit, a drop) is already disconnecting in ENet: a send to it fails with an engine error.
+        foreach (var send in sends)
+            if (!_closing.Contains(send.PeerId)) Send(send.PeerId, send.Message);
         _presenceWatch.Stop();
         PresenceCost = (PresenceCost.Ticks + 1, PresenceCost.Micros + _presenceWatch.Elapsed.TotalMicroseconds);
     }

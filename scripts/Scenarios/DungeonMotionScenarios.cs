@@ -29,18 +29,22 @@ internal static class BotReports
 
     /// <summary>A report numbered <paramref name="sequence"/> of <paramref name="pose"/> on the connection's own tick, with one input frame.</summary>
     public static PlayerReportMessage Report(ClientConnection c, uint sequence, PresencePose pose, MotorKind motor = MotorKind.Walk, uint appliedForcedId = 0,
-        bool dodgePress = false, bool dodgeStart = false)
+        bool dodgePress = false, bool dodgeStart = false, string? attackId = null)
     {
         var own = OwnTick(c);
         var presses = dodgePress ? new[] { new ReportedPress(CommandKind.Dodge, Direction.Forward, 0) } : [];
         var frame = new ReportedInput(own, 0, 0, 0, HeldButtons.None, 0, new ValueList<ReportedPress>(presses));
-        var starts = dodgeStart ? new[] { new ReportedStart(own, StartKind.Dodge, "") } : [];
+        var starts = dodgeStart ? new[] { new ReportedStart(own, StartKind.Dodge, "") }
+            : attackId is not null ? new[] { new ReportedStart(own, StartKind.Attack, attackId) } : [];
         return new PlayerReportMessage(sequence, own, Math.Max(own - 6, 0), appliedForcedId, pose, motor, MotionFlags.None,
             new ValueList<ReportedInput>([frame]), new ValueList<ReportedStart>(starts));
     }
 }
 
-/// <summary>A bot connection that reports its player by hand and applies the forced states it is sent, as an honest client would.</summary>
+/// <summary>
+/// A bot connection that reports its player by hand and applies the forced states it is sent, as an honest client would (unless
+/// <see cref="IgnoreForced"/>: then it keeps its pose and the id it names).
+/// </summary>
 internal sealed class HandReporter(ClientConnection connection)
 {
     private uint _sequence;
@@ -51,6 +55,7 @@ internal sealed class HandReporter(ClientConnection connection)
 
     public List<ForcedStateMessage> Forced { get; } = [];
 
+    public bool IgnoreForced { get; set; }
 
     public void Watch()
     {
@@ -60,14 +65,24 @@ internal sealed class HandReporter(ClientConnection connection)
         {
             if (m is not ForcedStateMessage f) return;
             Forced.Add(f);
-            if (f.Id <= Applied) return;
-            Applied = f.Id;
-            Pose = f.Pose;
+            if (!IgnoreForced) Apply();
         };
     }
 
-    public bool Send(PresencePose? pose = null, MotorKind motor = MotorKind.Walk, bool dodgePress = false, bool dodgeStart = false) =>
-        connection.SendPlayerReport(BotReports.Report(connection, ++_sequence, pose ?? Pose, motor, Applied, dodgePress, dodgeStart));
+    /// <summary>Applies the newest forced state it was sent, if newer than the one it names.</summary>
+    public void Apply()
+    {
+        if (Forced.Count == 0 || Forced.MaxBy(f => f.Id) is not { } newest || newest.Id <= Applied) return;
+        Applied = newest.Id;
+        Pose = newest.Pose;
+    }
+
+    /// <summary>The number of the last report sent.</summary>
+    public uint Sequence => _sequence;
+
+    public bool Send(PresencePose? pose = null, MotorKind motor = MotorKind.Walk, bool dodgePress = false, bool dodgeStart = false, string? attackId = null,
+        uint? applied = null) =>
+        connection.SendPlayerReport(BotReports.Report(connection, ++_sequence, pose ?? Pose, motor, applied ?? Applied, dodgePress, dodgeStart, attackId));
 
 }
 

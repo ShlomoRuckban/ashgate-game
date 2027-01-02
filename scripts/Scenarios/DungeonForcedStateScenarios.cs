@@ -225,8 +225,9 @@ public sealed class MashDodgeAcrossForcedStateScenario : DungeonDropScenario
             .Release(Last - 10, InputActions.MoveForward);
         for (var c = 0; c < Cycles; c++)
         {
-            // The routine's forced state reached Ana 6 or 7 frames after it was asked (measured): the presses at +3 and +5 are
-            // buffered behind the running dodge (it ends at +14) and stamped inside the forced state's window.
+            // The routine's forced state reached Ana 5 to 10 frames after it was asked (measured: 5 to 7 on CI, 7 to 10 under
+            // load here): the press at +3 is buffered behind the running dodge (it ends at +14) and stamped inside the forced
+            // state's window, and so is the one at +5 unless the forced state came first; then the carried hold drops it.
             var ask = Go + 20 + c * Cycle;
             s.Tap(ask - 10, InputActions.Dodge)
                 .Tap(ask + 3, InputActions.Dodge)
@@ -251,7 +252,11 @@ public sealed class MashDodgeAcrossForcedStateScenario : DungeonDropScenario
                 ctx.Measured($"Ana's game applied them on frames {string.Join(", ", _appliedAt)} (asked on {string.Join(", ", Enumerable.Range(0, Cycles).Select(c => Go + 20 + c * Cycle))})");
                 return Presence(ctx)?.Dungeon is { ForcedApplied: Cycles, AppliedForcedId: Cycles };
             })
-            .Check(Last, "Ana's fresh dodge after the last one started", _ => _dodgesAfterLast == 1);
+            .Check(Last, "Ana's fresh dodge after the last one started", ctx =>
+            {
+                ctx.Measured($"Ana's game started {_dodgesAfterLast} dodges after the last forced state");
+                return _dodgesAfterLast == 1;
+            });
         WaitDungeon(s, Last + 1, () => $"motion {Hero}", r => r.Split(' ') is ["ok", "0", _, "3", "0", ..],
             "the dungeon holds 0 limit breaks for Ana and forced state 3 acknowledged");
         AnaLeavesRun(s, Last + 2);

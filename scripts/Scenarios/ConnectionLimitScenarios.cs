@@ -37,10 +37,14 @@ public sealed class OnlinePacketRateLimitScenario : OnlineBotScenario
         s.Check(4, $"the other bot measured all {PingRttBot.Pings} round trips during the flood", _ =>
                 Numbers(_plain!.Report("rtt_ms")).Length == PingRttBot.Pings)
             .Check(4, "the flood was still going (the flooding bot hadn't stopped)", _ => _flood!.Report("sent") is null && _flood.Outcome == BotOutcome.Running)
+            // The flood runs until a later window is refused: on CI it was stopped after one (1160 probes in all, 1 line).
+            .WaitUntil(4, "the server refused the flood in a later window too", _ => RateLines().Length >= 2, NetSeconds)
             .At(4, _ => _flood!.Signal(FloodBot.Stop), "stop the flood");
         WaitForReport(s, 4, () => _flood!, "done");
         s.Check(5, "the flooding bot's ping after the flood came back on the same connection", _ => _flood!.Report("status") == nameof(ConnectionStatus.Connected))
-            .Check(5, "every rate refusal line names the flooding bot, at least two windows of them, once per window", ctx =>
+            // No upper bound on the gaps: a bot starved of CPU sends under the limit for a window now and then (lines 180 ticks
+            // apart under load here); RefusedPacketLogTests shows each later window's refusal gets its line.
+            .Check(5, "every rate refusal line names the flooding bot, at least two windows of them, at most once per window", ctx =>
             {
                 var lines = RateLines();
                 var floodId = int.Parse(_flood!.Report("connected")!, CultureInfo.InvariantCulture);
@@ -49,7 +53,7 @@ public sealed class OnlinePacketRateLimitScenario : OnlineBotScenario
                 ctx.Log($"{lines.Length} rate lines from peers {string.Join(",", lines.Select(m => m.Groups[1].Value).Distinct())} at ticks {string.Join(",", ticks)}; "
                     + $"the flood sent {_flood.Report("sent")} probes");
                 return lines.Length >= 2 && lines.All(m => m.Groups[1].Value == floodId.ToString(CultureInfo.InvariantCulture))
-                    && gaps.All(g => g >= Window && g <= 2 * Window);
+                    && gaps.All(g => g >= Window);
             })
             .Check(5, "the flood sent more than the limit allowed in its time", _ =>
                 long.Parse(_flood!.Report("sent")!, CultureInfo.InvariantCulture) > 2L * Limit * RateLines().Length);

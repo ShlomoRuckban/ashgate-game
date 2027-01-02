@@ -58,8 +58,9 @@ public enum ReleaseKind
 }
 
 /// <summary>
-/// One released item. For <see cref="ReleaseKind.Removed"/> the thrower's stored record may still hold the item, so the caller
-/// saves the thrower; the thrower's live state doesn't change for any kind.
+/// One released item. For <see cref="ReleaseKind.Removed"/> the thrower's stored record may still hold the item, so
+/// <see cref="ThrownItems.Update"/> names the thrower in <see cref="ThrownItems.ThrowersWaiting"/>; the thrower's live state
+/// doesn't change for any kind.
 /// </summary>
 public sealed record ThrowRelease(long ThrowerId, long ItemId, long DropId, ReleaseKind Kind);
 
@@ -71,10 +72,12 @@ public sealed record ThrowerLeave(IReadOnlyList<ThrowRelease> Deleted, IReadOnly
 /// lies on the floor; a part of a stack gets a new id and needs no free slot (settled in M8.6h3). Whoever picks it up owns it;
 /// the thrower may pick it back up too (working call, #52 M8.6h3 q1). An item another player took is carried in the thrower's
 /// writes (<see cref="AddHeld"/>) until the taker's write holding it settled (<see cref="TakerWriteAsked"/>, then
-/// <see cref="Update"/>), so it is never missing from both records. The thrower is saved at once after a throw and after a
-/// take (<see cref="ThrowersWaiting"/>), so its stored record drops an untaken item and gains a taken one within one write's
-/// round trip. When the thrower leaves the dungeon, its untaken items are deleted with their floor drops; after a dungeon
-/// crash they are gone too, once that write landed. Cost: one pass over this floor's thrown items per <see cref="Update"/>
+/// <see cref="Update"/>), so it is never missing from both records once a write holding it landed. The thrower is saved at
+/// once after a throw, a take, a taker's writes stopping and a release (<see cref="ThrowersWaiting"/>; working call), so its
+/// stored record follows within one write's round trip while the backend answers, or the length of an outage. When the
+/// thrower leaves the dungeon, its untaken items are deleted with their floor drops; after a dungeon crash they are gone
+/// too once the write after the throw landed (inside that window one comes back to the thrower: working call, pending SR's
+/// second question on PR #413). Cost: one pass over this floor's thrown items per <see cref="Update"/>
 /// and per thrower write (at most the throw cap per player and room; estimate, unmeasured).
 /// </summary>
 public sealed class ThrownItems
@@ -92,7 +95,8 @@ public sealed class ThrownItems
 
     /// <summary>
     /// The throwers whose stored record must change now: after a throw (the untaken item leaves it), a take (the taken item
-    /// joins it) or a taker's writes stopping. Save each at once, skipping the debounce, then call <see cref="ThrowerWriteAsked"/>.
+    /// joins it), a taker's writes stopping, or a release (the taker's write holding it settled, so it leaves again). A stopped
+    /// queue can't take a save, so skip it (it stays named). Save each other one at once, skipping the debounce, then call <see cref="ThrowerWriteAsked"/>.
     /// </summary>
     public IReadOnlyList<long> ThrowersWaiting => [.. _throwersToSave];
 
@@ -233,7 +237,11 @@ public sealed class ThrownItems
                 entry.StopNoted = true;
                 _throwersToSave.Add(entry.ThrowerId);
             }
-            if (entry.Stage == ThrowStage.WriteAsked && write == WriteState.Settled) released.Add(Release(entry, ReleaseKind.Removed));
+            if (entry.Stage == ThrowStage.WriteAsked && write == WriteState.Settled)
+            {
+                released.Add(Release(entry, ReleaseKind.Removed));
+                _throwersToSave.Add(entry.ThrowerId);
+            }
         }
         return released;
     }

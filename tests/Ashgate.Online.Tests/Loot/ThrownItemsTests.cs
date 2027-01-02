@@ -341,6 +341,22 @@ public class ThrownItemsTests
     }
 
     [Fact]
+    public void The_thrower_is_named_for_a_save_once_the_takers_write_holding_its_item_settled()
+    {
+        var w = new LootWorld();
+        var helm = w.Give(A, RequestWorld.Helm);
+        w.Throw(A, helm);
+        w.Settle(10, Press(B, 0));
+        w.Thrown.ThrowerWriteAsked(A);
+        w.Thrown.TakerWriteAsked(B);
+        Assert.Empty(w.Thrown.ThrowersWaiting);
+
+        Assert.Equal(ReleaseKind.Removed, Assert.Single(w.Thrown.Update(Writes((B, WriteState.Settled)))).Kind);
+
+        Assert.Equal([A], w.Thrown.ThrowersWaiting);
+    }
+
+    [Fact]
     public void Held_items_past_the_last_stored_slot_are_left_out_with_one_log_line()
     {
         var lines = new List<string>();
@@ -396,7 +412,7 @@ public class ThrownItemsTests
         public void Take() =>
             Assert.Equal(PickupVerdict.Took, Assert.Single(PickupSettle.Settle(Floor, new SettledClaims(10, [Press(B, 0)]), Find, World.Session, Thrown)).Verdict);
 
-        /// <summary>One dungeon tick: the saves the thrown items name go out, the store answers, and released items are saved off (debounce left out).</summary>
+        /// <summary>One dungeon tick: the saves the thrown items name go out, the store answers, then <see cref="ThrownItems.Update"/>.</summary>
         public void Pump(int ticks = 1)
         {
             for (var i = 0; i < ticks; i++)
@@ -412,8 +428,7 @@ public class ThrownItemsTests
                     Thrown.ThrowerWriteAsked(thrower);
                 }
                 World.Run();
-                foreach (var released in Thrown.Update(Write))
-                    if (released.Kind == ReleaseKind.Removed) World.Saves.Save(Of(released.ThrowerId).CharacterId);
+                Thrown.Update(Write);
             }
         }
 

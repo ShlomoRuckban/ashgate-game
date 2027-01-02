@@ -227,9 +227,13 @@ public sealed class FloodBot : OnlineBotRoutine
 {
     public const string Stop = "stop";
     public const int PerFrame = 10;
-    /// <summary>The flood reports <c>progress &lt;sent&gt; &lt;frames&gt;</c> this often, so a stalled scenario can tell a starved bot.</summary>
+    /// <summary>
+    /// The flood reports <c>progress &lt;sent&gt; &lt;frames&gt; &lt;ms&gt;</c> this often (real milliseconds since it began), so a
+    /// stalled scenario can tell a starved bot: one pacing to real time floods 60 frames a second.
+    /// </summary>
     public const int ProgressFrames = 60;
     private long _sent, _frames;
+    private ulong _fromMs;
 
     public override string Name => "flood";
 
@@ -243,8 +247,9 @@ public sealed class FloodBot : OnlineBotRoutine
                 if (Client!.Status is not ConnectionStatus.Connected) throw new ScenarioFailure($"the connection ended mid-flood: {Client.Status}");
                 for (var i = 0; i < PerFrame; i++)
                     if (Client.SendUnreliableProbe()) _sent++;
+                if (_frames == 0) _fromMs = Time.GetTicksMsec();
                 if (++_frames % ProgressFrames == 0)
-                    Report("progress", $"{_sent.ToString(CultureInfo.InvariantCulture)} {_frames.ToString(CultureInfo.InvariantCulture)}");
+                    Report("progress", string.Create(CultureInfo.InvariantCulture, $"{_sent} {_frames} {Time.GetTicksMsec() - _fromMs}"));
                 return false;
             }, 90)
             .At(2, _ => Report("sent", _sent.ToString(CultureInfo.InvariantCulture)), "report the probes sent")

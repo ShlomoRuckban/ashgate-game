@@ -18,7 +18,10 @@ public sealed class OnlinePacketRateLimitScenario : OnlineBotScenario
 {
     private const int Limit = 120;
     private const int Window = 60;
-    private static readonly Regex RateLine = new(@"refused PacketRate from peer (\d+) at tick (\d+)", RegexOptions.CultureInvariant);
+    // The refusal log's one line per window is a refusal's own line, or, when no refusal came on the tick the window opened, the
+    // end-of-tick line counting the ones skipped; once that one takes a slot, later slots keep its phase.
+    private static readonly Regex RateLine = new(@"refused PacketRate from peer (\d+) at tick (\d+) \(\d+ more not logged since the last line, (\d+) in all\)", RegexOptions.CultureInvariant);
+    private static readonly Regex SkippedLine = new(@"\d+ more refusals not logged since the last line, at tick (\d+) \((\d+) in all\)", RegexOptions.CultureInvariant);
     private ServerProcess? _server;
     private BotProcess? _flood;
     private BotProcess? _plain;
@@ -38,42 +41,49 @@ public sealed class OnlinePacketRateLimitScenario : OnlineBotScenario
         s.Check(4, $"the other bot measured all {PingRttBot.Pings} round trips during the flood", _ =>
                 Numbers(_plain!.Report("rtt_ms")).Length == PingRttBot.Pings)
             .Check(4, "the flood was still going (the flooding bot hadn't stopped)", _ => _flood!.Report("sent") is null && _flood.Outcome == BotOutcome.Running)
-            // The flood runs until a later window is refused: on CI it was stopped after one (1160 probes in all, 1 line). Its own
-            // deadline names the bot's progress and the lines seen, so a repeat tells a starved bot from a server that stopped logging.
-            .WaitUntil(4, "the server refused the flood in a later window too", _ =>
+            // The flood runs until a later window is logged: on CI it was stopped after one (1160 probes in all, 1 line). Its own
+            // deadline names the bot's progress and every log line seen, so a repeat tells a starved bot from a log that stopped.
+            .WaitUntil(4, "the server logged the flood in a later window too", _ =>
             {
-                if (RateLines().Length >= 2) return true;
+                if (LogLines().Length >= 2) return true;
                 if (_flood!.Outcome != BotOutcome.Running) throw new ScenarioFailure($"the flooding bot ended mid-flood: {_flood.Outcome}");
                 if (_laterWaitFromMs == 0) _laterWaitFromMs = Godot.Time.GetTicksMsec();
                 if (Godot.Time.GetTicksMsec() - _laterWaitFromMs < NetSeconds * 1000) return false;
-                var ticks = string.Join(",", RateLines().Select(m => m.Groups[2].Value));
-                throw new ScenarioFailure($"no later window's rate line within {NetSeconds} s: the flood's progress (sent, frames) is "
-                    + $"{_flood.Report("progress") ?? "not reported"}; {RateLines().Length} rate line(s) at tick(s) {ticks}");
+                throw new ScenarioFailure($"no later window's refusal line within {NetSeconds} s: the flood's progress (sent, frames, ms) is "
+                    + $"{_flood.Report("progress") ?? "not reported"}; {Describe(LogLines())}");
             }, NetSeconds + 5)
             .At(4, _ => _flood!.Signal(FloodBot.Stop), "stop the flood");
         WaitForReport(s, 4, () => _flood!, "done");
         s.Check(5, "the flooding bot's ping after the flood came back on the same connection", _ => _flood!.Report("status") == nameof(ConnectionStatus.Connected))
-            // No upper bound on the gaps: a bot starved of CPU sends under the limit for a window now and then (lines 180 ticks
-            // apart under load here); RefusedPacketLogTests shows each later window's refusal gets its line.
-            .Check(5, "every rate refusal line names the flooding bot, at least two windows of them, at most once per window", ctx =>
+            // No upper bound on the gaps: PeerRegistryLimitsTests.A_flood_is_logged_once_per_log_window covers each window's line.
+            .Check(5, "every rate refusal line names the flooding bot, at least two windows logged, at most once per window, the total growing", ctx =>
             {
-                var lines = RateLines();
-                var floodId = int.Parse(_flood!.Report("connected")!, CultureInfo.InvariantCulture);
-                var ticks = lines.Select(m => long.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture)).ToArray();
-                var gaps = ticks.Zip(ticks.Skip(1), (a, b) => b - a).ToArray();
-                ctx.Log($"{lines.Length} rate lines from peers {string.Join(",", lines.Select(m => m.Groups[1].Value).Distinct())} at ticks {string.Join(",", ticks)}; "
-                    + $"the flood sent {_flood.Report("sent")} probes");
-                return lines.Length >= 2 && lines.All(m => m.Groups[1].Value == floodId.ToString(CultureInfo.InvariantCulture))
-                    && gaps.All(g => g >= Window);
+                var lines = LogLines();
+                var floodId = _flood!.Report("connected");
+                var gaps = lines.Zip(lines.Skip(1), (a, b) => b.Tick - a.Tick).ToArray();
+                ctx.Log($"{Describe(lines)}; the flood sent {_flood.Report("sent")} probes");
+                return lines.Length >= 2 && RateLines().All(m => m.Groups[1].Value == floodId)
+                    && gaps.All(g => g >= Window) && lines.Zip(lines.Skip(1), (a, b) => b.Total > a.Total).All(x => x);
             })
             .Check(5, "the flood sent more than the limit allowed in its time", _ =>
-                long.Parse(_flood!.Report("sent")!, CultureInfo.InvariantCulture) > 2L * Limit * RateLines().Length);
+                long.Parse(_flood!.Report("sent")!, CultureInfo.InvariantCulture) > 2L * Limit * LogLines().Length);
         WaitForPass(s, 5, () => _plain!);
         WaitForPass(s, 6, () => _flood!);
         s.End(7);
     }
 
     private Match[] RateLines() => _server!.Lines.Select(l => RateLine.Match(l)).Where(m => m.Success).ToArray();
+
+    /// <summary>Every refusal log line in order: a refusal's own line (with its peer) or an end-of-tick one (no peer).</summary>
+    private (string? Peer, long Tick, long Total)[] LogLines() => _server!.Lines.Select(l =>
+        RateLine.Match(l) is { Success: true } r ? (r.Groups[1].Value, Long(r.Groups[2]), Long(r.Groups[3]))
+        : SkippedLine.Match(l) is { Success: true } k ? ((string?)null, Long(k.Groups[1]), Long(k.Groups[2]))
+        : ((string?)null, -1L, -1L)).Where(x => x.Item2 >= 0).ToArray();
+
+    private static long Long(Group g) => long.Parse(g.Value, CultureInfo.InvariantCulture);
+
+    private static string Describe((string? Peer, long Tick, long Total)[] lines) =>
+        $"{lines.Length} refusal line(s): " + string.Join(", ", lines.Select(l => $"{(l.Peer is null ? "skipped" : $"peer {l.Peer}")} at tick {l.Tick} ({l.Total} in all)"));
 }
 
 /// <summary>

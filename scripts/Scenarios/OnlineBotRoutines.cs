@@ -227,7 +227,9 @@ public sealed class FloodBot : OnlineBotRoutine
 {
     public const string Stop = "stop";
     public const int PerFrame = 10;
-    private long _sent;
+    /// <summary>The flood reports <c>progress &lt;sent&gt; &lt;frames&gt;</c> this often, so a stalled scenario can tell a starved bot.</summary>
+    public const int ProgressFrames = 60;
+    private long _sent, _frames;
 
     public override string Name => "flood";
 
@@ -241,6 +243,8 @@ public sealed class FloodBot : OnlineBotRoutine
                 if (Client!.Status is not ConnectionStatus.Connected) throw new ScenarioFailure($"the connection ended mid-flood: {Client.Status}");
                 for (var i = 0; i < PerFrame; i++)
                     if (Client.SendUnreliableProbe()) _sent++;
+                if (++_frames % ProgressFrames == 0)
+                    Report("progress", $"{_sent.ToString(CultureInfo.InvariantCulture)} {_frames.ToString(CultureInfo.InvariantCulture)}");
                 return false;
             }, 90)
             .At(2, _ => Report("sent", _sent.ToString(CultureInfo.InvariantCulture)), "report the probes sent")

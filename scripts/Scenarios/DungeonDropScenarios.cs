@@ -321,7 +321,7 @@ public sealed class DungeonDropWindowEndedScenario : DungeonDropScenario
 /// </summary>
 public sealed class DungeonBothDroppedPausedScenario : DungeonDropScenario
 {
-    // What Bo's reconnect leaves of it (25 to 30 ticks used under load here, 1 s allowed) must outlast Ana's latest silent drop
+    // What Bo's reconnect leaves of it (24 to 30 ticks used under load here, 1 s allowed) must outlast Ana's latest silent drop
     // with 10 s to spare for the pause to be seen (at 20 s it ran out first on CI when her drop took the doubled time).
     private const int Window = (SilentDropMaxMs + 1000 + 10_000) * MotionRules.TicksPerSecond / 1000;
     private long _left;
@@ -370,6 +370,7 @@ public sealed class DungeonBothDroppedPausedScenario : DungeonDropScenario
             .At(25, ctx =>
             {
                 ctx.Log($"Ana was dropped {_droppedAfterMs} ms after her packets stopped");
+                // Approximate under load: the dungeon's ticks left, less the scenario's wall-clock time between the two drops.
                 var spareMs = (long)_left * 1000 / MotionRules.TicksPerSecond - (long)(_silentAtMs + _droppedAfterMs - _boDroppedAtMs);
                 ctx.Measured($"Bo's window had about {spareMs} ms left when Ana was dropped (reconnect used {Window - _left} ticks)");
             }, "log how long the drop took and what was left of Bo's window");

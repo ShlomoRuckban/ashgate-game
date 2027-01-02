@@ -116,17 +116,20 @@ public abstract class DungeonDropScenario : DungeonLeaveScenario
 /// <summary>
 /// Bo's packets stop in the dungeon: his connection sends and acknowledges nothing, as a pulled cable's does. The dungeon process
 /// drops him once ENet's own peer timeout ends the connection (the dead-connection timeout, set to 15 s here, to about twice
-/// it, see <see cref="DungeonDropScenario.SilentDropMaxMs"/>; ENet's default took 6 to 10 s on this machine), keeps him for his
-/// reconnect window, and the town's party marks him dropped; the run goes on with Ana connected. Bo's game then joins the town again: the town routes the join back to the dungeon with a fresh token, and
-/// the dungeon takes him back as the same player in the same run, reading nothing; his party mark goes. Bo is sent back and Ana
-/// leaves with Leave run; the dungeon exits cleanly.
+/// it, see <see cref="DungeonDropScenario.SilentDropMaxMs"/>; ENet's default took 7.4 to 10.1 s under load here), keeps him
+/// for his reconnect window, and the town's party marks him dropped; the run goes on with Ana connected. Bo's game then joins
+/// the town again: the town routes the join back to the dungeon with a fresh token, and the dungeon takes him back as the same
+/// player in the same run, reading nothing; his party mark goes. Bo is sent back and Ana leaves with Leave run; the dungeon
+/// exits cleanly.
 /// </summary>
 public sealed class DungeonDropReconnectScenario : DungeonDropScenario
 {
-    // Far from ENet's default drop, which also lands on a resend: 7.4 to 10.1 s measured here, so a 10 s timeout can't be told
-    // from it. The drop lands from the timeout to about twice it, as SilentDropMaxMs has it for the default.
+    // Far from ENet's default drop, which also lands on a resend: 7.4 to 10.1 s under load here, so a 10 s timeout can't be told
+    // from it. The drop lands from the timeout to about twice it (measured up to 29.1 s), as SilentDropMaxMs has it.
     private const int Timeout = 15_000;
     private const int DropMaxMs = 2 * Timeout + 2000;
+    // The check only tells the timeout from ENet's default, so its upper end is the wait's own length, not DropMaxMs.
+    private const int DropWaitMs = DropMaxMs + 8000;
     private ulong _silentAtMs, _droppedAfterMs;
 
     public override string Name => "dungeon_drop_reconnect";
@@ -149,10 +152,10 @@ public sealed class DungeonDropReconnectScenario : DungeonDropScenario
                 if (!DungeonLogged($"player {_boDungeonId} dropped; held for {DungeonPlayers.DefaultReconnectWindowTicks} more ticks")) return false;
                 _droppedAfterMs = Time.GetTicksMsec() - _silentAtMs;
                 return true;
-            }, DropMaxMs / 1000.0 + 8)
+            }, DropWaitMs / 1000.0)
             .At(18, ctx => ctx.Log($"Bo was dropped {_droppedAfterMs} ms after his packets stopped"), "log how long the drop took")
-            .Check(18, "it took the configured dead-connection timeout (15 s) to about twice it, not ENet's default (5 to 10 s)",
-                _ => _droppedAfterMs is >= Timeout - 500 and < DropMaxMs);
+            .Check(18, "it took at least the configured dead-connection timeout (15 s), not ENet's default (7.4 to 10.1 s under load here)",
+                _ => _droppedAfterMs is >= Timeout - 500 and < DropWaitMs);
         WaitParty(s, 18, m => m == $"{_anaTownId}:Dungeon:0 {_boTownId}:Dungeon:1", "the town's party shows Bo dropped and Ana not");
         WaitDungeon(s, 18, () => "run_state", r => r == "ok 0 1 none", "the run goes on, not paused: Ana is connected, Bo dropped");
         ReconnectBo(s, 19);
@@ -310,7 +313,7 @@ public sealed class DungeonDropWindowEndedScenario : DungeonDropScenario
 }
 
 /// <summary>
-/// With a 32 s reconnect window: Bo says goodbye and is dropped while Ana plays on, so the run isn't paused; he comes back
+/// With a 33 s reconnect window: Bo says goodbye and is dropped while Ana plays on, so the run isn't paused; he comes back
 /// through the town, which takes part of his window, then says goodbye again: the second drop gets only what was left of it. Ana's
 /// game then goes silent too. With both roster players dropped the dungeon reports the run paused; Bo's shorter window ends first
 /// and the run waits on, and when Ana's, the last, ends the run fails and the town hears it. The dungeon saves both and exits
@@ -318,11 +321,11 @@ public sealed class DungeonDropWindowEndedScenario : DungeonDropScenario
 /// </summary>
 public sealed class DungeonBothDroppedPausedScenario : DungeonDropScenario
 {
-    // Bo's rest of it must outlast Ana's silent drop, the latest one with 10 s to spare for the pause to be seen (at 20 s it
-    // ran out first on CI when her drop took the doubled time).
-    private const int Window = (SilentDropMaxMs + 10_000) * MotionRules.TicksPerSecond / 1000;
+    // What Bo's reconnect leaves of it (25 to 30 ticks used under load here, 1 s allowed) must outlast Ana's latest silent drop
+    // with 10 s to spare for the pause to be seen (at 20 s it ran out first on CI when her drop took the doubled time).
+    private const int Window = (SilentDropMaxMs + 1000 + 10_000) * MotionRules.TicksPerSecond / 1000;
     private long _left;
-    private ulong _silentAtMs, _droppedAfterMs;
+    private ulong _silentAtMs, _droppedAfterMs, _boDroppedAtMs;
 
     public override string Name => "dungeon_both_dropped_paused";
 
@@ -347,7 +350,12 @@ public sealed class DungeonBothDroppedPausedScenario : DungeonDropScenario
                 ctx.Log($"Bo has {_left} ticks of his window left");
                 _bo.Connection!.Quit();
             }, "Bo's game says goodbye again")
-            .WaitUntil(23, "the second drop gets only what was left of his window", _ => DungeonLogged($"player {_boDungeonId} dropped; held for {_left} more ticks"), NetSeconds)
+            .WaitUntil(23, "the second drop gets only what was left of his window", _ =>
+            {
+                if (!DungeonLogged($"player {_boDungeonId} dropped; held for {_left} more ticks")) return false;
+                _boDroppedAtMs = Time.GetTicksMsec();
+                return true;
+            }, NetSeconds)
             .At(24, ctx =>
             {
                 Connection(ctx).HoldForTest = true;
@@ -359,7 +367,12 @@ public sealed class DungeonBothDroppedPausedScenario : DungeonDropScenario
                 _droppedAfterMs = Time.GetTicksMsec() - _silentAtMs;
                 return true;
             }, SilentDropSeconds)
-            .At(25, ctx => ctx.Log($"Ana was dropped {_droppedAfterMs} ms after her packets stopped"), "log how long the drop took");
+            .At(25, ctx =>
+            {
+                ctx.Log($"Ana was dropped {_droppedAfterMs} ms after her packets stopped");
+                var spareMs = (long)_left * 1000 / MotionRules.TicksPerSecond - (long)(_silentAtMs + _droppedAfterMs - _boDroppedAtMs);
+                ctx.Measured($"Bo's window had about {spareMs} ms left when Ana was dropped (reconnect used {Window - _left} ticks)");
+            }, "log how long the drop took and what was left of Bo's window");
         WaitDungeon(s, 25, () => "run_state", r => r == "ok 1 2 none", "with both dropped the dungeon reports the run paused");
         s.WaitUntil(25, "and logged the pause", _ => DungeonLogged("the run is paused: no roster player is connected"), NetSeconds)
             .WaitUntil(26, "Bo's window ended first", _ => DungeonLogged($"player {_boDungeonId}'s reconnect window ended (it ran out)"), BootSeconds)

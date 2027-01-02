@@ -29,13 +29,16 @@ public abstract class OnlineScenario : Scenario
 
     protected const string MemoryConfig = """{ "port": {port}, "store": "memory" }""";
 
-    /// <summary>Starts a server and waits for its ready line; a server that doesn't start is a setup ERROR.</summary>
-    protected static void StartServer(ScenarioScript s, int frame, Action<ServerProcess> keep, string config = MemoryConfig)
+    /// <summary>
+    /// Starts a server (on <paramref name="port"/>, or a free one) and waits for its ready line; a server that doesn't start is a
+    /// setup ERROR.
+    /// </summary>
+    protected static void StartServer(ScenarioScript s, int frame, Action<ServerProcess> keep, string config = MemoryConfig, int? port = null)
     {
         ServerProcess? server = null;
         s.At(frame, _ =>
         {
-            server = ServerProcess.StartTown(config, out var error);
+            server = ServerProcess.StartTown(config, out var error, port);
             if (server is null) ScenarioContext.SetupError(error ?? "the server did not start");
             keep(server);
         }, "start a town server");

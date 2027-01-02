@@ -45,9 +45,11 @@ public abstract class DungeonHandoffScenario : EnterWorldScenario
     /// <summary>Frames 0 to 12: logged in, in town, ready, the countdown run and the handoff came.</summary>
     protected void SetUpToHandoff(ScenarioScript s)
     {
-        var link = ServerProcess.FreeUdpPort();
-        do DungeonPort = ServerProcess.FreeUdpPort(); while (DungeonPort == link);
-        SetUpAndLogIn(s, "ana", "Ana", 5, 0, extra: $"{TownWindowBench.Stone}:5", config: $$"""
+        // The game, link and dungeon ports picked as one distinct set: picked one at a time, two came out equal on CI.
+        var ports = ServerProcess.FreeUdpPorts(3);
+        var link = ports[1];
+        DungeonPort = ports[2];
+        SetUpAndLogIn(s, "ana", "Ana", 5, 0, extra: $"{TownWindowBench.Stone}:5", port: ports[0], config: $$"""
             { "port": {port}, "store": "memory", "dungeons": true, "link_port": {{link}}, "dungeon_first_port": {{DungeonPort}},
               "dungeon_last_port": {{DungeonPort}}, "party_start_countdown_ticks": 240, "save_change_interval_ticks": 36000{{ExtraConfig}} }
             """);

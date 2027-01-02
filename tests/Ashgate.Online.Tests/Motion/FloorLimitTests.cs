@@ -209,10 +209,11 @@ public class FloorLimitTests
         Assert.True(ticks <= 60, $"hovered {ticks} ticks");
     }
 
-    // "air", an attack of the aerial chain lasting 40 ticks, and "a", a ground attack lasting 30, both spaced 20 ticks.
+    // "air", an attack of the aerial chain lasting 40 ticks and falling slowed through them (at most 1.5 m/s), and "a", a ground
+    // attack lasting 30, both spaced 20 ticks.
     private static ActionTiming? Aerials(string id) => id switch
     {
-        "air" => new ActionTiming(20, 40, 0, Motors: ActionMotors.Aerial),
+        "air" => new ActionTiming(20, 40, 0, Motors: ActionMotors.Aerial, Fall: new AirFall(0, 0, 0, 40, 0.25f, 1.5f)),
         "a" => new ActionTiming(20, 30, 0),
         _ => null,
     };
@@ -233,19 +234,21 @@ public class FloorLimitTests
     }
 
     [Fact]
-    public void Only_as_many_aerial_starts_as_one_jump_has_may_hang()
+    public void Only_as_many_aerial_starts_as_one_jump_has_may_slow_the_fall()
     {
-        var bot = AtTheTop(Motion(Flat, Aerials));
+        // Falling at the slowed fall's cap off a ledge (the floor far down past x 0.5), an aerial start every 20 ticks.
+        var bot = AtTheTop(Motion(p => p.X < 0.5f ? 0f : -50f, Aerials));
         var ticks = 0;
         var broken = FirstForced(1200, i =>
         {
             ticks++;
-            return i % 20 == 0 ? bot.Step(0, MotorKind.Attack, start: StartKind.Attack, actionId: "air") : bot.Step(0, MotorKind.Attack);
+            return i % 20 == 0 ? bot.Step(0, MotorKind.Attack, start: StartKind.Attack, actionId: "air", dy: -0.025f)
+                : bot.Step(0, MotorKind.Attack, dy: -0.025f);
         });
         Assert.Equal(MotionLimit.Fall, broken?.Broken);
-        // The last hanging start's 40 ticks, then about a second of the fall's envelope.
-        var hung = (Tuning.AirHangStarts - 1) * 20 + 40;
-        Assert.True(ticks > hung && ticks <= hung + 60, $"hovered {ticks} ticks");
+        // The last slowing start's 40 ticks and the fall slack's, then a few ticks of the usual fall.
+        var slowed = (Tuning.AirHangStarts - 1) * 20 + 40 + Tuning.FallSlackTicks;
+        Assert.True(ticks > slowed && ticks <= slowed + 30, $"fell slowly {ticks} ticks");
     }
 
     // Floor 0 before x 1, a block's top at 3 m from x 1, another's at 6 m from x 3.
@@ -269,12 +272,12 @@ public class FloorLimitTests
     }
 
     [Fact]
-    public void An_attack_taken_in_the_air_or_a_reaction_the_server_holds_may_hang_and_the_fall_after_starts_afresh()
+    public void An_aerial_attack_falls_slowly_and_a_reaction_the_server_holds_may_hang()
     {
-        // An aerial attack lasting 40 ticks: it hangs at the top (a slam's startup, the hit-stop it deals), then falls.
+        // An aerial attack lasting 40 ticks: it falls slowly from the top, then as usual.
         var bot = AtTheTop(Motion(Flat, Aerials));
         Assert.Equal(MotionOutcome.Taken, bot.Step(0, MotorKind.Attack, start: StartKind.Attack, actionId: "air").Outcome);
-        for (var i = 0; i < 39; i++) Assert.Equal(MotionOutcome.Taken, bot.Step(0, MotorKind.Attack).Outcome);
+        for (var i = 0; i < 39; i++) Assert.Equal(MotionOutcome.Taken, bot.Step(0, MotorKind.Attack, dy: -0.025f).Outcome);
         for (var t = 1; bot.Y > 0; t++)
         {
             var drop = Math.Min(Movement.Gravity * Movement.FallGravityMultiplier * t / 60f, Movement.MaxFallSpeed) / 60f;

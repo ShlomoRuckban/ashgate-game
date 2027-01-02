@@ -17,7 +17,7 @@ public static class DungeonActions
 {
     public static Dictionary<string, ActionTiming> Build(AttackChainTuning attacks, MovementTuning movement) =>
         ActionTimings.Build([.. attacks.Left, .. attacks.Right, attacks.DownAttack], attacks.Slam,
-            [.. SkillCatalog.Current.Skills, .. RunedSkills()], movement, aerial: attacks.Air);
+            [.. SkillCatalog.Current.Skills, .. RunedSkills()], movement, aerial: attacks.Air, chain: attacks);
 
     // Every rune copy of a skill the session's items can make: a use resolves from one of them while its rune counts.
     private static IEnumerable<SkillData> RunedSkills()

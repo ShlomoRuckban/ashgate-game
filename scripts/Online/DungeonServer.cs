@@ -93,7 +93,8 @@ public partial class DungeonServer : Node
     // The dungeon's entry, where a first join starts, and the layers its floors are on (the player's ledge probe's).
     private PresencePose _entry;
     private uint _floorMask = 1;
-    // What the players' bodies stand on (the scene's player's collision mask) and their capsule's radius, for the movement limits' floor query.
+    // What the players' bodies stand on (the scene's player's collision mask less the enemies, which the motor never counts as floor)
+    // and their capsule's radius, for the movement limits' floor query.
     private uint _bodyMask = 1;
     private float _bodyRadius;
     private readonly PhysicsRayQueryParameters3D _floorQuery = new();
@@ -776,7 +777,7 @@ public partial class DungeonServer : Node
         }
         var spawn = scene.GetNodeOrNull<Node3D>("SpawnPoint")?.Transform ?? player.Transform;
         _floorMask = player.LedgeProbeMask;
-        _bodyMask = player.CollisionMask;
+        _bodyMask = player.CollisionMask & ~TrainingDummy.EnemiesLayer;
         _bodyRadius = BodyContacts.FlatRadius(player);
         // The scene's own player carries the data every client's player moves by.
         _playerData = player.ReportData();

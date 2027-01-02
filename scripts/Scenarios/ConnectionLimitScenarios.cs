@@ -56,13 +56,14 @@ public sealed class OnlinePacketRateLimitScenario : OnlineBotScenario
         WaitForReport(s, 4, () => _flood!, "done");
         s.Check(5, "the flooding bot's ping after the flood came back on the same connection", _ => _flood!.Report("status") == nameof(ConnectionStatus.Connected))
             // No upper bound on the gaps: PeerRegistryLimitsTests.A_flood_is_logged_once_per_log_window covers each window's line.
-            .Check(5, "every rate refusal line names the flooding bot, at least two windows logged, at most once per window, the total growing", ctx =>
+            .Check(5, "a rate refusal line names the flooding bot and none names another, at least two windows logged, at most once per window, the total growing", ctx =>
             {
                 var lines = LogLines();
                 var floodId = _flood!.Report("connected");
                 var gaps = lines.Zip(lines.Skip(1), (a, b) => b.Tick - a.Tick).ToArray();
                 ctx.Log($"{Describe(lines)}; the flood sent {_flood.Report("sent")} probes");
-                return lines.Length >= 2 && RateLines().All(m => m.Groups[1].Value == floodId)
+                // The flood's first refusal always gets its own line, so a PacketRate line must be there, not only end-of-tick ones.
+                return lines.Length >= 2 && RateLines().Length >= 1 && RateLines().All(m => m.Groups[1].Value == floodId)
                     && gaps.All(g => g >= Window) && lines.Zip(lines.Skip(1), (a, b) => b.Total > a.Total).All(x => x);
             })
             .Check(5, "the flood sent more than the limit allowed in its time", _ =>

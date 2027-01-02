@@ -155,6 +155,36 @@ public class ClockLimitTests
     }
 
     [Fact]
+    public void A_client_frame_stall_s_reports_behind_the_cap_then_its_own_tick_s_catch_up_break_nothing()
+    {
+        var motion = Motion();
+        var bot = Walked(motion);
+        // The client's frame stalls for 30 ticks: it sends nothing, and its own tick comes back 30 behind the server's.
+        bot.Server += 30;
+        for (var i = 0; i < 4; i++) Assert.Equal(MotionOutcome.Taken, bot.Step(0.1f).Outcome);
+        Assert.Equal(1, motion.StallsOf(bot.Id));
+        Assert.Null(motion.LastStallRecoveryOf(bot.Id));
+        // Its resync pong came back: the own tick jumps 30 on (the client moved one tick's worth).
+        Assert.Equal(MotionOutcome.Taken, bot.Step(0.1f, ticks: 31, serverTicks: 1).Outcome);
+        Assert.Equal(4, motion.LastStallRecoveryOf(bot.Id));
+        for (var i = 0; i < 60; i++) Assert.Equal(MotionOutcome.Taken, bot.Step(0.1f).Outcome);
+        Assert.Equal(0, motion.BreaksOf(bot.Id));
+    }
+
+    [Fact]
+    public void A_stall_s_held_burst_measures_the_round_trip_by_its_newest_report_only()
+    {
+        var motion = Motion();
+        var bot = Walked(motion, delay: 3);
+        Assert.Equal(6, motion.MeasuredRoundTripOf(bot.Id));
+        var held = new List<PlayerReportMessage>();
+        for (var i = 0; i < 30; i++) held.Add(bot.Build(0.1f));
+        foreach (var report in held) Assert.Equal(MotionOutcome.Taken, bot.Send(report).Outcome);
+        Assert.Equal(1, motion.StallsOf(bot.Id));
+        Assert.Equal(6, motion.MeasuredRoundTripOf(bot.Id));
+    }
+
+    [Fact]
     public void An_apply_tick_claimed_on_the_forced_state_s_send_tick_counts_from_a_tick_later()
     {
         // A modified client naming the send tick as its apply tick would keep half a round trip of starts through the correction.

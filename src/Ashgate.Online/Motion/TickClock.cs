@@ -77,6 +77,15 @@ public sealed class ServerTickEstimate
         _offset = replyTick + roundTrip / 2.0 - localTick;
     }
 
+    /// <summary>
+    /// Raises the estimate on local tick <paramref name="localTick"/> to at least <paramref name="serverTick"/>, a tick the server has
+    /// surely reached (no snap counted): the client lost local ticks, which easing in pongs would catch up only slowly.
+    /// </summary>
+    public void CatchUpTo(double serverTick, long localTick)
+    {
+        if (_offset is { } offset && serverTick - localTick > offset) _offset = serverTick - localTick;
+    }
+
     /// <summary>The estimated server tick on local tick <paramref name="localTick"/> (the local tick itself before any sample).</summary>
     public long TargetTick(long localTick) => Math.Max((long)Math.Round(localTick + (_offset ?? 0)), 0);
 

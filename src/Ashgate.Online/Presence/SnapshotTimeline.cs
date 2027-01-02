@@ -7,8 +7,9 @@ namespace Ashgate.Online.Presence;
 /// moves on by about one, aiming at the newest snapshot's tick plus the client ticks since it came, minus the
 /// interpolation delay. Off that aim it runs up to <c>ease</c> faster or slower until it is back (a late or lost snapshot
 /// bends the pace instead of holding the picture), and jumps only when it fell more than <see cref="SnapTicks"/> behind
-/// (a hitch). It never goes back and never passes the newest snapshot (no extrapolation), so a client running faster than
-/// the server (a scenario) holds at the newest snapshot between them.
+/// (a hitch), or below a floor its caller gives (the oldest tick a dungeon judges as shown). It never goes back and never
+/// passes the newest snapshot (no extrapolation), so a client running faster than the server (a scenario) holds at the
+/// newest snapshot between them.
 /// </summary>
 public sealed class SnapshotTimeline(int delayTicks, float ease = 0.1f)
 {
@@ -48,13 +49,16 @@ public sealed class SnapshotTimeline(int delayTicks, float ease = 0.1f)
         return true;
     }
 
-    /// <summary>One client tick passed.</summary>
-    public void Advance()
+    /// <summary>
+    /// One client tick passed. Below <paramref name="floorTick"/> the render tick jumps to its aim (at most the newest snapshot):
+    /// a dungeon client's frame hitch leaves it behind by the hitch, which easing back would show for ten times as long.
+    /// </summary>
+    public void Advance(double? floorTick = null)
     {
         if (NewestTick is not { } newest) return;
         _ticksSinceNewest++;
         var aim = newest + _ticksSinceNewest - DelayTicks;
-        var next = aim - RenderTick > SnapTicks
+        var next = aim - RenderTick > SnapTicks || RenderTick < floorTick
             ? aim
             : RenderTick + 1 + Math.Clamp((aim - (RenderTick + 1)) * Gain, -Ease, Ease);
         RenderTick = Math.Max(RenderTick, Math.Min(next, newest));

@@ -84,11 +84,14 @@ public partial class TownPresenceClient : Node
 
     public override void _PhysicsProcess(double delta)
     {
-        Timeline.Advance();
+        Timeline.Advance(_dungeon?.ViewFloor(Timeline.NewestTick));
         foreach (var (node, track) in _remotes.Values)
             if (track.Sample(Timeline.RenderTick) is { } pose) node.Show(pose);
         SendReport();
     }
+
+    private long? _lastResyncLine;
+    private ulong? _lastTickUs;
 
     private void SendReport()
     {
@@ -105,7 +108,23 @@ public partial class TownPresenceClient : Node
             return;
         }
         var local = _connection.LocalTick;
-        if (_connection.Joins == _join && _dungeon.PingDue(local)) _connection.SendPing();
+        // Real time, not ticks: after a long frame the engine runs the missed ticks back to back, and a resync among them would overshoot.
+        var now = Time.GetTicksUsec();
+        var gap = _lastTickUs is { } lastUs ? now - lastUs : 0;
+        _lastTickUs = now;
+        var tickUs = 1_000_000UL / (ulong)System.Math.Max(Engine.PhysicsTicksPerSecond, 1);
+        var steady = gap >= tickUs / 2 && gap <= (ulong)(_dungeon.OwnTickTolerance + 1) * tickUs;
+        if (_connection.Joins == _join && _dungeon.ResyncDue(local, Timeline.NewestTick, steady))
+        {
+            _connection.SendPing();
+            // At most a line a second: a client that can't keep real time resyncs about once a round trip.
+            if (_lastResyncLine is not { } line || local - line >= 60)
+            {
+                GD.Print($"{Tag} own tick {_dungeon.Clock.OwnTick} behind the newest snapshot's {Timeline.NewestTick}: resync ping ({_dungeon.Resyncs} in all)");
+                _lastResyncLine = local;
+            }
+        }
+        else if (_connection.Joins == _join && _dungeon.PingDue(local)) _connection.SendPing();
         var timed = motor.State is MotorState.Dodging or MotorState.Attacking;
         if (!_dungeon.ReportDue(timed)) return;
         if (!_dungeon.Started)

@@ -18,10 +18,10 @@ public abstract class TownJoinScenario : OnlineScenario
 {
     protected ServerProcess? Server;
 
-    /// <summary>Starts the server and waits until it takes joins (its item ids started).</summary>
-    protected void StartTown(ScenarioScript s, int frame, string config = MemoryConfig)
+    /// <summary>Starts the server (on <paramref name="port"/>, or a free one) and waits until it takes joins (its item ids started).</summary>
+    protected void StartTown(ScenarioScript s, int frame, string config = MemoryConfig, int? port = null)
     {
-        StartServer(s, frame, p => Server = p, config);
+        StartServer(s, frame, p => Server = p, config, port);
         s.WaitUntil(frame, "the town takes joins", RoutineBecomes(() => Server!, "joins_ready", "ok yes"), NetSeconds, setup: true);
     }
 

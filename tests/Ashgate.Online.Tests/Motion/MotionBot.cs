@@ -33,6 +33,9 @@ internal sealed class MotionBot(DungeonMotion motion, long id = 1)
 
     public uint Join() => motion.Join(Id, Pose(X, Y), Server);
 
+    /// <summary>The server, on its tick now, runs <paramref name="behind"/> ticks late (a hitch it will catch up) and lost <paramref name="lost"/> (<see cref="DungeonMotion.ServerClock"/>).</summary>
+    public void ServerLate(int behind, int lost = 0) => motion.ServerClock(Server, behind, lost);
+
     /// <summary>One report after <paramref name="ticks"/> own ticks (and as many server ticks unless <paramref name="serverTicks"/> says otherwise).</summary>
     public MotionResult Step(float dx, MotorKind motor = MotorKind.Walk, int ticks = 1, int? serverTicks = null, CommandKind[]? presses = null,
         StartKind? start = null, string actionId = "", float dy = 0, MotionFlags flags = MotionFlags.None) =>

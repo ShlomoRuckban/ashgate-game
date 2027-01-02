@@ -100,6 +100,54 @@ public static class DungeonRoutines
                 var ids = global::Ashgate.Items.LootSession.Current.Ids;
                 return $"{ids.Next} {ids.Remaining} {(players.RefillAsked ? 1 : 0)}";
             },
+            // "hitch <ticks>": at the start of the next tick the process's main loop stalls for that many ticks of real time (a server hitch). "armed".
+            ["hitch"] = (server, args) =>
+            {
+                if (args.Length != 1 || !int.TryParse(args[0], NumberStyles.None, CultureInfo.InvariantCulture, out var ticks) || ticks is < 1 or > 600)
+                    throw new ArgumentException("expected <ticks> from 1 to 600");
+                server.HitchForTest(ticks);
+                return "armed";
+            },
+            // "hitch_on <character id> dodge_press|dodge_start|attack_start <nth> <delay> <ticks>": once the <nth> such press or start in the
+            // player's taken reports is seen (counting from now), the main loop stalls for <ticks> ticks, <delay> ticks later. "armed".
+            ["hitch_on"] = (server, args) =>
+            {
+                var players = server.Players ?? throw new InvalidOperationException("the dungeon has no players yet");
+                DungeonServer.HitchTrigger? on = args.Length > 1 ? args[1] switch
+                {
+                    "dodge_press" => DungeonServer.HitchTrigger.DodgePress,
+                    "dodge_start" => DungeonServer.HitchTrigger.DodgeStart,
+                    "attack_start" => DungeonServer.HitchTrigger.AttackStart,
+                    _ => null,
+                } : null;
+                if (args.Length != 5 || !Guid.TryParse(args[0], out var id) || on is null
+                    || !int.TryParse(args[2], NumberStyles.None, CultureInfo.InvariantCulture, out var nth) || nth < 1
+                    || !int.TryParse(args[3], NumberStyles.None, CultureInfo.InvariantCulture, out var delay)
+                    || !int.TryParse(args[4], NumberStyles.None, CultureInfo.InvariantCulture, out var ticks) || ticks is < 1 or > 600)
+                    throw new ArgumentException("expected <character id> dodge_press|dodge_start|attack_start <nth from 1> <delay> <ticks from 1 to 600>");
+                var player = players.Players.FirstOrDefault(p => p.CharacterId == id) ?? throw new InvalidOperationException($"character {id} isn't in the dungeon");
+                server.HitchOnForTest(player.PlayerId, on.Value, nth, delay, ticks);
+                return "armed";
+            },
+            // "hitches": "<hitches> <most ticks late> <ticks dropped> <last hitch's first tick>", the process's hitches so far (ticks run 2 or
+            // more late, with their catch-up), the most one ran late, the ticks the engine dropped (past the catch-up it runs back to back),
+            // and the server tick the last one started on (-1 for none).
+            ["hitches"] = (server, _) =>
+            {
+                var (count, most, lost, last) = server.Hitches;
+                return $"{count} {most} {lost} {last}";
+            },
+            // "starts <character id>": "<kind>@<clamped own tick>:<taken|refused>:<invulnerable ticks or -1> ...", the player's last starts
+            // judged, oldest first ("none" before any); a dodge's invulnerable ticks in its history are counted once its window passed.
+            ["starts"] = (server, args) =>
+            {
+                var players = server.Players ?? throw new InvalidOperationException("the dungeon has no players yet");
+                if (args.Length != 1 || !Guid.TryParse(args[0], out var id)) throw new ArgumentException("expected one character id");
+                var player = players.Players.FirstOrDefault(p => p.CharacterId == id) ?? throw new InvalidOperationException($"character {id} isn't in the dungeon");
+                var starts = server.StartsForTest(player.PlayerId);
+                return starts.Count == 0 ? "none"
+                    : string.Join(' ', starts.Select(x => FormattableString.Invariant($"{x.Kind}@{x.Start}:{(x.Refused ? "refused" : "taken")}:{x.Frames}")));
+            },
             // "hang": from the next tick the process's main loop blocks for good (a stuck dungeon); only a kill ends it.
             ["hang"] = (server, _) =>
             {

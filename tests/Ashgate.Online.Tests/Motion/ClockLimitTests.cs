@@ -102,7 +102,7 @@ public class ClockLimitTests
     }
 
     [Fact]
-    public void A_server_hitch_spends_the_clock_bank_once_so_two_in_a_few_seconds_are_never_forced()
+    public void A_server_hitch_spends_none_of_the_clock_bank_so_two_in_a_few_seconds_are_never_forced()
     {
         // The server's tick stops for the hitch; the reports that arrived meanwhile are handled on its first tick after, and the
         // ticks it missed then run back to back with nothing to handle.
@@ -114,8 +114,10 @@ public class ClockLimitTests
             var held = new List<PlayerReportMessage>();
             for (var i = 0; i < hitch; i++) held.Add(bot.Build(0.1f, serverTicks: 0));
             bot.Server++;
+            bot.ServerLate(hitch - 1);
             foreach (var report in held) Assert.Equal(MotionOutcome.Taken, bot.Send(report).Outcome);
             bot.Server += hitch - 1;
+            bot.ServerLate(0);
             for (var i = 0; i < 180; i++) Assert.Equal(MotionOutcome.Taken, bot.Step(0.1f).Outcome);
         }
         Assert.Equal(0, motion.BreaksOf(bot.Id));

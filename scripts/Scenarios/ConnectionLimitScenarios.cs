@@ -38,7 +38,8 @@ public sealed class OnlinePacketRateLimitScenario : OnlineBotScenario
                 Numbers(_plain!.Report("rtt_ms")).Length == PingRttBot.Pings)
             .Check(4, "the flood was still going (the flooding bot hadn't stopped)", _ => _flood!.Report("sent") is null && _flood.Outcome == BotOutcome.Running)
             // The flood runs until a later window is refused: on CI it was stopped after one (1160 probes in all, 1 line).
-            .WaitUntil(4, "the server refused the flood in a later window too", _ => RateLines().Length >= 2, NetSeconds)
+            .WaitUntil(4, "the server refused the flood in a later window too", _ => RateLines().Length >= 2
+                || (_flood!.Outcome == BotOutcome.Running ? false : throw new ScenarioFailure($"the flooding bot ended mid-flood: {_flood.Outcome}")), NetSeconds)
             .At(4, _ => _flood!.Signal(FloodBot.Stop), "stop the flood");
         WaitForReport(s, 4, () => _flood!, "done");
         s.Check(5, "the flooding bot's ping after the flood came back on the same connection", _ => _flood!.Report("status") == nameof(ConnectionStatus.Connected))

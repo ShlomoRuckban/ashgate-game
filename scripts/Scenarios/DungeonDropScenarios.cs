@@ -23,7 +23,7 @@ public abstract class DungeonDropScenario : DungeonLeaveScenario
     /// <summary>
     /// The latest a silent connection is dropped, in ms after it went silent. ENet checks its timeout only when a resend falls due,
     /// and its resends back off by doubling, so the drop lands between the dead-connection timeout and about twice it (measured:
-    /// 9.5 to 19.9 s, CI and load here included); the 2 s cover the first resend's delay and the keep-alive ping's interval.
+    /// 9.5 to 20.1 s, CI and load here included); the 2 s cover the first resend's delay and the keep-alive ping's interval.
     /// </summary>
     private protected const int SilentDropMaxMs = 2 * ServerConfig.DefaultDeadConnectionTimeoutMs + 2000;
 
@@ -115,17 +115,23 @@ public abstract class DungeonDropScenario : DungeonLeaveScenario
 
 /// <summary>
 /// Bo's packets stop in the dungeon: his connection sends and acknowledges nothing, as a pulled cable's does. The dungeon process
-/// drops him once ENet's own peer timeout ends the connection (the dead-connection timeout, 10 s to about twice it, see
-/// <see cref="DungeonDropScenario.SilentDropMaxMs"/>, where ENet's default took 6 to 8 s on this machine), keeps him for his
+/// drops him once ENet's own peer timeout ends the connection (the dead-connection timeout, set to 15 s here, to about twice
+/// it, see <see cref="DungeonDropScenario.SilentDropMaxMs"/>; ENet's default took 6 to 10 s on this machine), keeps him for his
 /// reconnect window, and the town's party marks him dropped; the run goes on with Ana connected. Bo's game then joins the town again: the town routes the join back to the dungeon with a fresh token, and
 /// the dungeon takes him back as the same player in the same run, reading nothing; his party mark goes. Bo is sent back and Ana
 /// leaves with Leave run; the dungeon exits cleanly.
 /// </summary>
 public sealed class DungeonDropReconnectScenario : DungeonDropScenario
 {
+    // Far from ENet's default drop, which also lands on a resend: 7.4 to 10.1 s measured here, so a 10 s timeout can't be told
+    // from it. The drop lands from the timeout to about twice it, as SilentDropMaxMs has it for the default.
+    private const int Timeout = 15_000;
+    private const int DropMaxMs = 2 * Timeout + 2000;
     private ulong _silentAtMs, _droppedAfterMs;
 
     public override string Name => "dungeon_drop_reconnect";
+
+    protected override string ExtraConfig => $", \"dead_connection_timeout_ms\": {Timeout}";
 
     public override void Build(ScenarioScript s)
     {
@@ -143,10 +149,10 @@ public sealed class DungeonDropReconnectScenario : DungeonDropScenario
                 if (!DungeonLogged($"player {_boDungeonId} dropped; held for {DungeonPlayers.DefaultReconnectWindowTicks} more ticks")) return false;
                 _droppedAfterMs = Time.GetTicksMsec() - _silentAtMs;
                 return true;
-            }, SilentDropSeconds)
+            }, DropMaxMs / 1000.0 + 8)
             .At(18, ctx => ctx.Log($"Bo was dropped {_droppedAfterMs} ms after his packets stopped"), "log how long the drop took")
-            .Check(18, "it took the dead-connection timeout: 10 s to about twice it, not ENet's default (6 to 8 s here)",
-                _ => _droppedAfterMs is >= 9500 and < SilentDropMaxMs);
+            .Check(18, "it took the configured dead-connection timeout (15 s) to about twice it, not ENet's default (5 to 10 s)",
+                _ => _droppedAfterMs is >= Timeout - 500 and < DropMaxMs);
         WaitParty(s, 18, m => m == $"{_anaTownId}:Dungeon:0 {_boTownId}:Dungeon:1", "the town's party shows Bo dropped and Ana not");
         WaitDungeon(s, 18, () => "run_state", r => r == "ok 0 1 none", "the run goes on, not paused: Ana is connected, Bo dropped");
         ReconnectBo(s, 19);

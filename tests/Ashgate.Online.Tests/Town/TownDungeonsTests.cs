@@ -787,7 +787,7 @@ public partial class TownDungeonsTests
         w.Packet(new StoreCallMessage(1, 0, 1, StoreCall.GetCharacter, stranger, ""));
         w.Packet(new StoreCallMessage(2, 0, 1, StoreCall.GetCharacter, w.Heroes[0], ""));
         var watch = System.Diagnostics.Stopwatch.StartNew();
-        while (!w.LinkSends.Any(s => s.Message is StoreAnswerMessage) && watch.ElapsedMilliseconds < 5000)
+        while (!w.LinkSends.Any(s => s.Message is StoreAnswerMessage) && watch.ElapsedMilliseconds < TestWaits.DeadlineMs)
         {
             Thread.Sleep(1);
             w.Take();
@@ -1876,7 +1876,7 @@ public partial class TownDungeonsTests
         Assert.Equal(1, w.StoreLink.InFlight(hero));
         w.Town.Store.ReleaseHeld();
         // The write ends on a store thread: wait for it without ticking the town, so the join's route wait can't run out first.
-        Assert.True(SpinWait.SpinUntil(() => w.StoreLink.InFlight(hero) == 0, 5000), "the held write never ended");
+        Assert.True(SpinWait.SpinUntil(() => w.StoreLink.InFlight(hero) == 0, TestWaits.DeadlineMs), "the held write never ended");
         w.StepUntil(() => w.Town.Events.Skip(from).Any(e => e is PlayerJoined { PeerId: 9 }), 20);
 
         var log = w.Town.Store.Log.Where(e => e.Id == hero).ToList();

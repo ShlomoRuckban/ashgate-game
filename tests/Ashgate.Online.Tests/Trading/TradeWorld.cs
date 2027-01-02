@@ -106,7 +106,7 @@ public sealed class TradeWorld
     }
 
     /// <summary>Updates until every held character settled, for held writes answered on another thread once released.</summary>
-    public void RunUntilSettled(int timeoutMs = 5000)
+    public void RunUntilSettled(int timeoutMs = TestWaits.DeadlineMs)
     {
         var watch = System.Diagnostics.Stopwatch.StartNew();
         while (!Saves.Held.All(Saves.IsSettled))

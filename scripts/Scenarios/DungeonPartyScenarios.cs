@@ -64,9 +64,11 @@ public abstract class DungeonPartyScenario : DungeonHandoffScenario
 
     protected void SetUpPartyInDungeon(ScenarioScript s, bool boJoins = true)
     {
-        var link = ServerProcess.FreeUdpPort();
-        do DungeonPort = ServerProcess.FreeUdpPort(); while (DungeonPort == link);
-        SetUpAndLogIn(s, "ana", "Ana", AnaLevel, 0, extra: AnaExtra, config: $$"""
+        // The game, link and dungeon ports picked as one distinct set: picked one at a time, two came out equal on CI.
+        var ports = ServerProcess.FreeUdpPorts(3);
+        var link = ports[1];
+        DungeonPort = ports[2];
+        SetUpAndLogIn(s, "ana", "Ana", AnaLevel, 0, extra: AnaExtra, port: ports[0], config: $$"""
             { "port": {port}, "store": "memory", "dungeons": true, "link_port": {{link}}, "dungeon_first_port": {{DungeonPort}},
               "dungeon_last_port": {{DungeonPort}}, "party_start_countdown_ticks": 240{{ExtraConfig}} }
             """);

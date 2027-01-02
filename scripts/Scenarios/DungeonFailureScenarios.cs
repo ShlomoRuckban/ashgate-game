@@ -177,10 +177,11 @@ public sealed class TravelLegsQuickRunsScenario : EnterWorldScenario
 
     public override void Build(ScenarioScript s)
     {
-        int link;
         _firstPort = FreeUdpRange(Runs);
-        do link = ServerProcess.FreeUdpPort(); while (link >= _firstPort && link < _firstPort + Runs);
-        SetUpAndLogIn(s, "ana", "Ana", 5, 0, config: $$"""
+        // The game and link ports outside the dungeon range and apart: picked one at a time, two came out equal on CI.
+        var ports = ServerProcess.FreeUdpPorts(2, p => p >= _firstPort && p < _firstPort + Runs);
+        var link = ports[1];
+        SetUpAndLogIn(s, "ana", "Ana", 5, 0, port: ports[0], config: $$"""
             { "port": {port}, "store": "memory", "dungeons": true, "link_port": {{link}}, "dungeon_first_port": {{_firstPort}},
               "dungeon_last_port": {{_firstPort + Runs - 1}}, "party_start_countdown_ticks": 240, "party_ready_check_cooldown_ticks": 60 }
             """);

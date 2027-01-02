@@ -64,7 +64,7 @@ public class DungeonChatTests
             {
                 Players.Update(Tick);
                 _events.AddRange(Players.TakeEvents());
-                Assert.True(watch.ElapsedMilliseconds < 5000, "timed out waiting for the dungeon");
+                Assert.True(watch.ElapsedMilliseconds < TestWaits.DeadlineMs, "timed out waiting for the dungeon");
                 Thread.Sleep(1);
             }
         }

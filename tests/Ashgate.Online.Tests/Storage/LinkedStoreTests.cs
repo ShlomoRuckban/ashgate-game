@@ -10,10 +10,10 @@ public class LinkedStoreTests
 {
     private const int Link = 3;
 
-    /// <summary>The task's result once it completed (its continuation may run on another thread), failing after 5 s.</summary>
+    /// <summary>The task's result once it completed (its continuation may run on another thread), failing after the tests' deadline.</summary>
     private static T Done<T>(Task<T> task)
     {
-        Assert.True(task.Wait(5000), "the store call didn't complete");
+        Assert.True(task.Wait(TestWaits.DeadlineMs), "the store call didn't complete");
         return task.Result;
     }
 
@@ -71,7 +71,7 @@ public class LinkedStoreTests
             while (!task.IsCompleted)
             {
                 if (_pump is null) Pump();
-                Assert.True(watch.ElapsedMilliseconds < 5000, "timed out waiting for the store link");
+                Assert.True(watch.ElapsedMilliseconds < TestWaits.DeadlineMs, "timed out waiting for the store link");
                 Thread.Sleep(1);
             }
             return task.Result;
@@ -218,7 +218,7 @@ public class LinkedStoreTests
         server.Closed(Link);
         town.ReleaseHeld();
         var watch = System.Diagnostics.Stopwatch.StartNew();
-        while (town.Log.Count(e => e.Call == StoreCall.SetProgress) < StoreLinkServer.MaxCallsPerLink && watch.ElapsedMilliseconds < 5000) Thread.Sleep(1);
+        while (town.Log.Count(e => e.Call == StoreCall.SetProgress) < StoreLinkServer.MaxCallsPerLink && watch.ElapsedMilliseconds < TestWaits.DeadlineMs) Thread.Sleep(1);
         Thread.Sleep(20);
         Assert.Empty(server.TakeAnswers());
         Assert.Equal(0, server.Open);
@@ -239,7 +239,7 @@ public class LinkedStoreTests
             {
                 pair.Pump();
                 world.Saves.Update(world.Tick);
-                Assert.True(watch.ElapsedMilliseconds < 5000, "timed out waiting for the saves over the link");
+                Assert.True(watch.ElapsedMilliseconds < TestWaits.DeadlineMs, "timed out waiting for the saves over the link");
                 Thread.Sleep(1);
             }
         }

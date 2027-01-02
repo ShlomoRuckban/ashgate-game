@@ -79,7 +79,7 @@ public class BackendStoreTests
 
         // One tick per millisecond, so the 60-tick resend delay passes quickly while the client's calls finish on their own threads.
         var watch = System.Diagnostics.Stopwatch.StartNew();
-        while (!w.Saves.IsSettled(id) && w.Alerts.Count == 0 && watch.ElapsedMilliseconds < 10_000)
+        while (!w.Saves.IsSettled(id) && w.Alerts.Count == 0 && watch.ElapsedMilliseconds < TestWaits.DeadlineMs)
         {
             w.Run();
             Thread.Sleep(1);

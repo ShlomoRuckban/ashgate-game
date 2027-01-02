@@ -167,7 +167,7 @@ public sealed class TownWorld : IDisposable
     }
 
     /// <summary>Updates at the same tick until <paramref name="done"/> (for calls finishing on another thread).</summary>
-    public void RunUntil(Func<bool> done, int timeoutMs = 5000)
+    public void RunUntil(Func<bool> done, int timeoutMs = TestWaits.DeadlineMs)
     {
         var watch = System.Diagnostics.Stopwatch.StartNew();
         while (true)

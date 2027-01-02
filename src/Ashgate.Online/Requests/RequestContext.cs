@@ -17,12 +17,12 @@ public sealed record RequestContext(long Tick)
     /// <summary>The player is in town, where nothing can be dropped.</summary>
     public bool InTown { get; init; }
 
-    /// <summary>The player is in a networked dungeon: a drop is refused unless <see cref="Thrown"/> keeps it in a reserved slot.</summary>
+    /// <summary>The player is in a networked dungeon: a drop is refused unless <see cref="Thrown"/> tracks it.</summary>
     public bool InDungeon { get; init; }
 
     /// <summary>
-    /// The floor's thrown items (plan assumption 17): when set, a drop stays in its bag slot, reserved and frozen, with a copy
-    /// on the floor (<see cref="Loot.ThrownItems.Throw"/>). Null: today's drop, which takes the item out of the bag.
+    /// The floor's thrown items (plan assumption 17): when set, a drop goes through <see cref="Loot.ThrownItems.Throw"/>, which
+    /// tracks it until a taker's write holds it or its thrower leaves. Null: today's offline drop.
     /// </summary>
     public Loot.ThrownItems? Thrown { get; init; }
 

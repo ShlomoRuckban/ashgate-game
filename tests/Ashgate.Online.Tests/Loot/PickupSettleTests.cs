@@ -91,20 +91,19 @@ public class PickupSettleTests
     }
 
     [Fact]
-    public void A_thrower_cant_take_its_own_thrown_item_but_another_player_takes_it_with_its_id()
+    public void Another_player_takes_a_thrown_item_with_its_id_and_the_thrower_holds_it_in_its_writes_only()
     {
         var w = new LootWorld();
         var helm = w.Give(A, RequestWorld.Helm);
         var drop = w.Throw(A, helm);
 
-        Assert.Equal(PickupVerdict.Nothing, Assert.Single(w.Settle(10, Press(A, 0))).Verdict);
-        Assert.Equal([drop], w.Floor.Drops);
+        var took = Assert.Single(w.Settle(10, Press(B, 0)));
 
-        var took = Assert.Single(w.Settle(Late + 1, Press(B, 0, view: Late + 1)));
         Assert.Equal(PickupVerdict.Took, took.Verdict);
         Assert.True(w.Bag(B).Holds(helm.Id));
-        Assert.True(w.Bag(A).Holds(helm.Id));
+        Assert.False(w.Bag(A).Holds(helm.Id));
         Assert.Equal(new ThrownItem(drop.Id, A, helm.Id, ThrowStage.Taken, B), w.Thrown.Of(drop.Id));
+        Assert.Equal([helm], w.Thrown.HeldFor(A));
     }
 
     [Fact]
@@ -122,9 +121,9 @@ public class PickupSettleTests
     }
 
     [Fact]
-    public void A_material_drop_goes_into_a_free_slot_past_the_pressers_reserved_thrown_stack_of_its_kind()
+    public void A_material_drop_merges_into_the_slot_a_thrown_stack_of_its_kind_left()
     {
-        var w = new LootWorld();
+        var w = new LootWorld(inventorySlots: 1);
         var ore = w.Give(A, RequestWorld.Ore, 5);
         w.Throw(A, ore, x: 5);
         var loose = w.Lay(RequestWorld.Ore, 0, count: 2);
@@ -132,34 +131,22 @@ public class PickupSettleTests
         var outcome = Assert.Single(w.Settle(10, Press(A, 0)));
 
         Assert.Equal(new PickupOutcome(outcome.Press, PickupVerdict.Took, loose, 2), outcome);
-        var bag = w.Bag(A);
-        Assert.Contains(ore, bag.Slots);
-        Assert.Contains(loose.Item, bag.Slots);
+        Assert.Equal(loose.Item, w.Bag(A).Slots[0]);
         Assert.DoesNotContain(loose, w.Floor.Drops);
     }
 
     [Fact]
-    public void A_material_drop_with_only_the_reserved_thrown_stack_of_its_kind_to_merge_into_is_inventory_full()
-    {
-        var w = new LootWorld(inventorySlots: 1);
-        var ore = w.Give(A, RequestWorld.Ore, 5);
-        w.Throw(A, ore, x: 5);
-        var loose = w.Lay(RequestWorld.Ore, 0, count: 2);
-
-        Assert.Equal(PickupVerdict.InventoryFull, Assert.Single(w.Settle(10, Press(A, 0))).Verdict);
-        Assert.Contains(ore, w.Bag(A).Slots);
-        Assert.Contains(loose, w.Floor.Drops);
-    }
-
-    [Fact]
-    public void A_gear_drop_still_reaches_a_presser_with_a_frozen_stack()
+    public void A_material_drop_of_a_kind_the_presser_holds_frozen_is_refused_and_a_gear_drop_still_reaches_it()
     {
         var w = new LootWorld();
         var ore = w.Give(A, RequestWorld.Ore, 3);
-        w.Throw(A, ore, x: 5);
-        var helm = w.Lay(RequestWorld.Helm, 0);
+        w[A].FreezeItem(ore.Id, FreezeReason.Trade);
+        var loose = w.Lay(RequestWorld.Ore, 0, count: 2);
+        var helm = w.Lay(RequestWorld.Helm, 5);
 
-        Assert.Equal(PickupVerdict.Took, Assert.Single(w.Settle(10, Press(A, 0))).Verdict);
+        Assert.Equal(PickupVerdict.Nothing, Assert.Single(w.Settle(10, Press(A, 0))).Verdict);
+        Assert.Contains(loose, w.Floor.Drops);
+        Assert.Equal(PickupVerdict.Took, Assert.Single(w.Settle(11, Press(A, 5, view: 11))).Verdict);
         Assert.True(w.Bag(A).Holds(helm.Item.Id));
     }
 

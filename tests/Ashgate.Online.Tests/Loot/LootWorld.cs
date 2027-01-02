@@ -10,8 +10,8 @@ using Ashgate.Online.Tests.Requests;
 namespace Ashgate.Online.Tests.Loot;
 
 /// <summary>
-/// A dungeon floor for the pick-up and thrown-item tests (test data): three players in one item session, the floor, its thrown
-/// items (whose arrival rule the floor uses) and a request handler. With <c>ids</c>, the session issues only that many ids.
+/// A dungeon floor for the pick-up and thrown-item tests (test data): three players in one item session, the floor (with the
+/// session's arrival rule), its thrown items and a request handler. With <c>ids</c>, the session issues only that many ids.
 /// </summary>
 public sealed class LootWorld
 {
@@ -46,7 +46,7 @@ public sealed class LootWorld
         Session.Ids.StartInRange(100, ids ?? 1_000_000);
         Floor = new GroundLoot(catalog, Session.Ids);
         Thrown = new ThrownItems(Floor);
-        Floor.Arriving = Thrown.Arriving(Session);
+        Floor.Arriving = (player, item) => Session.Arriving(player, item);
     }
 
     public ItemSession Session { get; }

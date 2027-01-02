@@ -52,6 +52,12 @@ public sealed class CharacterSaves
 
     public SaveTuning Tuning => _tuning;
 
+    /// <summary>
+    /// What a player's item writes carry besides its live items, applied to each save's items (not a trade's given first phase)
+    /// when the save is taken: a dungeon's thrown items a taker's write may not hold yet (<see cref="Loot.ThrownItems.AddHeld"/>). Null: none.
+    /// </summary>
+    public Func<long, StoredItems, StoredItems>? AddToItemWrites { get; set; }
+
     /// <summary>The characters held, released ones excluded.</summary>
     public IReadOnlyCollection<Guid> Held => [.. _queues.Keys];
 
@@ -339,8 +345,11 @@ public sealed class CharacterSaves
             if (phase1Of is not null) _open.Add(phase1Of);
         }
 
-        private Snapshot Take(StoredItems? items) =>
-            new(Record.ProgressWrite(0), Record.SkillWrite(0), items is null ? Record.ItemWrite(0) : ItemStateMapping.ToRequest(items, 0));
+        private Snapshot Take(StoredItems? items)
+        {
+            if (items is null && _owner.AddToItemWrites is { } add) items = add(PlayerId, _session.Save(PlayerId));
+            return new(Record.ProgressWrite(0), Record.SkillWrite(0), items is null ? Record.ItemWrite(0) : ItemStateMapping.ToRequest(items, 0));
+        }
 
         public void Step()
         {

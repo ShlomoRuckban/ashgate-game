@@ -146,7 +146,7 @@ public sealed class RequestHandler
         return Result(player, r, RefusalMap.From(refusal)) with { Dropped = refusal == ItemRefusal.None ? drop : null };
     }
 
-    /// <summary>A drop that keeps the item in a reserved, frozen bag slot with a copy on the floor (plan assumption 17).</summary>
+    /// <summary>A dungeon drop: the item leaves the bag for the floor, tracked so a taker never loses it (<see cref="Loot.ThrownItems"/>).</summary>
     private static RequestResult Throw(ServerPlayer player, DropRequest r, RequestContext context, Loot.ThrownItems thrown)
     {
         if (CheckItem(player, r, r.ItemId, out _, out var slot, out _, Place.Bag) is { } refused) return refused;

@@ -125,7 +125,7 @@ design.md doesn't decide these. Each is posted on #52 (prefix "M8 plan:"), phras
 14. **Join check with the player's own session** (Decisions): until BE-1, the town checks a join by calling the player endpoints with the token the client hands it, and drops the token after the check.
 15. **Dead bodies** (M4.6a question): a dead player's body doesn't collide with enemies, doesn't block gates or sealing, and isn't a target, until revived.
 16. **Ground-drop race:** each pick-up press carries its own and view ticks (question 1); the server settles a tick's claims once every player in the room has reported a view tick past it or the hold (the view-lag number) ran out, then in the M6.2a order, with each player's distance measured from its own reported pose at its own tick and the drop where it was at the view tick; a claim before the drop's `LandedTick` or beyond the pickup range is refused; one claim per player per tick (the earliest kept). This takes away most of the edge of the player on the server's PC, though remote players still see a new drop later.
-17. **Thrown items are never lost:** an item a player throws in a dungeon stays saved in the thrower's bag slot (shown as on the floor, the slot reserved and frozen for every request) until another player picks it up; the slot is released only after the taker's write holding the item has settled. When the thrower leaves (Return, Leave run, the reconnect window's end, the dungeon closing) with a taken item whose taker's write hasn't settled, the dungeon flushes the taker's write first (skipping the debounce), then saves the thrower without the item, then releases the lease; if the taker's write still hasn't settled then (its queue stopped, or the flush ran past the save-settle limit, `SaveSettleSeconds`, assumption 6), the thrower is saved with the item (duplicate over loss) and the lease is released. A player who leaves or drops has its unsettled pick-up claims voided before its save. If nobody takes it, the floor drop is removed and the item is back in its slot in the same step, when the thrower leaves, their reconnect window ends or the dungeon closes. If both records hold it after a failure, the duplicate-id rule applies (duplicate over loss).
+17. **Thrown items** (SR, 2027-01-02, #411; it replaces the reserved, frozen slot): no earned item in an inventory is ever deleted. An item a player throws in a dungeon leaves the bag at once, so its slot is free also with a full bag (throwing part of a stack needs a new item id but no free slot), and lies on the floor in no record. Whoever picks it up owns it, the thrower included. An item another player took stays in the thrower's writes (in a free stored inventory slot, past the bag when it is full) until the taker's write holding it has settled, and the taker is saved at once (skipping the debounce). When the thrower leaves (Return, Leave run, the end of the reconnect window, the dungeon closing; a dropped connection isn't leaving before its reconnect window ends) with a taken item whose taker's write hasn't settled, the dungeon flushes the taker's write first, then saves the thrower without the item, then releases the lease; if the taker's write still hasn't settled then (its queue stopped, or the flush ran past the save-settle limit, `SaveSettleSeconds`, assumption 6), the thrower is saved with the item (duplicate over loss) and the lease is released. A player who leaves or drops has its unsettled pick-up claims voided before its save. An item nobody took is deleted with its floor drop when its thrower leaves, and it is gone after a dungeon crash too, since no write held it. If both records hold an item after a failure, the duplicate-id rule applies (duplicate over loss). A crash after a take and before the first write holding the item landed can still lose it (about one write's round trip; estimate, unmeasured).
 18. **Leaving a run:** a "Leave run" action in the system menu during a run takes the player back to town; before the clear it costs the run EXP and the chests, keeps the kill EXP earned and the items picked up, and the party carries on. After the clear, leaving (Return or Leave run) costs nothing: the chests are handed over, also before the grade is final (M6.6b), and the run EXP is paid as of the clear's end tick plus 2, like the chests. A failed run pays no run EXP and no chests; kill EXP already earned stays (`RunExp`, `DungeonRun.OnEnemyKilled`).
 19. **What a client is sent of its items** (from the PR #248 review): the game server never sends a client its own server read of a character's item state as is, only with the blanking the backend applies to players (no chest contents before a chest is opened, no enhancement generator); and every player request naming an item id is checked against that player's own items on the server.
 
@@ -145,14 +145,14 @@ Posted on #52 by the orchestrator, phrased so "yes" accepts what the plan does. 
 11. **Join check with the player's own session** (assumption 14): yes = until BE-1, the town verifies joins by calling `GET /accounts/me` and `GET /characters` with the player's session token, held only for the check.
 12. **Dead bodies** (assumption 15, the M4.6a question): yes = a dead player's body doesn't collide with enemies or gates and isn't a target until revived.
 13. **Ground-drop race with an adaptive hold** (assumption 16): yes = pick-ups carry their view tick, and the server settles each tick's claims once every player in the room has reported past it or the hold ran out (the other option is arrival order, which favours the server's PC).
-14. **Items never lost in dungeons** (assumptions 4 and 17): yes = dungeons save after item changes (debounced 5 s), thrown items stay in the thrower's reserved, frozen slot until someone takes them and that taker's save has settled, and Drop is refused in town.
+14. **Items never lost in dungeons** (assumptions 4 and 17): yes = dungeons save after item changes (debounced 5 s); a thrown item leaves the bag at once and is in no record while it lies on the floor, a taken one stays in the thrower's writes until the taker's save has settled, and one nobody took is deleted when its thrower leaves or the dungeon crashes (SR, 2027-01-02, #411); Drop is refused in town.
 15. **Leaving and dropped players** (assumptions 5 and 18): yes = "Leave run" before the clear costs the run EXP and chests but keeps kill EXP and items, leaving after the clear costs nothing; a dropped player is no target for new attacks (attacks already started still land on its last pose), doesn't count for sealing or the fail check, earns no kill EXP, and comes back alive or dead as it left (alive at the pose and reaction state it dropped with, unless a room is sealed with the player outside it, the party room (computed without the player) is past the player's own room, or the pose has no floor, in which case it goes to the party room's entry; a player inside a sealed room is never moved out and a player who was ahead of an unsealed party room keeps its pose; a player revived with its body outside a sealed room revives at its entry; with no party room, a pose with no floor goes to the dungeon's entry and any other pose is kept); a paused run keeps its rooms' seal state; the boss's break gauge follows the connected party size.
 16. **Ready check at the archway** (assumption 6): yes = the leader's archway entry opens a ready check, "not now" cancels without leaving the party, the roster and characters freeze until the handoff (a leave or disconnect cancels the start), and after a clear an idle player is returned to town after 2 minutes.
 17. **One character online per account** (assumption 5): yes = a newer join for any of the account's characters replaces the older connection, keeping the server's in-memory record.
 18. **Removed after the clear** (assumption 6): yes = a member removed from the party after the clear keeps the run EXP and chests already granted.
 19. **What a client is sent of its items** (assumption 19, from the PR #248 review): yes = the server sends a client its item state only with the backend's player blanking (no chest contents before opening, no generator), and checks every item id a request names against that player's own items.
 20. **Reconnect window rules** (assumption 5): yes = the window is one total per player per run, a clean disconnect counts at once, a drop not back in time counts as a Leave run, and the run pauses while no roster player is connected and fails when the last window ends.
-21. **Thrower leaving with a taken item** (assumption 17): yes = the dungeon flushes the taker's save first, then saves the thrower without the item, then releases the lease; if the taker's write can't settle (its queue stopped or the flush timed out), the thrower is saved with the item instead (duplicate over loss); a leaving player's unsettled pick-up claims are voided.
+21. **Thrower leaving with a taken item** (assumption 17): yes = the dungeon flushes the taker's save first, then saves the thrower without the item, then releases the lease; if the taker's write can't settle (its queue stopped or the flush timed out), the thrower is saved with the item instead (duplicate over loss); a leaving player's unsettled pick-up claims are voided; a thrown item nobody took is deleted with its floor drop at the leave (SR, 2027-01-02, #411).
 22. **`/remove` before the clear** (assumptions 6 and 18): yes = a member the party removes before the clear is sent to town as a Leave run and gets no run EXP and no chests from that run, even if the party clears it later (the other reading would still pay them). Known cost: a leader could `/remove` someone just before the boss dies to deny them the chests; the other reading closes that but pays a member who left early.
 
 ## Rules for every M8 task
@@ -266,7 +266,7 @@ Each hand-off to M8 and where it lands. "Deferred" ones say why.
 | The boss avoidability check uses the first player's numbers (M4.5b) | Deferred for gear (since M6 the hard limits run with gear at its caps, so the strongest possible player bounds every party member); M8.6i adds the latency |
 | The pinned check reads the enemy's current knockback; a second push in co-op could throw it off (M5.8 round 13) | Deferred to a follow-up if M8.6e's two-player scenarios or the playtest show it; under (B) it is the pushing client's own check |
 | Overlap radius per tick, `NotDeeperIntoSeparating` twice, other M5.8 cleanup notes | Not M8 (cleanup, no online effect) |
-| Using Drop during the clear banner can lose the item when the floor clears (M6.6b known issue) | Assumption 17 (thrown items stay saved in the thrower's slot), M8.6h |
+| Using Drop during the clear banner can lose the item when the floor clears (M6.6b known issue) | M8.6h: Drop is refused while the floor is closing (`FloorClosing`); a thrown item nobody took is deleted when its thrower leaves (assumption 17, SR 2027-01-02) |
 
 ## Not in M8
 
@@ -298,13 +298,13 @@ M8.3a + M8.3b + M8.10b         ──► M8.3c
 M8.4a + M8.3c                  ──► M8.4b
 M8.5a + M8.4b + M8.2c          ──► M8.5b ──► M8.5c, M8.5d, M8.5e (M8.5b1 needs only M8.4b and M8.2c; M8.5b1 ──► M8.5b2a ──► M8.5b2b1 ──► M8.5b2b2 ──► M8.5b3a ──► M8.5b3b; M8.5c1 ──► M8.5c2a ──► M8.5c2b; M8.5d1 ──► M8.5d2a ──► M8.5d2b1 ──► M8.5d2b2, M8.5d2b3, and M8.5d3a ──► M8.5d3b alone)
 M8.6a + M8.3a                  ──► M8.6b1 ──► M8.6d1 ──► M8.6e1, and M8.6b1 ──► M8.6f1 (+ M8.10a)
-M8.6a                          ──► M8.6c1, M8.6h1 (+ M8.10a, M8.5c1)
+M8.6a                          ──► M8.6c1, M8.6h1 (+ M8.10a, M8.5c1) ──► M8.6h3
 M8.6b1 + M8.5d2b1              ──► M8.6b2 (+ question 1; M8.6b2a ──► M8.6b2b1 ──► M8.6b2b2, M8.6b2c1 ──► M8.6b2c2)
 M8.6b2 + M8.6c1                ──► M8.6c2
 M8.6c2 + M8.6d1                ──► M8.6d2 ──► M8.6i
 M8.6d2 + M8.6e1                ──► M8.6e2 ──► M8.6j, M8.6g
 M8.6e2 + M8.6f1                ──► M8.6f2 (gate; its playtest also waits for M8.6j, M8.6i, M8.6g and M8.6h2)
-M8.6d2 + M8.6h1                ──► M8.6h2
+M8.6d2 + M8.6h3                ──► M8.6h2
 M8.7a + M8.3c + M8.10b         ──► M8.7b
 M8.8a1 + M8.5e1                ──► M8.8b ──► M8.8c (+ BE-3)
 M8.8a1 + M8.6b2 + M8.6d2       ──► M8.8a2
@@ -650,7 +650,7 @@ Depends on: M8.1a
 Gate: none
 
 - **Requests** with their results, in `Ashgate.Online`, handled by a server-side handler that applies the existing engine-free rules to the server's own `PlayerItems` and `PlayerSkills`: equip, unequip, split, drop (to the floor through the server's `GroundLoot`; refused in town, assumption 2), enhance, open a chest (a named one or the oldest), place and remove a rune, unlock and rank up a skill, pick a milestone modifier, choose the branch, reset the tree, set and clear a skillbar slot.
-- **Server context, never the client's:** whether a run is active (rune board, enhancement and the tree reset are refused during a run), whether the player is in town, the player's level (the authority sets the equipment level whenever the level changes), the branch rules (level at least `AdvancedLevel`, branch still null for a choice), and a list of frozen items and a frozen player (open trades, reserved thrown slots, the archway ready check; M8.7a, M8.6h and M8.5b fill them): a request touching a frozen item, or any request from a frozen player, is refused. `ChangeBranch` is not a request (a Dev command in M8.8a).
+- **Server context, never the client's:** whether a run is active (rune board, enhancement and the tree reset are refused during a run), whether the player is in town, the player's level (the authority sets the equipment level whenever the level changes), the branch rules (level at least `AdvancedLevel`, branch still null for a choice), and a list of frozen items and a frozen player (open trades, the archway ready check; M8.7a and M8.5b fill them; M8.6h1's reserved thrown slots were replaced by M8.6h3): a request touching a frozen item, or any request from a frozen player, is refused. `ChangeBranch` is not a request (a Dev command in M8.8a).
 - Every item id a request names is checked against that player's own items (assumption 19).
 - Each result is the new state or a refusal reason the client shows; a request that changes nothing changes no revision. Requests are rate limited per player (data, estimate 20 per second).
 - The codec gains the request and result messages.
@@ -1417,20 +1417,36 @@ Issue: #373
 
 - Holds the settle rule and the claim's checks, the thrown item's reserved and frozen slot, the order of the taker's and the thrower's saves, voiding claims at a leave or a drop, refusing with no item ids left (#266's comments), and the message records. The clamped ticks, the hold's length and the player's pose at the claim tick are inputs (M8.6b1 has them).
 - The reserved slot is a new path beside today's: `RequestHandler.Drop` and `GroundLoot.DropFromInventory`, which offline play uses, keep their behaviour until M8.6h2.
+- M8.6h3 replaced the reserved slot with SR's rule of 2027-01-02 (assumption 17).
 
 Acceptance: unit tests for one claim per player per tick, a claim before `LandedTick`, one beyond range, the settle rule, and each rule above; codec tests.
 
+### M8.6h3: Thrown items leave the bag grid (engine-free)
+
+Depends on: M8.6h1  
+Gate: none  
+Issue: #411
+
+- Reworks `ThrownItems` to assumption 17 as SR set it on 2027-01-02 (#52, #266, #411): the throw takes the item out of the bag (a part of a stack gets a new id and needs no free slot), the thrower may pick its own item back up, an untaken item is deleted with its floor drop when the thrower leaves, and a taken one is carried in the thrower's writes (`ThrownItems.AddHeld` through `CharacterSaves.AddToItemWrites`) until the taker's write holding it settled, or kept there when it can't settle.
+- Settled here: throwing part of a stack needs no free slot (it needs a new item id).
+
+Acceptance:
+- Unit test: a player with a full bag throws an item and can then pick up another one.
+- Unit test: an untaken thrown item is in no record after its thrower leaves, and its floor drop is gone.
+- Unit test: a thrown item another player took is never missing from both records, also when the taker's save stops.
+- M8.6h1's tests that expect the reserved slot or the item's return are changed to the rules above; its other tests still pass.
+
 ### M8.6h2: Loot on the server
 
-Depends on: M8.6h1, M8.6d2, M8.5d2b1 (the life state: a dead player's pick-up)  
+Depends on: M8.6h1, M8.6h3, M8.6d2, M8.5d2b1 (the life state: a dead player's pick-up)  
 Gate: none  
 Issue: #266
 
 - Also has the unit test of two presses past the cap (it needs M8.6b1's clamp), the local grab cue, and refusing a dead player's pick-up or throw.
 - Shares rows of the "Parallel order" table.
-- Drop rolls, scatter and settling run on the server with the server's seeds; ground drops (with their beams) are sent to the clients in the room; R sends a pick-up request with its view tick, and the server settles claims as assumption 16 says (the hold, `LandedTick`, the server pose at the claim tick, pickup range, one claim per player per tick with the earliest kept, so `GroundLoot.Claim` never gets two); `GroundLoot.Claim`'s doc comment (the server filling place and tick from its own state) is updated to match; thrown drops are requests too (M8.10a's drop) and stay saved in the thrower's reserved slot, frozen for every request, until someone takes them and the taker's save has settled (assumption 17).
-- The dungeon stops refusing Drop (M8.5b refused it until this task's thrown-slot reservation).
-- The dungeon saves a player after a pick-up or a taken thrown item (debounced, assumption 4).
+- Drop rolls, scatter and settling run on the server with the server's seeds; ground drops (with their beams) are sent to the clients in the room; R sends a pick-up request with its view tick, and the server settles claims as assumption 16 says (the hold, `LandedTick`, the server pose at the claim tick, pickup range, one claim per player per tick with the earliest kept, so `GroundLoot.Claim` never gets two); `GroundLoot.Claim`'s doc comment (the server filling place and tick from its own state) is updated to match; thrown drops are requests too (M8.10a's drop) and follow assumption 17 through `ThrownItems` (M8.6h3): the dungeon sets `CharacterSaves.AddToItemWrites` to `ThrownItems.AddHeld`, calls `BeginLeave`, `Leave` and `Forget` on every leave path, and `Update` each tick.
+- The dungeon stops refusing Drop (M8.5b refused it until this task).
+- The dungeon saves a player after a pick-up (debounced, assumption 4), and the taker of a thrown item at once (`ThrownItems.TakersWaiting`, assumption 17).
 - **Leaving with unsettled claims:** when a player leaves (Leave run, Return, the end of the reconnect window) or drops, its pick-up claims that haven't settled yet are voided before its save goes out; the drop stays on the floor for the others.
 - **Taker not settled** (assumption 17): if the taker's write still hasn't settled when the thrower's save goes out (the taker's queue stopped, or the flush took longer than the save-settle limit, `SaveSettleSeconds`, assumption 6), the thrower is saved with the item (duplicate over loss) and the lease is released.
 - The loot banner and the results panel's wait for the room's drops follow the server's drop list.
@@ -1445,9 +1461,10 @@ Acceptance:
 - Online scenario `thrown_taken_then_leave`: the bot throws an item, the client takes it, and the bot uses "Leave run" (M8.5d; M8.6h doesn't depend on M8.6g's Return) before the client's save settled; the store shows the client's write holding the item before the bot's write without it, and the item is in exactly one record.
 - Online scenario `thrown_taken_taker_stopped`: as above, but the client's save queue is stopped (an unexplained 409 from the in-memory store) when the bot leaves; the bot is saved with the item, its lease is released, and the item is in at least one record.
 - Online scenario `pickup_then_leave_same_tick`: the bot presses R for a drop and uses "Leave run" on the same tick, before the claim settles; the claim is voided, the bot's save doesn't hold the item, and the client can still pick it up.
-- Online scenario `thrown_slot_frozen`: while the bot's thrown item lies on the floor, a split, an enhance or an equip naming its reserved slot is refused; when the bot leaves, the floor drop is gone in the same step and the item is in its slot.
+- Online scenario `thrown_untaken_then_leave`: the bot throws an item and nobody takes it; when the bot leaves, the floor drop is gone in the same step and the item is in no record.
+- Online scenario `full_bag_throw_then_boss_drop`: the bot with a full bag throws an item and then picks up a boss drop into the freed slot.
 - Online scenario: a full bag gets "Inventory full" and the drop stays for the other player.
-- Online scenario: a drop thrown by the bot can be picked up by the client (then the store holds it with the client, not the bot); a drop the bot throws and nobody takes is back in the bot's slot after it leaves.
+- Online scenario: a drop thrown by the bot can be picked up by the client (then the store holds it with the client, not the bot); a drop the bot throws and nobody takes is in no record after it leaves.
 - The PR records the scatter measurement and, if the cache went in, the time with it.
 
 ## M8.7a: Trade rules (engine-free)

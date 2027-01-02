@@ -114,7 +114,10 @@ public enum ActionMotors : byte
     Launch = 1 << 1,
     Hover = 1 << 2,
 
-    /// <summary>An attack of the aerial chain or the slam: it may hang in the air within its length (slowed falls, a slam's startup, hit-stop).</summary>
+    /// <summary>
+    /// An attack of the aerial chain or the slam: a floor contact ends it, and the first <see cref="MotionTuning.AirHangStarts"/> since the
+    /// ground fall as its <see cref="ActionTiming.Fall"/> says (a slowed fall, a slam's hang and drop).
+    /// </summary>
     Aerial = 1 << 3,
 }
 
@@ -159,10 +162,11 @@ public readonly record struct JudgedStart(ReportedStart Start, long GapTick);
 /// ticks after its start that it may hold its motor state's raised cap, the most metres it moves its user sideways (lunge,
 /// modifiers, skill moves) and up (a launch's or hover's rise), the skill states its data has, the fewest own ticks from its start
 /// before its owner may leave it other than by a new start (<see cref="CommitTicks"/>; 0 commits to nothing), and whether it is a
-/// movement skill (<see cref="MovementSkill"/>: its long press may start out of a dodge).
+/// movement skill (<see cref="MovementSkill"/>: its long press may start out of a dodge). An aerial attack's <see cref="Fall"/> is how it
+/// moves its owner down (none: it falls as usual).
 /// </summary>
 public readonly record struct ActionTiming(int SpacingTicks, int DurationTicks, float Distance = 0, float Rise = 0, ActionMotors Motors = ActionMotors.None,
-    int CommitTicks = 0, bool MovementSkill = false);
+    int CommitTicks = 0, bool MovementSkill = false, AirFall? Fall = null);
 
 /// <summary>A message for one player (the caller maps the player to its connection).</summary>
 public readonly record struct MotionSend(long PlayerId, IMessage Message);
@@ -325,15 +329,23 @@ public sealed class DungeonMotion
         /// <summary>Own ticks of the air reports in a row on the floor below them (<see cref="MotionTuning.OnFloorToleranceM"/>).</summary>
         public long FloorAirTicks { get; set; }
 
-        /// <summary>The judged own tick and height of the first report of the running fall span (its fall is judged from them), or null.</summary>
-        public long? FallFromTick { get; set; }
-        public float FallFromY { get; set; }
+        /// <summary>The running fall span's envelope (from its first report, or its last aerial start or lost landing), or null.</summary>
+        public FallSegment? Span { get; set; }
 
-        /// <summary>The running fall span had a dodge, which the hit-stop it deals may hold in the air.</summary>
+        /// <summary>The height of the running fall span's first report (the log line's numbers).</summary>
+        public float SpanY { get; set; }
+
+        /// <summary>The running fall span's segment had a dodge, which the hit-stop it deals may hold in the air.</summary>
         public bool FallHang { get; set; }
 
         /// <summary>Aerial starts (the aerial chain, the slam) taken since the last ground report.</summary>
         public int AirHangStarts { get; set; }
+
+        /// <summary>The newest aerial starts taken (gap tick, fall, whether it governs its span), the newest last.</summary>
+        public List<AerialStart> Aerials { get; } = [];
+
+        /// <summary>The newest taken reports (judged own tick, height, floor below, state), the newest last: a lost landing is searched in them.</summary>
+        public List<SpanReport> Reports { get; } = [];
 
         /// <summary>Own ticks of the dodge presses taken, the newest last (only the dodge buffer's span is kept).</summary>
         public List<long> DodgePresses { get; } = [];
@@ -385,6 +397,14 @@ public sealed class DungeonMotion
 
     private const int KeptStarts = 32;
 
+    /// <summary>Taken reports kept for the lost-landing search, and aerial starts kept for its span.</summary>
+    private const int KeptSpanReports = 64;
+    private const int KeptAerials = 8;
+
+    private readonly record struct AerialStart(long Tick, AirFall Fall, bool Governs);
+
+    private readonly record struct SpanReport(long Tick, float Y, float? Floor, MotorKind Motor);
+
     public const string ForcedLine = "broke a movement limit";
     public const string ResendLine = "re-sent forced state";
     public const string DropLine = "never acknowledged forced state";
@@ -397,6 +417,8 @@ public sealed class DungeonMotion
     private readonly float _jumpHeight;
     private readonly float _gravity;
     private readonly float _maxFallSpeed;
+    private readonly float _fallAcceleration;
+    private readonly FallEnvelope _envelope;
     private readonly Func<PresencePose, float?>? _floorBelow;
     private readonly Func<string, ActionTiming?> _actions;
     private readonly Func<long, JudgedStart, IReadOnlyList<JudgedStart>, bool>? _canStartSkill;
@@ -435,6 +457,9 @@ public sealed class DungeonMotion
         _jumpHeight = moves.JumpHeight;
         _gravity = moves.Gravity;
         _maxFallSpeed = moves.MaxFallSpeed;
+        // The most a body in the air speeds up downward: a fall's gravity, or a jump's cut short.
+        _fallAcceleration = moves.Gravity * Math.Max(1f, Math.Max(moves.FallGravityMultiplier, moves.JumpReleaseGravityMultiplier));
+        _envelope = new FallEnvelope(_gravity, _maxFallSpeed, _tuning.UpwardSpeedCap, _tuning.FallSlackTicks);
         _floorBelow = floorBelow;
         _actions = actions;
         _canStartSkill = canStartSkill;
@@ -753,6 +778,7 @@ public sealed class DungeonMotion
         var space = p.Space;
         var startRise = 0f;
         var airHangStarts = p.AirHangStarts;
+        var aerials = new List<AerialStart>();
         // The running action's ticks and commitment when leaving it broke its commitment (the log line's numbers).
         (long Elapsed, int Commit)? commitBreak = null;
         foreach (var sent in report.Starts)
@@ -816,12 +842,17 @@ public sealed class DungeonMotion
                 act.Budget = Metres(timing?.Distance) * _tuning.SpeedSlack;
                 act.RunArmed = start.Kind == StartKind.Skill && timing is { } t && (t.Motors & ActionMotors.ChargeRun) != 0;
                 act.RunSeen = false;
-                if (timing is { } aerial && (aerial.Motors & ActionMotors.Aerial) != 0) airHangStarts++;
                 startRise += Metres(timing?.Rise) * _tuning.SpeedSlack;
                 space.Action = gap;
                 space.ActionSpacing = timing?.SpacingTicks ?? _tuning.MinAttackSpacingTicks;
                 space.ActionCarried = false;
                 if (broken == MotionLimit.None && tooSoon) { refusedStarts.Add(start); continue; }
+                // Only a taken aerial start counts against the span's: a refused one never ran.
+                if (timing is { } aerial && (aerial.Motors & ActionMotors.Aerial) != 0)
+                {
+                    airHangStarts++;
+                    if (aerial.Fall is { } fall) aerials.Add(new AerialStart(gap, fall, airHangStarts <= _tuning.AirHangStarts));
+                }
             }
             if (broken != MotionLimit.None) break;
             starts.Add(start);
@@ -937,12 +968,34 @@ public sealed class DungeonMotion
         var climbLimit = grounded && height is not null
             ? baseY + (p.Grounded ? _tuning.ClimbToleranceM + flat * _tuning.MaxFloorSlope : riseBudget + _tuning.SlackDistance)
             : float.PositiveInfinity;
-        var fallSpan = !grounded && reaction is null && !ActionHangs(report.Motor, judgeTick, act, airHangStarts)
+        var fallSpan = !grounded && reaction is null && !ActionHangs(report.Motor, judgeTick, act)
             && (height is not null || report.Motor == MotorKind.Air);
-        var fallHang = p.FallHang || report.Motor == MotorKind.Dodge;
-        var fallLimit = fallSpan && p.FallFromTick is { } fallFrom
-            ? p.FallFromY + FallRise(judgeTick - fallFrom, fallHang ? _tuning.DodgeHitStopTicks : 0) + _tuning.SlackDistance
+        // The span's envelope through this report's aerial starts: each one that governs starts a segment at its tick.
+        var segment = p.Span;
+        var fallHang = p.FallHang;
+        foreach (var aerial in aerials)
+        {
+            if (!aerial.Governs || segment is not { } seg) continue;
+            segment = _envelope.Rebase(seg, aerial.Tick, aerial.Fall, HangTicks(fallHang));
+            fallHang = false;
+        }
+        fallHang |= report.Motor == MotorKind.Dodge;
+        var fallLimit = fallSpan && segment is { } running
+            ? _envelope.At(running, judgeTick, HangTicks(fallHang)).Y + _tuning.SlackDistance
             : float.PositiveInfinity;
+        var spanY = p.SpanY;
+        // An air or attack report the span can't hold may follow a landing the server didn't see (its reports lost) and a jump after it.
+        if (fallSpan && p.Span is not null && Airborne(report.Motor) && height is { } overFloor
+            && (report.Pose.Y > fallLimit || report.Pose.Y - baseY > riseBudget + _tuning.SlackDistance)
+            && LostLanding(p, judgeTick, report.Pose.Y, report.Pose.Y - overFloor, aerials) is { } landing)
+        {
+            segment = landing.Segment;
+            fallHang = false;
+            fallLimit = _envelope.At(landing.Segment, judgeTick, 0).Y + _tuning.SlackDistance;
+            baseY = spanY = landing.Floor;
+            riseBudget = JumpBudget + startRise;
+            airHangStarts = landing.Aerials;
+        }
         // The hit-stop the player deals during its dodge holds its motor while its own ticks run on.
         var dodgeTicks = _dodge.TotalTicks + _tuning.DodgeSlackTicks + _tuning.DodgeHitStopTicks;
         if (broken == MotionLimit.None)
@@ -983,7 +1036,7 @@ public sealed class DungeonMotion
                 MotionLimit.Rise => FormattableString.Invariant(
                     $" ({report.Pose.Y - baseY:0.00} m above the last ground report, allowed {riseBudget + _tuning.SlackDistance:0.00})"),
                 MotionLimit.Fall => FormattableString.Invariant(
-                    $" ({report.Pose.Y - p.FallFromY:0.00} m above its fall span's first report, allowed {fallLimit - p.FallFromY:0.00})"),
+                    $" ({report.Pose.Y - spanY:0.00} m above its fall span's first report, allowed {fallLimit - spanY:0.00})"),
                 MotionLimit.Floor => FormattableString.Invariant($" ({height:0.00} m above the floor, allowed {_tuning.FloorToleranceM:0.00})"),
                 MotionLimit.Climb => FormattableString.Invariant($" ({report.Pose.Y - baseY:0.00} m above the last ground report, allowed {climbLimit - baseY:0.00})"),
                 MotionLimit.Committed when commitBreak is { } c => $" ({c.Elapsed} ticks after its start, committed for {c.Commit})",
@@ -1015,16 +1068,31 @@ public sealed class DungeonMotion
         p.RiseBudget = grounded ? JumpBudget + startRise : riseBudget;
         p.Grounded = grounded;
         p.AirHangStarts = grounded ? 0 : airHangStarts;
+        if (grounded) p.Aerials.Clear();
+        else
+        {
+            p.Aerials.AddRange(aerials);
+            if (p.Aerials.Count > KeptAerials) p.Aerials.RemoveRange(0, p.Aerials.Count - KeptAerials);
+        }
         p.FloorAirTicks = floorAirTicks;
         // A landing (an air report on the floor) ends the span too: a jump on the next tick starts a new one.
-        if (!fallSpan) p.FallFromTick = null;
-        else if (p.FallFromTick is null)
+        if (!fallSpan) p.Span = null;
+        else if (segment is null)
         {
-            p.FallFromTick = judgeTick;
-            p.FallFromY = report.Pose.Y;
-            p.FallHang = false;
+            // A span that starts inside a governing aerial start's fall is governed by it.
+            var governing = p.Aerials.Count > 0 && p.Aerials[^1] is { Governs: true } newest && judgeTick < AirEnd(newest) ? newest : (AerialStart?)null;
+            p.Span = _envelope.Start(judgeTick, report.Pose.Y, 0, governing?.Tick ?? 0, governing?.Fall);
+            p.SpanY = report.Pose.Y;
+            fallHang = report.Motor == MotorKind.Dodge;
+        }
+        else
+        {
+            p.Span = segment;
+            p.SpanY = spanY;
         }
         if (fallSpan) p.FallHang = fallHang;
+        p.Reports.Add(new SpanReport(judgeTick, report.Pose.Y, height is { } h ? report.Pose.Y - h : null, report.Motor));
+        if (p.Reports.Count > KeptSpanReports) p.Reports.RemoveAt(0);
         p.Pose = report.Pose;
         p.Motor = report.Motor;
         p.LastSentOwnTick = p.LastOwnTick is null ? report.OwnTick : Math.Max(report.OwnTick, p.LastSentOwnTick);
@@ -1121,8 +1189,10 @@ public sealed class DungeonMotion
         p.Grounded = true;
         p.RiseBudget = JumpBudget;
         p.FloorAirTicks = 0;
-        p.FallFromTick = null;
+        p.Span = null;
         p.AirHangStarts = 0;
+        p.Aerials.Clear();
+        p.Reports.Clear();
         p.Act = default;
     }
 
@@ -1292,36 +1362,74 @@ public sealed class DungeonMotion
         p.InAir ? (tick - p.CarryFrom <= _tuning.MaxAirCarryTicks && held ? p.CarryCap : 0)
         : tick < p.CarryUntil ? p.CarryCap : 0;
 
-    /// <summary>
-    /// The most metres an air span rises (below 0: the least it falls) <paramref name="ticks"/> own ticks after its first report: at the
-    /// upward speed cap, for <see cref="MotionTuning.FallSlackTicks"/> unslowed, then slowed by the gravity and falling no faster than the fall cap.
-    /// </summary>
-    private float FallRise(long ticks, int hangTicks)
-    {
-        // Past the apex the envelope only falls, so a hang of up to hangTicks anywhere in the span is the envelope that many ticks earlier.
-        var apex = _tuning.FallSlackTicks + (long)Math.Ceiling(_tuning.UpwardSpeedCap / _gravity * MotionRules.TicksPerSecond);
-        return RiseAt(ticks <= apex ? ticks : Math.Max(apex, ticks - hangTicks));
-    }
+    private int HangTicks(bool dodged) => dodged ? _tuning.DodgeHitStopTicks : 0;
 
-    private float RiseAt(long ticks)
-    {
-        var v0 = _tuning.UpwardSpeedCap;
-        var rounding = v0 * Math.Clamp(ticks, 0, _tuning.FallSlackTicks) / MotionRules.TicksPerSecond;
-        var t = Math.Max(ticks - _tuning.FallSlackTicks, 0) / (float)MotionRules.TicksPerSecond;
-        var free = (v0 + _maxFallSpeed) / _gravity;
-        if (t <= free) return rounding + v0 * t - _gravity * t * t / 2;
-        return rounding + v0 * free - _gravity * free * free / 2 - _maxFallSpeed * (t - free);
-    }
+    // The last tick an aerial start's fall runs (its schedule runs the fall slack's ticks late).
+    private long AirEnd(AerialStart a) =>
+        a.Tick + Math.Max(a.Fall.HangTicks + a.Fall.DropTicks, a.Fall.SlowTicks) + _tuning.FallSlackTicks;
 
     /// <summary>
-    /// An aerial attack (the aerial chain, the slam; at most <see cref="MotionTuning.AirHangStarts"/> since the ground), or a launch or hover
-    /// skill whose data has the state, taken and within its length at judged own tick <paramref name="tick"/>.
+    /// A landing the server didn't see (the landing's reports lost, a jump after it): the newest gap between two taken reports, or the
+    /// last one and this report, of 2 or more own ticks, that the fastest fall from the air reports before it reaches the floor inside
+    /// (gravity, a jump cut short or the fall cap, from their speed; air or attack reports), where a jump from that floor taken in the rest of the gap holds
+    /// every report after it, this one included, through the aerial starts since. Its envelope starts at the earliest such landing on
+    /// the gap's floor (the highest floor below its ends, at most the height before it), late by up to the gap's end.
     /// </summary>
-    private bool ActionHangs(MotorKind motor, long tick, in Actions a, int airHangStarts)
+    private (FallSegment Segment, float Floor, int Aerials)? LostLanding(Player p, long tick, float y, float floorNow, List<AerialStart> fresh)
     {
-        if (motor is not (MotorKind.Attack or MotorKind.Launch or MotorKind.Hover) || a.Timing is not { } timing || a.Start is null) return false;
+        var reports = p.Reports;
+        for (var i = reports.Count - 1; i >= 1; i--)
+        {
+            var last = i + 1 == reports.Count;
+            // A ground state after the gap ended the span there: no landing before it is looked for.
+            if (!last && !Airborne(reports[i + 1].Motor)) break;
+            var before = reports[i - 1];
+            var from = reports[i];
+            var nextTick = last ? tick : reports[i + 1].Tick;
+            var nextFloor = last ? floorNow : reports[i + 1].Floor;
+            if (!Airborne(before.Motor) || !Airborne(from.Motor) || from.Floor is not { } fromFloor || nextFloor is not { } toFloor) continue;
+            var gap = nextTick - from.Tick;
+            if (gap < 2) continue;
+            var floor = Math.Min(from.Y, Math.Max(fromFloor, toFloor));
+            long? landed = null;
+            for (var dt = 1; dt < gap && landed is null; dt++)
+                if (Lowest(before, from, dt) <= floor + _tuning.OnFloorToleranceM) landed = from.Tick + dt;
+            if (landed is not { } land) continue;
+            var since = p.Aerials.Concat(fresh).Where(a => a.Tick >= land).OrderBy(a => a.Tick).ToList();
+            var segment = _envelope.Start(land, floor, (int)(nextTick - land));
+            var next = 0;
+            var holds = true;
+            for (var j = i + 1; j <= reports.Count && holds; j++)
+            {
+                var (at, height) = j < reports.Count ? (reports[j].Tick, reports[j].Y) : (tick, y);
+                for (; next < since.Count && since[next].Tick <= at; next++)
+                    if (next < _tuning.AirHangStarts) segment = _envelope.Rebase(segment, since[next].Tick, since[next].Fall, 0);
+                holds = height <= _envelope.At(segment, at, 0).Y + _tuning.SlackDistance;
+            }
+            if (holds) return (segment, floor, since.Count);
+        }
+        return null;
+    }
+
+    // Air and attack states speed up downward no faster than a fall (an aerial attack slower; the slam's drop faster, which only hides
+    // a landing from the search).
+    private static bool Airborne(MotorKind motor) => motor is MotorKind.Air or MotorKind.Attack;
+
+    // The lowest a body in the air may be dt ticks after report b, with a the air report before it: it speeds up downward at most at
+    // the fall acceleration (so its height plus half that times t squared is convex through a and b), and falls no faster than the cap.
+    private float Lowest(SpanReport a, SpanReport b, int dt)
+    {
+        var span = Math.Max(b.Tick - a.Tick, 1);
+        var slope = (b.Y - a.Y) / span;
+        var convex = b.Y + slope * dt - _fallAcceleration / 2 * (dt / (float)MotionRules.TicksPerSecond) * ((dt + span) / (float)MotionRules.TicksPerSecond);
+        return Math.Max(convex, b.Y - _maxFallSpeed * dt / MotionRules.TicksPerSecond);
+    }
+
+    /// <summary>A launch or hover skill whose data has the state, taken and within its length at judged own tick <paramref name="tick"/>.</summary>
+    private bool ActionHangs(MotorKind motor, long tick, in Actions a)
+    {
+        if (motor is not (MotorKind.Launch or MotorKind.Hover) || a.Timing is not { } timing || a.Start is null) return false;
         if (tick - a.StartAt > timing.DurationTicks + _tuning.AttackSlackTicks) return false;
-        if (motor == MotorKind.Attack) return (timing.Motors & ActionMotors.Aerial) != 0 && airHangStarts <= _tuning.AirHangStarts;
         var state = motor == MotorKind.Launch ? ActionMotors.Launch : ActionMotors.Hover;
         return a.Kind == StartKind.Skill && (timing.Motors & state) != 0;
     }

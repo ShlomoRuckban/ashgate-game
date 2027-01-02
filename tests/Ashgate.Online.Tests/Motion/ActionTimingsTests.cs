@@ -44,7 +44,9 @@ public class ActionTimingsTests
     {
         var slam = Attack("Slam", startup: 4, active: 60, recovery: 18) with { ChainWindow = TickWindow.None, CancelWindow = TickWindow.None, HitStopTicks = 6 };
         var all = ActionTimings.Build([Attack("A1")], slam, [], Movement, hitStopAllowanceTicks: 0);
-        Assert.Equal(new ActionTiming(1 + 18, 82 + 6, 0.3f, Motors: ActionMotors.Aerial, CommitTicks: 1 + 18), all["Slam"]);
+        // It hangs through its startup, then drops at the chain's slam speed through its active ticks.
+        var fall = new AirFall(4, 60, new AttackChainTuning().SlamFallSpeed, 0, 1f, 0f);
+        Assert.Equal(new ActionTiming(1 + 18, 82 + 6, 0.3f, Motors: ActionMotors.Aerial, CommitTicks: 1 + 18, Fall: fall), all["Slam"]);
         Assert.Equal(9, all["A1"].SpacingTicks);
     }
 

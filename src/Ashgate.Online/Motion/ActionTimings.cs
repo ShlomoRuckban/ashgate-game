@@ -25,13 +25,17 @@ public static class ActionTimings
     /// <param name="slam">The air slam: it goes to its recovery on the tick it lands, so its drop may end at once.</param>
     /// <param name="skills">Each skill's data and every rune copy of it (<c>RuneSkills</c>), under the skill's id.</param>
     /// <param name="aerial">The aerial chain's attacks: a floor contact ends them on any tick, so they commit to nothing.</param>
+    /// <param name="chain">The slowed fall of the aerial chain and the slam's drop speed (the defaults when null).</param>
     public static Dictionary<string, ActionTiming> Build(IEnumerable<AttackData> attacks, AttackData? slam, IEnumerable<SkillData> skills,
-        MovementTuning movement, int hitStopAllowanceTicks = HitReaction.MaxHitStopTicks, IEnumerable<AttackData>? aerial = null)
+        MovementTuning movement, int hitStopAllowanceTicks = HitReaction.MaxHitStopTicks, IEnumerable<AttackData>? aerial = null,
+        AttackChainTuning? chain = null)
     {
+        var falls = chain ?? new AttackChainTuning();
         var all = new Dictionary<string, ActionTiming>(StringComparer.Ordinal);
         foreach (var a in attacks) all.TryAdd(a.Id, Of(a, movement, hitStopAllowanceTicks));
-        foreach (var a in aerial ?? []) all.TryAdd(a.Id, Of(a, movement, hitStopAllowanceTicks) with { CommitTicks = 0, Motors = ActionMotors.Aerial });
-        if (slam is not null) all[slam.Id] = OfSlam(slam, movement, hitStopAllowanceTicks) with { Motors = ActionMotors.Aerial };
+        foreach (var a in aerial ?? [])
+            all.TryAdd(a.Id, Of(a, movement, hitStopAllowanceTicks) with { CommitTicks = 0, Motors = ActionMotors.Aerial, Fall = AerialFall(a, falls) });
+        if (slam is not null) all[slam.Id] = OfSlam(slam, movement, hitStopAllowanceTicks) with { Motors = ActionMotors.Aerial, Fall = SlamFall(slam, falls) };
         foreach (var s in skills.Where(s => !s.IsPassive))
         {
             var timing = Of(s, movement, hitStopAllowanceTicks);
@@ -82,6 +86,14 @@ public static class ActionTimings
         return new ActionTiming(Ticks(spacing), Ticks(duration + Allowance(hitStopAllowanceTicks)), distance, 0, motors,
             commit == int.MaxValue ? 0 : commit, s.Role == SkillRole.Movement);
     }
+
+    /// <summary>An aerial chain attack falls slowed for its data's length (rising keeps full gravity); its hit-stop isn't in it.</summary>
+    public static AirFall AerialFall(AttackData a, AttackChainTuning chain) =>
+        new(0, 0, 0, Math.Max(a.TotalTicks, 0), Math.Clamp(chain.AirAttackGravityFactor, 0f, 1f), Metres(chain.AirAttackMaxFallSpeed));
+
+    /// <summary>The slam hangs through its startup, drops at its fall speed through its active ticks, then falls as usual (its recovery).</summary>
+    public static AirFall SlamFall(AttackData slam, AttackChainTuning chain) =>
+        new(Math.Max(slam.StartupTicks, 0), Math.Max(slam.ActiveTicks, 0), Metres(chain.SlamFallSpeed), 0, 1f, 0f);
 
     private static ActionTiming Widest(ActionTiming a, ActionTiming b) => new(Math.Min(a.SpacingTicks, b.SpacingTicks),
         Math.Max(a.DurationTicks, b.DurationTicks), Math.Max(a.Distance, b.Distance), Math.Max(a.Rise, b.Rise), a.Motors | b.Motors,

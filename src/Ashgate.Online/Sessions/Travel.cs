@@ -49,7 +49,10 @@ public enum TravelActionKind
     /// <summary>The join and the player's state are in: load the leg's scene. The travel is over.</summary>
     Enter,
 
-    /// <summary>The dungeon gave the character back to the town: start a <see cref="TravelLeg.ToTown"/> travel. This one is over.</summary>
+    /// <summary>
+    /// The dungeon gave the character back to the town, or was lost or went silent after the join went out: start a
+    /// <see cref="TravelLeg.ToTown"/> travel. This one is over.
+    /// </summary>
     BackToTown,
 
     /// <summary>
@@ -73,7 +76,10 @@ public readonly record struct TravelAction(TravelActionKind Kind, string Text = 
 /// went out (the dungeon unreachable, full or slow to welcome) or when the dungeon wasn't ready for joins
 /// (<see cref="JoinRefusal.ServerStarting"/> reads no token); a dungeon that gives the character back
 /// (<see cref="JoinRefusal.BackToTown"/> or a <see cref="DisconnectReason.ReturnedToTown"/> goodbye) turns it into a travel to the
-/// town. Every hop has <see cref="JoinBudget"/>'s time; past it, it fails with the last reason. Counted from frame deltas.
+/// town, and so does a dungeon lost after the join went out with no goodbye, or one that never answered the join (it crashed or hung
+/// mid-hop): the town then routes the player back to a dungeon still holding it, or reads it in town once that dungeon is gone.
+/// Every hop has <see cref="JoinBudget"/>'s time; past it, it fails with the last reason (a dungeon's unanswered join goes back
+/// to town instead). Counted from frame deltas.
 /// </summary>
 public sealed class Travel
 {
@@ -119,7 +125,10 @@ public sealed class Travel
         }
         var complete = view is { Link: TravelLink.Connected, Join.Joined: true, StateIn: true };
         if (_budget.Advance(delta) && !complete)
-            return End(TravelActionKind.Fail, ConnectionText.GaveUp(view.Link == TravelLink.Connected && !JoinSent ? null : _lastFailure, _budget.TotalSeconds));
+        {
+            var gaveUp = ConnectionText.GaveUp(view.Link == TravelLink.Connected && !JoinSent ? null : _lastFailure, _budget.TotalSeconds);
+            return End(UnansweredDungeon(view) ? TravelActionKind.BackToTown : TravelActionKind.Fail, gaveUp);
+        }
         if (_retryIn > 0)
         {
             _retryIn -= delta;
@@ -155,10 +164,14 @@ public sealed class Travel
                 var why = Leg == TravelLeg.ToDungeon && view.End == JoinEnd.CouldNotConnect ? ConnectionText.CouldNotReachDungeon(_address, _port)
                     : view.Text.Length > 0 ? view.Text : ConnectionText.Lost;
                 if (Leg == TravelLeg.ToDungeon && view is { End: JoinEnd.Goodbye, Goodbye: DisconnectReason.ReturnedToTown }) return End(TravelActionKind.BackToTown, why);
+                if (Leg == TravelLeg.ToDungeon && JoinSent && view.End is JoinEnd.Lost or JoinEnd.JoinTimedOut) return End(TravelActionKind.BackToTown, why);
                 if (RetriesEnd(view.End, view.Goodbye)) return Retry(why);
                 return End(TravelActionKind.Fail, why);
         }
     }
+
+    // The token went out and the dungeon never answered it: it may still hold the character, or may be gone, and the town knows which.
+    private bool UnansweredDungeon(TravelView view) => Leg == TravelLeg.ToDungeon && JoinSent && view.Join is null;
 
     private bool RetriesRefusal(JoinRefusal refusal) => Leg == TravelLeg.ToTown
         ? JoinRetry.ShouldRetry(Attempt, JoinEnd.JoinRefused, refusal: refusal)

@@ -109,6 +109,39 @@ public class TravelTests
         Assert.Equal(TravelActionKind.Fail, Kind(after, Ended(JoinEnd.Goodbye, DisconnectReason.ServerShutdown)));
     }
 
+    [Theory]
+    [InlineData(JoinEnd.Lost)]
+    [InlineData(JoinEnd.JoinTimedOut)]
+    public void To_a_dungeon_lost_or_silent_after_the_join_went_out_turns_into_a_travel_to_the_town(JoinEnd end)
+    {
+        var t = JoinOut(TravelLeg.ToDungeon);
+        var back = t.Step(Frame, Ended(end));
+        Assert.Equal((TravelActionKind.BackToTown, "why"), (back.Kind, back.Text));
+        Assert.True(t.Over);
+
+        var answered = JoinOut(TravelLeg.ToDungeon);
+        Assert.Equal(TravelActionKind.Wait, Kind(answered, Welcomed with { Join = Joined }));
+        Assert.Equal(TravelActionKind.BackToTown, Kind(answered, Ended(end)));
+    }
+
+    [Fact]
+    public void To_a_dungeon_a_join_with_no_answer_at_the_end_of_the_budget_goes_back_to_town_and_one_before_the_join_fails()
+    {
+        var silent = JoinOut(TravelLeg.ToDungeon, budgetMs: 1000);
+        var back = silent.Step(2, Welcomed);
+        Assert.Equal((TravelActionKind.BackToTown, ConnectionText.GaveUp(ConnectionText.JoinNoAnswer, 1)), (back.Kind, back.Text));
+
+        var refused = JoinOut(TravelLeg.ToDungeon, budgetMs: 1000);
+        Assert.Equal(TravelActionKind.Fail, Kind(refused, Refused(JoinRefusal.BadToken), 2));
+
+        var before = new Travel(TravelLeg.ToDungeon, 1000);
+        Assert.Equal(TravelActionKind.Connect, Kind(before, Connecting));
+        Assert.Equal(TravelActionKind.Fail, Kind(before, Connecting, 2));
+
+        var toTown = JoinOut(TravelLeg.ToTown, budgetMs: 1000);
+        Assert.Equal(TravelActionKind.Fail, Kind(toTown, Welcomed, 2));
+    }
+
     [Fact]
     public void A_dungeon_that_cant_be_reached_is_named_with_its_address_and_port_in_the_retries_and_the_failure()
     {

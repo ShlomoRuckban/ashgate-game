@@ -6,8 +6,10 @@ using Ashgate.Controls;
 using Ashgate.Login;
 using Ashgate.Online;
 using Ashgate.Online.Chat;
+using Ashgate.Online.Hosting;
 using Ashgate.Online.Parties;
 using Ashgate.Online.Protocol;
+using Ashgate.Online.Sessions;
 using Ashgate.Online.Town;
 using Ashgate.Testing;
 
@@ -125,6 +127,53 @@ public sealed class DungeonProcessHungScenario : DungeonHandoffScenario
 }
 
 /// <summary>
+/// The dungeon dies while Ana's game is on its way in: her join went out, but the dungeon hasn't answered it (the store holds its
+/// read of her) when the scenario kills its process. Her game never gets an answer, and instead of the login screen it goes back
+/// to town on its own (one leg): the town gives her back unsaved once the process is gone, reads her in town, and her chat tells
+/// her why.
+/// </summary>
+public sealed class DungeonKilledMidHopScenario : DungeonHandoffScenario
+{
+    // The game hears the killed dungeon's silence at its join timeout or ENet's own peer timeout (30 s at most), then joins the town.
+    private const double LossSeconds = ClientConfig.DefaultJoinTimeoutMs / 1000.0 + NetSeconds;
+    private int _pid;
+
+    public override string Name => "dungeon_killed_mid_hop";
+
+    // The game follows the handoff only once the store holds the dungeon's read, so the join can't be answered first.
+    protected override bool GameFollows => false;
+
+    public override void Build(ScenarioScript s)
+    {
+        SetUpToHandoff(s);
+        s.At(13, _ => _pid = DungeonFailureBench.Watch(Server!, InstanceId), "note the dungeon's process");
+        WaitRoutine(s, 13, () => "hold_reads", r => r == "ok holding", "the store holds every character read from now on");
+        s.At(14, ctx =>
+            {
+                WorldTravel.FollowHandoffs = true;
+                WorldTravel.ToDungeon(ctx.Tree, Handoff!.Address, Handoff.Port, Handoff.Token);
+            }, "Ana's game follows the handoff")
+            .WaitUntil(14, "her join went out to the dungeon", ctx => NotAtLogin(ctx) && WorldTravel.In(ctx.Tree) is { Leg: TravelLeg.ToDungeon, JoinSent: true }, NetSeconds);
+        WaitRoutine(s, 15, () => "held_calls", r => r.StartsWith("ok ", StringComparison.Ordinal) && r != "ok 0", "the dungeon's read of her waits in the store");
+        s.At(16, ctx =>
+            {
+                if (Connection(ctx).JoinResult is not null) throw new ScenarioSetupError("the dungeon answered the join before the kill");
+            }, "the dungeon hasn't answered the join")
+            .Check(16, "the dungeon process is killed", _ => ScenarioChildren.KillForeign(_pid))
+            .WaitUntil(16, "the town saw it exit", _ => DungeonFailureBench.IndexOf(Server!, $"(instance {InstanceId}) exited with code") >= 0, NetSeconds);
+        WaitRoutine(s, 17, () => "release_reads", r => r == "ok released", "the store answers the held reads");
+        s.WaitUntil(17, "the town gave Ana back unsaved", _ => DungeonFailureBench.IndexOf(Server!, $"character {Hero} is the town's again (not saved by the dungeon") >= 0, NetSeconds)
+            .WaitUntil(18, "Ana's game went back to town on its own, never to the login screen", ctx =>
+                NotAtLogin(ctx) && InTown(ctx) && WorldEntry.InTown && !WorldTravel.Active(ctx.Tree), LossSeconds)
+            .Check(19, "she is Ana in town, and the trip back counted one leg", ctx =>
+                WorldEntry.CharacterId == Hero && Connection(ctx).JoinResult is { Joined: true, CharacterName: "Ana" } && WorldEntry.Legs.Taken == 1)
+            .WaitUntil(19, "her chat tells her why", ctx => ChatBench.Shows(ctx, ChatChannel.System, "", TownDungeons.FailedNotice), NetSeconds);
+        WaitRoutine(s, 20, () => "instances", r => r == "ok 0", "the town holds no instance any more");
+        s.End(21);
+    }
+}
+
+/// <summary>
 /// Ana starts a run alone and presses Leave run as soon as she is in the dungeon, three times in a row, with the default travel
 /// settle time: each trip was the player's own choice (the town's handoff, the dungeon's goodbye), so none counts against the
 /// travels' leg limit. Each start enters the dungeon, each Leave run brings her back to town, and the login screen never comes up.
@@ -144,12 +193,6 @@ public sealed class TravelLegsQuickRunsScenario : EnterWorldScenario
         && !WorldTravel.Active(ctx.Tree);
 
     private static bool BackInTown(ScenarioContext ctx) => InTown(ctx) && WorldEntry.InTown && !WorldTravel.Active(ctx.Tree);
-
-    // The login screen coming back at any point means a trip was refused (the leg limit's text) or failed.
-    private static bool NotAtLogin(ScenarioContext ctx) => CurrentScreen(ctx) is not { } screen ? true
-        : throw new ScenarioFailure($"the login screen came back: '{screen.LoginMessage.Text}' '{screen.ServersMessage.Text}' '{screen.SelectMessage.Text}'"
-            + (screen.SelectMessage.Text.Contains(WorldTravel.LegsText, StringComparison.Ordinal) || screen.LoginMessage.Text.Contains(WorldTravel.LegsText, StringComparison.Ordinal)
-                ? " (the leg limit)" : ""));
 
     // One port a run, so a start never waits on the last run's process to exit.
     private static int FreeUdpRange(int count)

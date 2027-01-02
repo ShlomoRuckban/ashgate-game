@@ -52,7 +52,7 @@ public sealed record StoreInjection(StoreInjectionKind Kind, BackendFailure Fail
 /// <see cref="BackendFailure.Rejected"/> (422): an advanced class with a stored level below 10, and a level below 10 with
 /// a stored advanced class. Every write stores a new version (wrapping, as the backend's does). Tests can inject a failure
 /// per call (<see cref="Inject"/>), write as another server would (<see cref="ForeignWrite"/>), delete a character, and
-/// hold writes until released (<see cref="HoldWrites"/>). <see cref="Log"/> lists the calls in order (the last
+/// hold writes or reads until released (<see cref="HoldWrites"/>, <see cref="HoldReads"/>). <see cref="Log"/> lists the calls in order (the last
 /// <see cref="LogLimit"/>). Safe to call from several tasks at once.
 /// </summary>
 public sealed class MemoryCharacterStore : ICharacterStore
@@ -77,6 +77,7 @@ public sealed class MemoryCharacterStore : ICharacterStore
     private readonly Dictionary<Guid, int> _maxInFlight = [];
     private long _nextItemId = 1;
     private bool _holding;
+    private bool _holdingReads;
 
     private sealed class Entry(CharacterResponse character, SkillStateResponse skills, ItemStateResponse items)
     {
@@ -107,7 +108,7 @@ public sealed class MemoryCharacterStore : ICharacterStore
         get { lock (_lock) return [.. _log]; }
     }
 
-    /// <summary>The writes waiting for <see cref="ReleaseHeld"/>.</summary>
+    /// <summary>The writes and reads waiting for <see cref="ReleaseHeld"/>.</summary>
     public int HeldCount
     {
         get { lock (_lock) return _held.Count; }
@@ -205,13 +206,20 @@ public sealed class MemoryCharacterStore : ICharacterStore
         lock (_lock) _holding = true;
     }
 
-    /// <summary>Stops holding and answers the held writes, oldest first.</summary>
+    /// <summary>Holds every later character read until <see cref="ReleaseHeld"/>; a held read is answered with what is stored when released.</summary>
+    public void HoldReads()
+    {
+        lock (_lock) _holdingReads = true;
+    }
+
+    /// <summary>Stops holding and answers the held writes and reads, oldest first.</summary>
     public void ReleaseHeld()
     {
         TaskCompletionSource[] held;
         lock (_lock)
         {
             _holding = false;
+            _holdingReads = false;
             held = [.. _held];
             _held.Clear();
         }
@@ -292,6 +300,24 @@ public sealed class MemoryCharacterStore : ICharacterStore
     }
 
     private Task<BackendResult<T>> Read<T>(StoreCall call, Guid id, Func<Entry, T> part) where T : class
+    {
+        TaskCompletionSource gate;
+        lock (_lock)
+        {
+            if (!_holdingReads) return ReadNow(call, id, part);
+            gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            _held.Add(gate);
+        }
+        return HeldRead(gate, call, id, part);
+    }
+
+    private async Task<BackendResult<T>> HeldRead<T>(TaskCompletionSource gate, StoreCall call, Guid id, Func<Entry, T> part) where T : class
+    {
+        await gate.Task.ConfigureAwait(false);
+        return await ReadNow(call, id, part).ConfigureAwait(false);
+    }
+
+    private Task<BackendResult<T>> ReadNow<T>(StoreCall call, Guid id, Func<Entry, T> part) where T : class
     {
         lock (_lock)
         {

@@ -46,6 +46,11 @@ public partial class WorldTravel : CanvasLayer
 
     public TravelLeg Leg => _travel.Leg;
 
+#if DEBUG
+    /// <summary>Test only: the leg's current attempt sent its join.</summary>
+    public bool JoinSent => _travel.JoinSent;
+#endif
+
     /// <summary>The travel under way, or null.</summary>
     public static WorldTravel? In(SceneTree tree) => tree.Root.GetNodeOrNull<WorldTravel>(NodeName);
 
@@ -166,7 +171,7 @@ public partial class WorldTravel : CanvasLayer
                 Enter(tree, connection);
                 return;
             case TravelActionKind.BackToTown:
-                GD.Print($"{Tag} the dungeon gave the character back ({action.Text}); returning to town");
+                GD.Print($"{Tag} the dungeon gave the character back or was lost on the way in ({action.Text}); returning to town");
                 if (WorldEntry.Server is not { } server)
                 {
                     Finish(tree, action.Text);

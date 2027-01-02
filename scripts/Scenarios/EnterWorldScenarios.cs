@@ -37,13 +37,13 @@ public abstract class EnterWorldScenario : TownJoinScenario
     /// (<paramref name="listedId"/>, or the seeded id) after <paramref name="listedFirst"/> (a character only the fake lists),
     /// points Enter world at the server, logs in and waits for the select view. <paramref name="skills"/> and
     /// <paramref name="bar"/>, <paramref name="extra"/> and <paramref name="chests"/> are stored as <see cref="TownJoinScenario.Seed"/> takes them;
-    /// <paramref name="config"/> is the town's configuration file.
+    /// <paramref name="config"/> is the town's configuration file, and <paramref name="port"/> its game port (null picks a free one).
     /// </summary>
     protected void SetUpAndLogIn(ScenarioScript s, string account, string name, int level, int items, Func<Guid>? listedId = null,
         string? serverToken = null, string? listedFirst = null, string skills = "-", string bar = "-", string extra = "-", string chests = "-",
-        string config = MemoryConfig)
+        string config = MemoryConfig, int? port = null)
     {
-        StartTown(s, 0, config);
+        StartTown(s, 0, config, port);
         Seed(s, 1, account, serverToken ?? FakeAccountService.TokenOf(account), name, level, items, id => Hero = id, skills, bar, extra, chests);
         s.At(2, ctx =>
             {

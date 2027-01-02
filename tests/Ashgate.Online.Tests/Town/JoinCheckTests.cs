@@ -178,7 +178,7 @@ public class JoinCheckTests
         Assert.Equal(0, check.Checks);
 
         check.ReleaseHeld();
-        Assert.Equal(ann, (await held.WaitAsync(TimeSpan.FromSeconds(5))).Account);
+        Assert.Equal(ann, (await held.WaitAsync(TimeSpan.FromMilliseconds(TestWaits.DeadlineMs))).Account);
         Assert.True(check.CheckAsync("token_ann", Mine, CancellationToken.None).IsCompletedSuccessfully);
         Assert.Equal(2, check.Checks);
     }

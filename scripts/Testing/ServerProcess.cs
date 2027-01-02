@@ -239,6 +239,32 @@ public abstract class ChildProcess
         using var probe = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
         return ((IPEndPoint)probe.Client.LocalEndPoint!).Port;
     }
+
+    /// <summary>
+    /// <paramref name="count"/> distinct free ports, none for which <paramref name="exclude"/> holds. Separate
+    /// <see cref="FreeUdpPort"/> calls can return one port twice (seen on CI), so every probe stays open until all are picked.
+    /// </summary>
+    public static int[] FreeUdpPorts(int count, Func<int, bool>? exclude = null)
+    {
+        var probes = new List<UdpClient>();
+        var ports = new List<int>();
+        try
+        {
+            while (ports.Count < count)
+            {
+                if (probes.Count >= count + 100) throw new ScenarioSetupError($"no {count} free UDP ports outside the excluded ones");
+                var probe = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+                probes.Add(probe);
+                var port = ((IPEndPoint)probe.Client.LocalEndPoint!).Port;
+                if (exclude?.Invoke(port) != true) ports.Add(port);
+            }
+            return ports.ToArray();
+        }
+        finally
+        {
+            foreach (var probe in probes) probe.Dispose();
+        }
+    }
 }
 
 /// <summary>A town server child on a free localhost port, with its own configuration file.</summary>

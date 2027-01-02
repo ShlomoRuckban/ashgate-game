@@ -68,22 +68,36 @@ public sealed record ThrowerLeave(IReadOnlyList<ThrowRelease> Deleted, IReadOnly
 
 /// <summary>
 /// Thrown items in a dungeon (SR, 2027-01-02, #411): a thrown item leaves the thrower's bag at once, so its slot is free, and
-/// lies on the floor in no record; a part of a stack gets a new id and needs no free slot. Whoever picks it up owns it, the
-/// thrower included. An item another player took is carried in the thrower's writes (<see cref="AddHeld"/>) until the taker's
-/// write holding it settled (<see cref="TakerWriteAsked"/>, then <see cref="Update"/>), so it is never missing from both
-/// records. When the thrower leaves the dungeon, its untaken items are deleted with their floor drops; after a dungeon
-/// crash they are gone too, since no write held them. Cost: one pass over this floor's thrown items per <see cref="Update"/>
+/// lies on the floor; a part of a stack gets a new id and needs no free slot (settled in M8.6h3). Whoever picks it up owns it;
+/// the thrower may pick it back up too (working call, #52 M8.6h3 q1). An item another player took is carried in the thrower's
+/// writes (<see cref="AddHeld"/>) until the taker's write holding it settled (<see cref="TakerWriteAsked"/>, then
+/// <see cref="Update"/>), so it is never missing from both records. The thrower is saved at once after a throw and after a
+/// take (<see cref="ThrowersWaiting"/>), so its stored record drops an untaken item and gains a taken one within one write's
+/// round trip. When the thrower leaves the dungeon, its untaken items are deleted with their floor drops; after a dungeon
+/// crash they are gone too, once that write landed. Cost: one pass over this floor's thrown items per <see cref="Update"/>
 /// and per thrower write (at most the throw cap per player and room; estimate, unmeasured).
 /// </summary>
 public sealed class ThrownItems
 {
     private readonly List<Entry> _items = [];
     private readonly Dictionary<long, long> _leavingSince = [];
+    private readonly HashSet<long> _throwersToSave = [];
+    private readonly Action<string>? _log;
 
-    public ThrownItems(GroundLoot floor)
+    public ThrownItems(GroundLoot floor, Action<string>? log = null)
     {
         Floor = floor ?? throw new ArgumentNullException(nameof(floor));
+        _log = log;
     }
+
+    /// <summary>
+    /// The throwers whose stored record must change now: after a throw (the untaken item leaves it), a take (the taken item
+    /// joins it) or a taker's writes stopping. Save each at once, skipping the debounce, then call <see cref="ThrowerWriteAsked"/>.
+    /// </summary>
+    public IReadOnlyList<long> ThrowersWaiting => [.. _throwersToSave];
+
+    /// <summary>The thrower's state now went into a write (queued with <see cref="CharacterSaves.Save"/>).</summary>
+    public void ThrowerWriteAsked(long throwerId) => _throwersToSave.Remove(throwerId);
 
     public GroundLoot Floor { get; }
 
@@ -123,19 +137,22 @@ public sealed class ThrownItems
         var laid = Floor.DropFromInventory(thrower.PlayerId, bag, slot, count, feet, room, tick, out drop);
         if (laid != ItemRefusal.None) return RefusalMap.From(laid);
         _items.Add(new Entry(drop!.Id, thrower.PlayerId, drop.Item));
+        _throwersToSave.Add(thrower.PlayerId);
         return RequestRefusal.None;
     }
 
     /// <summary>
     /// Records that <paramref name="takerId"/> took thrown drop <paramref name="dropId"/> whole (the pick-up rules never take a
     /// thrown drop in part). Taken by its thrower, the item is simply back in the thrower's bag and forgotten here; taken by
-    /// another player, the thrower's writes carry it until the taker's write holding it settled.
+    /// another player, the thrower's writes carry it until the taker's write holding it settled. Either way the thrower is
+    /// named in <see cref="ThrowersWaiting"/>, since its stored record lacks the item since the throw.
     /// </summary>
     /// <exception cref="InvalidOperationException">The drop isn't a thrown item on the floor, or it was taken only in part.</exception>
     public void Taken(long dropId, long takerId)
     {
         if (Find(dropId) is not { Stage: ThrowStage.OnFloor } entry) throw new InvalidOperationException($"drop {dropId} is no thrown item on the floor");
         if (Floor.Drops.Any(d => d.Id == dropId)) throw new InvalidOperationException($"thrown drop {dropId} was taken only in part");
+        _throwersToSave.Add(entry.ThrowerId);
         if (entry.ThrowerId == takerId)
         {
             _items.Remove(entry);
@@ -159,7 +176,7 @@ public sealed class ThrownItems
 
     /// <summary>
     /// The takers with a taken item whose write hasn't been asked for yet. Save each at once, skipping the debounce: until
-    /// that write lands, the item is safe only in the thrower's writes.
+    /// that write lands, the item is safe only in the thrower's writes (working call, #52 M8.6h3 q2).
     /// </summary>
     public IReadOnlyList<long> TakersWaiting => [.. _items.Where(e => e.Stage == ThrowStage.Taken).Select(e => e.TakerId!.Value).Distinct()];
 
@@ -187,7 +204,11 @@ public sealed class ThrownItems
         {
             if (!ids.Add(item.Id)) continue;
             while (next < BackendLimits.InventorySlots && taken.Contains(next)) next++;
-            if (next >= BackendLimits.InventorySlots) break;
+            if (next >= BackendLimits.InventorySlots)
+            {
+                _log?.Invoke($"player {playerId}: no stored inventory slot left below {BackendLimits.InventorySlots}; thrown items held for a taker from item {item.Id} on aren't in this write");
+                break;
+            }
             inventory.Add(new StoredSlot(next++, item));
         }
         inventory.Sort((x, y) => x.Slot.CompareTo(y.Slot));
@@ -196,7 +217,8 @@ public sealed class ThrownItems
 
     /// <summary>
     /// Releases every item whose taker's asked-for write settled (<see cref="ReleaseKind.Removed"/>). A taker whose writes
-    /// stopped leaves the item in the thrower's writes until the thrower leaves. Leaving throwers are left to <see cref="Leave"/>.
+    /// stopped leaves the item in the thrower's writes until the thrower leaves, and names the thrower once in
+    /// <see cref="ThrowersWaiting"/>. Leaving throwers are left to <see cref="Leave"/>.
     /// </summary>
     public IReadOnlyList<ThrowRelease> Update(Func<long, WriteState> takerWrite)
     {
@@ -204,8 +226,14 @@ public sealed class ThrownItems
         var released = new List<ThrowRelease>();
         foreach (var entry in _items.ToList())
         {
-            if (entry.Stage != ThrowStage.WriteAsked || IsLeaving(entry.ThrowerId)) continue;
-            if (takerWrite(entry.TakerId!.Value) == WriteState.Settled) released.Add(Release(entry, ReleaseKind.Removed));
+            if (entry.Stage is not (ThrowStage.Taken or ThrowStage.WriteAsked) || IsLeaving(entry.ThrowerId)) continue;
+            var write = takerWrite(entry.TakerId!.Value);
+            if (write == WriteState.Stopped && !entry.StopNoted)
+            {
+                entry.StopNoted = true;
+                _throwersToSave.Add(entry.ThrowerId);
+            }
+            if (entry.Stage == ThrowStage.WriteAsked && write == WriteState.Settled) released.Add(Release(entry, ReleaseKind.Removed));
         }
         return released;
     }
@@ -269,6 +297,7 @@ public sealed class ThrownItems
             throw new InvalidOperationException($"player {throwerId} still has a taken item waiting for its taker's write");
         _items.RemoveAll(e => e.ThrowerId == throwerId && e.Stage == ThrowStage.Kept);
         _leavingSince.Remove(throwerId);
+        _throwersToSave.Remove(throwerId);
     }
 
     /// <summary>The dungeon's save queue as a <see cref="WriteState"/>; a character no longer held was let go after its last write settled.</summary>
@@ -294,6 +323,7 @@ public sealed class ThrownItems
         public ItemInstance Item { get; } = item;
         public ThrowStage Stage { get; set; }
         public long? TakerId { get; set; }
+        public bool StopNoted { get; set; }
         public ThrownItem View => new(DropId, ThrowerId, Item.Id, Stage, TakerId);
     }
 }

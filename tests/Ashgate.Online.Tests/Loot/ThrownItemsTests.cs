@@ -1,4 +1,5 @@
 using System.Numerics;
+using Ashgate.BackendClient;
 using Ashgate.Combat.Items;
 using Ashgate.Combat.Loot;
 using Ashgate.Online.Loot;
@@ -308,7 +309,63 @@ public class ThrownItemsTests
         Assert.False(saves.CanGiveAway(Guid.NewGuid()));
     }
 
-    /// <summary>A dungeon floor over <see cref="TradeWorld"/>'s saves and in-memory store, with the thrower's writes carrying held items.</summary>
+    [Fact]
+    public void The_thrower_is_named_for_a_save_at_once_after_a_throw_a_take_and_its_takers_writes_stopping()
+    {
+        var w = new LootWorld();
+        var helm = w.Give(A, RequestWorld.Helm);
+        var cap = w.Give(A, RequestWorld.Cap);
+        w.Throw(A, helm);
+        Assert.Equal([A], w.Thrown.ThrowersWaiting);
+        w.Thrown.ThrowerWriteAsked(A);
+        Assert.Empty(w.Thrown.ThrowersWaiting);
+
+        w.Settle(10, Press(B, 0));
+        Assert.Equal([A], w.Thrown.ThrowersWaiting);
+        w.Thrown.ThrowerWriteAsked(A);
+        w.Thrown.TakerWriteAsked(B);
+        Assert.Empty(w.Thrown.Update(Writes((B, WriteState.Pending))));
+        Assert.Empty(w.Thrown.ThrowersWaiting);
+
+        Assert.Empty(w.Thrown.Update(Writes((B, WriteState.Stopped))));
+        Assert.Equal([A], w.Thrown.ThrowersWaiting);
+        w.Thrown.ThrowerWriteAsked(A);
+        Assert.Empty(w.Thrown.Update(Writes((B, WriteState.Stopped))));
+        Assert.Empty(w.Thrown.ThrowersWaiting);
+
+        // The thrower's own pick-up: its stored record lacks the item since the throw.
+        w.Throw(A, cap);
+        w.Thrown.ThrowerWriteAsked(A);
+        w.Settle(Late + 1, Press(A, 0, view: Late + 1));
+        Assert.Equal([A], w.Thrown.ThrowersWaiting);
+    }
+
+    [Fact]
+    public void Held_items_past_the_last_stored_slot_are_left_out_with_one_log_line()
+    {
+        var lines = new List<string>();
+        var w = new LootWorld();
+        var thrown = new ThrownItems(w.Floor, lines.Add);
+        var helm = w.Give(A, RequestWorld.Helm);
+        Assert.Equal(RequestRefusal.None, thrown.Throw(w[A], 0, 1, Vector3.Zero, Room, 1, out var drop));
+        Assert.Equal(PickupVerdict.Took, Assert.Single(PickupSettle.Settle(w.Floor, new SettledClaims(10, [Press(B, 0)]), w.Find, w.Session, thrown)).Verdict);
+        Assert.Equal(ThrowStage.Taken, thrown.Of(drop!.Id)!.Stage);
+        var full = w.Session.Save(A) with
+        {
+            Inventory = [.. Enumerable.Range(0, BackendLimits.InventorySlots).Select(i => new StoredSlot(i, new ItemInstance(10_000 + i, RequestWorld.Ore.Id, RequestWorld.Ore.Rarity)))],
+        };
+
+        var stored = thrown.AddHeld(A, full);
+
+        Assert.DoesNotContain(stored.Inventory, s => s.Item.Id == helm.Id);
+        Assert.Contains($"item {helm.Id}", Assert.Single(lines));
+    }
+
+    /// <summary>
+    /// A dungeon floor over <see cref="TradeWorld"/>'s saves and in-memory store, with the thrower's writes carrying held items.
+    /// <see cref="Pump"/> saves whoever <see cref="ThrownItems"/> names, as the dungeon will (M8.6h2), so no test saves by hand
+    /// outside a leave.
+    /// </summary>
     private sealed class StoredFloor
     {
         public StoredFloor()
@@ -330,17 +387,34 @@ public class ThrownItemsTests
 
         public ServerPlayer? Find(long id) => id == A ? Thrower.Player : id == B ? Taker.Player : null;
 
-        public WriteState Write(long id) => ThrownItems.WriteStateOf(World.Saves, id == A ? Thrower.CharacterId : Taker.CharacterId);
+        private Trader Of(long id) => id == A ? Thrower : Taker;
+
+        public WriteState Write(long id) => ThrownItems.WriteStateOf(World.Saves, Of(id).CharacterId);
 
         public void Throw() => Assert.Equal(RequestRefusal.None, Thrown.Throw(Thrower.Player, 0, 1, Vector3.Zero, Room, World.Tick, out _));
 
         public void Take() =>
             Assert.Equal(PickupVerdict.Took, Assert.Single(PickupSettle.Settle(Floor, new SettledClaims(10, [Press(B, 0)]), Find, World.Session, Thrown)).Verdict);
 
-        public void SaveAndRun(Trader side)
+        /// <summary>One dungeon tick: the saves the thrown items name go out, the store answers, and released items are saved off (debounce left out).</summary>
+        public void Pump(int ticks = 1)
         {
-            Assert.True(World.Saves.Save(side.CharacterId));
-            World.Run(5);
+            for (var i = 0; i < ticks; i++)
+            {
+                foreach (var taker in Thrown.TakersWaiting)
+                {
+                    World.Saves.Save(Of(taker).CharacterId);
+                    Thrown.TakerWriteAsked(taker);
+                }
+                foreach (var thrower in Thrown.ThrowersWaiting)
+                {
+                    World.Saves.Save(Of(thrower).CharacterId);
+                    Thrown.ThrowerWriteAsked(thrower);
+                }
+                World.Run();
+                foreach (var released in Thrown.Update(Write))
+                    if (released.Kind == ReleaseKind.Removed) World.Saves.Save(Of(released.ThrowerId).CharacterId);
+            }
         }
 
         public bool InThrowers => World.StoredIds(Thrower).Contains(10);
@@ -351,14 +425,16 @@ public class ThrownItemsTests
     public void An_untaken_thrown_item_is_in_no_record_after_its_thrower_leaves_and_its_floor_drop_is_gone()
     {
         var f = new StoredFloor();
+        Assert.True(f.InThrowers, "setup: the thrower's stored record holds the sword");
         f.Throw();
-        f.SaveAndRun(f.Thrower);
+        f.Pump(5);
         // What a dungeon crash now leaves behind: the stored thrower doesn't hold the item on the floor.
         Assert.False(f.InThrowers);
 
         var leave = f.Thrown.BeginLeave(A, f.World.Tick);
         Assert.True(f.Thrown.Leave(A, f.World.Tick, Limit, f.Write, out _));
-        f.SaveAndRun(f.Thrower);
+        Assert.True(f.World.Saves.Save(f.Thrower.CharacterId));
+        f.Pump(5);
         f.Thrown.Forget(A);
 
         Assert.Equal(ReleaseKind.Deleted, Assert.Single(leave.Deleted).Kind);
@@ -373,28 +449,43 @@ public class ThrownItemsTests
     {
         var f = new StoredFloor();
         f.Throw();
-        f.SaveAndRun(f.Thrower);
+        f.Pump(5);
         Assert.False(f.InThrowers);
 
         f.Take();
-        // The thrower's next write carries the item until the taker's write holding it settled.
-        f.SaveAndRun(f.Thrower);
-        Assert.True(f.InThrowers);
-        Assert.False(f.InTakers);
-        Assert.Equal([B], f.Thrown.TakersWaiting);
-        Assert.True(f.World.Saves.Save(f.Taker.CharacterId));
-        f.Thrown.TakerWriteAsked(B);
-        Assert.True(f.InThrowers || f.InTakers);
-        f.World.Run(5);
-        Assert.True(f.InTakers);
+        // From the first tick's writes on (the window before them is the open question on #52), some record holds it.
+        for (var i = 0; i < 10; i++)
+        {
+            f.Pump();
+            Assert.True(f.InThrowers || f.InTakers, $"tick {i}: the item is in no record");
+        }
 
-        var released = Assert.Single(f.Thrown.Update(f.Write));
-        Assert.Equal(ReleaseKind.Removed, released.Kind);
-        Assert.True(f.InThrowers, "the thrower's stored record holds it until the caller saves the thrower");
-        f.SaveAndRun(f.Thrower);
-
+        Assert.Empty(f.Thrown.Items);
         Assert.False(f.InThrowers);
         Assert.True(f.InTakers);
+    }
+
+    [Fact]
+    public void A_thrown_item_is_in_the_throwers_record_while_the_takers_write_waits_to_be_resent()
+    {
+        var f = new StoredFloor();
+        f.Throw();
+        f.Pump(5);
+        Assert.False(f.InThrowers);
+        // The taker's next item write gets no answer, so it waits the resend delay (60 ticks) and goes again.
+        f.World.Memory.Inject(f.Taker.CharacterId, StoreCall.SetItems, StoreInjection.Fail(BackendFailure.Unreachable));
+
+        f.Take();
+        f.Pump(5);
+
+        Assert.Equal(WriteState.Pending, f.Write(B));
+        Assert.False(f.InTakers);
+        Assert.True(f.InThrowers);
+
+        f.Pump(120);
+        Assert.Empty(f.Thrown.Items);
+        Assert.True(f.InTakers);
+        Assert.False(f.InThrowers);
     }
 
     [Fact]
@@ -402,22 +493,23 @@ public class ThrownItemsTests
     {
         var f = new StoredFloor();
         f.Throw();
-        f.SaveAndRun(f.Thrower);
-        f.Take();
+        f.Pump(5);
+        Assert.False(f.InThrowers);
         // Another writer: the taker's next write meets a 409 and its saves stop for good.
         f.World.Memory.ForeignWrite(f.Taker.CharacterId);
-        f.SaveAndRun(f.Taker);
-        f.Thrown.TakerWriteAsked(B);
+
+        f.Take();
+        f.Pump(5);
+
         Assert.Equal(WriteState.Stopped, f.Write(B));
         Assert.False(f.InTakers);
-        Assert.Empty(f.Thrown.Update(f.Write));
-        f.SaveAndRun(f.Thrower);
         Assert.True(f.InThrowers);
 
         f.Thrown.BeginLeave(A, f.World.Tick);
         Assert.True(f.Thrown.Leave(A, f.World.Tick, Limit, f.Write, out var released));
         Assert.Equal(ReleaseKind.KeptBoth, Assert.Single(released).Kind);
-        f.SaveAndRun(f.Thrower);
+        Assert.True(f.World.Saves.Save(f.Thrower.CharacterId));
+        f.Pump(5);
         f.Thrown.Forget(A);
 
         Assert.True(f.InThrowers);

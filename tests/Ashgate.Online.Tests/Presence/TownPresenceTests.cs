@@ -573,6 +573,29 @@ public class SnapshotTimelineTests
     }
 
     [Fact]
+    public void Below_its_floor_the_render_tick_jumps_to_its_aim_after_a_client_hitch_instead_of_easing_back()
+    {
+        // The floor a dungeon client gives: the newest snapshot plus a 6-tick round trip, less the view-lag cap of 17, plus 1.
+        foreach (var floored in new[] { false, true })
+        {
+            var timeline = new SnapshotTimeline(6);
+            timeline.Arrive(300);
+            for (var tick = 301; tick <= 330; tick++)
+            {
+                timeline.Advance(floored ? timeline.NewestTick + 6 - 17 + 1 : null);
+                if (tick % 3 == 0) timeline.Arrive(tick);
+                // At the server's pace the floor never moves it.
+                Assert.Equal(tick - 6, timeline.RenderTick);
+            }
+            // The client's frame stalls for 8 ticks, then reads the snapshots that came meanwhile.
+            timeline.Arrive(339);
+            timeline.Advance(floored ? 339 + 6 - 17 + 1 : null);
+            if (floored) Assert.Equal(334, timeline.RenderTick);
+            else Assert.InRange(timeline.RenderTick, 325, 326);
+        }
+    }
+
+    [Fact]
     public void A_dungeon_scenes_new_timeline_starts_the_delay_behind_its_first_snapshot_where_the_towns_would_hold_it()
     {
         // The town's ticks ran far ahead of a dungeon process started later; each scene builds its own timeline.

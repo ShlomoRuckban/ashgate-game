@@ -287,6 +287,10 @@ public sealed class DungeonMotion
         /// <summary>The smoothed server ticks from a current report's own tick to its arrival (its one-way delay), or null before the first.</summary>
         public double? OneWay { get; set; }
 
+        /// <summary>The server tick of the last <see cref="OneWay"/> sample, and <see cref="OneWay"/> before that tick's samples.</summary>
+        public long? OneWayTick { get; set; }
+        public double? OneWayBefore { get; set; }
+
         /// <summary>The send tick of the forced state the next accepted report acknowledges (it is judged from then); null otherwise.</summary>
         public long? JudgeFromServerTick { get; set; }
 
@@ -1041,8 +1045,11 @@ public sealed class DungeonMotion
                 p.LastStallRecovery = serverTick - stallEnd;
                 p.StallEndTick = null;
             }
+            // Reports arriving together (a stall's held burst) give one sample, the newest's: the older ones' ages are the stall, not the delay.
+            if (p.OneWayTick != serverTick) p.OneWayBefore = p.OneWay;
+            p.OneWayTick = serverTick;
             var oneWay = (double)(serverTick - report.OwnTick);
-            p.OneWay = p.OneWay is { } smoothed ? smoothed + _tuning.ClockSmoothing * (oneWay - smoothed) : oneWay;
+            p.OneWay = p.OneWayBefore is { } smoothed ? smoothed + _tuning.ClockSmoothing * (oneWay - smoothed) : oneWay;
         }
         var dodging = report.Motor == MotorKind.Dodge && !act.DodgeRefused ? act.DodgeStart : null;
         // In a reaction the player neither dodges nor guards.

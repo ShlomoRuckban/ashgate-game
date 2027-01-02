@@ -143,6 +143,9 @@ public class DungeonMovementSweepScenario : DungeonDropScenario
     /// <summary>The one-way delay on Ana's connection (0 for none).</summary>
     protected virtual int DelayMs => 0;
 
+    /// <summary>A long frame of Ana's game while she sprints, inside the measured window (0 for none).</summary>
+    protected virtual int LongFrameMs => 0;
+
     protected override void BeforeEnter(ScenarioScript s, int frame)
     {
         if (DelayMs > 0) s.At(frame, ctx => Connection(ctx).Conditions = new NetworkConditions(DelayMs, 0, 0, 1), $"{DelayMs} ms one way on Ana's connection");
@@ -187,6 +190,7 @@ public class DungeonMovementSweepScenario : DungeonDropScenario
             .Press(TurnAt, InputActions.MoveBack)
             .Release(TurnAt + 45, InputActions.MoveBack)
             .Tap(LungeAt, InputActions.Skill(1));
+        if (LongFrameMs > 0) s.At(HolsterAt + 25, ctx => LongFrame.Hold(LongFrameMs, Connection(ctx), _bo.Connection), $"Ana's game takes one {LongFrameMs} ms frame");
         for (var f = 18; f <= Last; f++)
             s.At(f, _ =>
             {
@@ -652,6 +656,24 @@ public sealed class DungeonMovementSweepDelayScenario : DungeonMovementSweepScen
     public override string Name => "dungeon_movement_sweep_delay";
 
     protected override int DelayMs => 50;
+}
+
+/// <summary>The sweep with one 130 ms frame of Ana's game while she sprints (a shader compile, a GC): still 0 clamps.</summary>
+public sealed class DungeonMovementSweepLongFrameScenario : DungeonMovementSweepScenario
+{
+    public override string Name => "dungeon_movement_sweep_long_frame";
+
+    protected override int LongFrameMs => 130;
+}
+
+/// <summary>The sweep at 50 ms one way on Ana's connection with one 130 ms frame of her game while she sprints: still 0 clamps.</summary>
+public sealed class DungeonMovementSweepDelayLongFrameScenario : DungeonMovementSweepScenario
+{
+    public override string Name => "dungeon_movement_sweep_delay_long_frame";
+
+    protected override int DelayMs => 50;
+
+    protected override int LongFrameMs => 130;
 }
 
 // The shield charge from the dungeon scene's first frame (dodge held, forward held until 35 frames in). The scene's load runs

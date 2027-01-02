@@ -27,6 +27,9 @@ public sealed class ReportBuilder
 
     public ServerTickEstimate Clock { get; }
 
+    /// <summary>The ticks an honest own tick may be off the server's (<see cref="MotionTuning.OwnTickToleranceTicks"/>).</summary>
+    public int OwnTickTolerance => _tuning.OwnTickToleranceTicks;
+
     /// <summary>
     /// A pong came back (<see cref="ServerTickEstimate.Pong"/>). The welcome's tick alone can be far behind after a scene load's
     /// hitch, and a pong that comes while the client's ticks still catch up on that hitch overstates the server's lead, which the
@@ -42,6 +45,7 @@ public sealed class ReportBuilder
         var roundTrip = localTick - pingSentLocalTick;
         if (roundTrip < 0 || replyTick < 0) return;
         Pongs++;
+        if (_resyncPing == pingSentLocalTick) _resyncPing = null;
         if (Synced) return;
         _firstPong ??= localTick;
         var sample = new SyncSample(pingSentLocalTick, replyTick, localTick);
@@ -153,6 +157,41 @@ public sealed class ReportBuilder
         var interval = Synced ? _tuning.PingIntervalTicks : _tuning.SyncPingIntervalTicks;
         if (_lastPing is { } last && localTick - last < interval) return false;
         _lastPing = localTick;
+        return true;
+    }
+
+    /// <summary>
+    /// The oldest render tick whose reports the server takes unclamped, with a tick to spare, given the newest snapshot's server tick:
+    /// a report reaches the server about a round trip after that snapshot left it, and a view tick older than the view-lag cap then
+    /// is clamped. Null before the reports start or the first snapshot.
+    /// </summary>
+    public double? ViewFloor(long? newestSnapshotTick) =>
+        Started && newestSnapshotTick is { } newest ? newest + Math.Ceiling(Clock.RoundTripTicks) - _tuning.ViewLagCapTicks + 1 : null;
+
+    private long? _resyncPing;
+
+    /// <summary>Resync pings sent so far (<see cref="ResyncDue"/>).</summary>
+    public int Resyncs { get; private set; }
+
+    /// <summary>
+    /// Whether a resync goes on local tick <paramref name="localTick"/>: once reports started, on a tick that came at a steady pace
+    /// (<paramref name="steady"/>: no more than <see cref="MotionTuning.OwnTickToleranceTicks"/> missed ticks can still be caught up
+    /// back to back after it), when the last report's own tick is further than that tolerance behind <paramref name="newestSnapshotTick"/>
+    /// (the server tick of the newest snapshot), which an honest own tick never is: the client lost local ticks (a frame stall past the
+    /// engine's catch-up, a client that can't keep real time). The estimate then catches up at once to the snapshot's tick plus half
+    /// the round trip (the server sent it at least a one-way delay ago, so this never overshoots), the own tick follows on its next step
+    /// outside a timed action, and a ping goes (true) so the next pong corrects the rest. One at a time: none until its pong, or
+    /// <see cref="MotionTuning.PingIntervalTicks"/> when it is lost. It counts as the regular ping too.
+    /// </summary>
+    public bool ResyncDue(long localTick, long? newestSnapshotTick, bool steady)
+    {
+        if (!steady || !Started || _lastOwn is not { } own || newestSnapshotTick is not { } newest) return false;
+        if (_resyncPing is { } sent && localTick - sent < _tuning.PingIntervalTicks) return false;
+        if (own >= newest - _tuning.OwnTickToleranceTicks) return false;
+        Clock.CatchUpTo(newest + Math.Floor(Clock.RoundTripTicks / 2), localTick);
+        _resyncPing = localTick;
+        _lastPing = localTick;
+        Resyncs++;
         return true;
     }
 

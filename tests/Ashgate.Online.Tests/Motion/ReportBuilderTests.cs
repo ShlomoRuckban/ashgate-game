@@ -109,6 +109,91 @@ public class ReportBuilderTests
         Assert.False(b.PingDue(50 + tuning.PingIntervalTicks - 1));
         Assert.True(b.PingDue(50 + tuning.PingIntervalTicks));
     }
+
+    // Synced on an exact estimate (server tick = local + 1000), with a first report on local tick 40.
+    private static ReportBuilder Reporting(MotionTuning tuning)
+    {
+        var b = new ReportBuilder(tuning, 0);
+        b.Clock.Welcome(1000, 0);
+        b.Pong(9, 1010, 11);
+        b.Pong(9 + tuning.SyncSpanTicks, 1010 + tuning.SyncSpanTicks, 11 + tuning.SyncSpanTicks);
+        Assert.True(b.Synced);
+        Assert.Equal(1040, Next(b, 40).OwnTick);
+        return b;
+    }
+
+    [Fact]
+    public void A_client_that_lost_30_local_ticks_pings_at_once_and_its_own_tick_catches_up_on_that_pong()
+    {
+        var tuning = new MotionTuning();
+        var b = Reporting(tuning);
+        // An honest own tick is never behind the newest snapshot by more than the tolerance: no resync.
+        Assert.False(b.ResyncDue(41, 1040 + tuning.OwnTickToleranceTicks, steady: true));
+        // The client's frame stalled and 30 local ticks were lost: local 41 is server tick 1071, and a snapshot of 1069 came.
+        Assert.Equal(1041, Next(b, 41).OwnTick);
+        Assert.True(b.ResyncDue(41, 1069, steady: true));
+        Assert.Equal(1, b.Resyncs);
+        // At once at least the snapshot's tick plus half the round trip of 2: the server sent it a one-way delay ago.
+        Assert.Equal(1071, Next(b, 42).OwnTick);
+        // One at a time: none while its pong is out.
+        Assert.False(b.ResyncDue(42, 1070, steady: true));
+        Assert.False(b.PingDue(42));
+        // The pong, answered on 1073, is back on local 43 (round trip 2): it eases the last ticks in.
+        b.Pong(41, 1073, 43);
+        Assert.Equal(1072, Next(b, 43).OwnTick);
+    }
+
+    [Fact]
+    public void A_resync_within_the_snap_distance_catches_up_at_once_with_no_snap_and_never_on_an_unsteady_tick()
+    {
+        var tuning = new MotionTuning();
+        var b = Reporting(tuning);
+        // 7 local ticks lost: the newest snapshot came from 1045 while the own tick says 1041.
+        Next(b, 41);
+        // Among ticks the engine runs back to back (or right after a long frame) it waits: those ticks may still catch up.
+        Assert.False(b.ResyncDue(41, 1045, steady: false));
+        Assert.Equal(1041, b.Clock.TargetTick(41));
+        Assert.True(b.ResyncDue(41, 1045, steady: true));
+        Assert.Equal(1046, b.Clock.TargetTick(41));
+        Assert.Equal(1047, Next(b, 42).OwnTick);
+        Assert.Equal(0, b.Clock.Snaps);
+    }
+
+    [Fact]
+    public void A_resync_ping_with_no_pong_is_retried_after_the_ping_interval()
+    {
+        var tuning = new MotionTuning();
+        var b = Reporting(tuning);
+        Next(b, 41);
+        Assert.True(b.ResyncDue(41, 1050, steady: true));
+        Assert.False(b.ResyncDue(41 + tuning.PingIntervalTicks - 1, 1100, steady: true));
+        Assert.True(b.ResyncDue(41 + tuning.PingIntervalTicks, 1100, steady: true));
+        Assert.Equal(2, b.Resyncs);
+    }
+
+    [Fact]
+    public void The_view_floor_is_the_newest_snapshot_plus_the_round_trip_less_the_view_lag_cap_with_a_tick_to_spare()
+    {
+        var tuning = new MotionTuning();
+        var waiting = new ReportBuilder(tuning, 0);
+        waiting.Clock.Welcome(1000, 0);
+        Assert.Null(waiting.ViewFloor(1000));
+        var b = Reporting(tuning);
+        Assert.Null(b.ViewFloor(null));
+        Assert.Equal(1040 + 2 - tuning.ViewLagCapTicks + 1, b.ViewFloor(1040));
+    }
+
+    [Fact]
+    public void A_resync_catches_the_own_tick_up_only_after_a_timed_action()
+    {
+        var tuning = new MotionTuning();
+        var b = Reporting(tuning);
+        Next(b, 41);
+        Assert.True(b.ResyncDue(41, 1069, steady: true));
+        var during = b.Next(43, timedAction: true, viewTick: null, 6, Pose, MotorKind.Dodge, MotionFlags.None, Frame(), []);
+        Assert.Equal(1043, during.OwnTick);
+        Assert.Equal(1073, Next(b, 44).OwnTick);
+    }
 }
 
 public class ReportBuilderSyncTests

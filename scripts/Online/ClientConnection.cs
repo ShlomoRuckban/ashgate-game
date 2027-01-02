@@ -701,8 +701,7 @@ public partial class ClientConnection : Node
         // Copied: a handler may quit or reconnect, which clears the list.
         var arrived = _arrived.ToArray();
         _arrived.Clear();
-        foreach (var (h, arrivedUs) in arrived)
-            if (_session is not null) OnPacket(h.From, h.Packet, h.Channel, h.Delivery, arrivedUs);
+        SessionPackets.HandOn(arrived, () => _session, a => OnPacket(a.Packet.From, a.Packet.Packet, a.Packet.Channel, a.Packet.Delivery, a.ArrivedUs));
     }
 #endif
 
@@ -769,8 +768,9 @@ public partial class ClientConnection : Node
         // Service can poll again before the next tick handles the close.
         if (_peer!.GetConnectionStatus() != MultiplayerPeer.ConnectionStatus.Disconnected) _peer.Poll();
         // Packets this poll stored are read now; on a drop, ENet and the peer's close discard what arrived with it, so a
-        // goodbye arrives only if the server closed with disconnect-later.
-        while (_peer is not null && _peer.GetAvailablePacketCount() > 0)
+        // goodbye arrives only if the server closed with disconnect-later. A handler that reconnects ends the old peer's batch.
+        var session = _session;
+        while (_peer is not null && ReferenceEquals(_session, session) && _peer.GetAvailablePacketCount() > 0)
         {
             var from = _peer.GetPacketPeer();
             var channel = _peer.GetPacketChannel();
@@ -957,11 +957,13 @@ public partial class ClientConnection : Node
         else _inLink.TakeDue((long)Time.GetTicksUsec(), _due);
         var now = Time.GetTicksUsec();
         // Copied: a status handler may quit, and a reconnect would reuse the list.
-        foreach (var h in _due.ToArray())
+        var due = _due.ToArray();
+        if (_servicing)
         {
-            if (_servicing) _arrived.Add((h, now));
-            else if (_session is not null) OnPacket(h.From, h.Packet, h.Channel, h.Delivery, now);
+            foreach (var h in due) _arrived.Add((h, now));
+            return;
         }
+        SessionPackets.HandOn(due, () => _session, h => OnPacket(h.From, h.Packet, h.Channel, h.Delivery, now));
     }
 #endif
 

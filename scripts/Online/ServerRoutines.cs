@@ -245,6 +245,18 @@ public static class ServerRoutines
                 Memory(server).Store.ReleaseHeld();
                 return "released";
             },
+            // Every later character read (the town's and its dungeons') waits until "release_reads"; "held_calls" counts what waits.
+            ["hold_reads"] = (server, _) =>
+            {
+                Memory(server).Store.HoldReads();
+                return "holding";
+            },
+            ["release_reads"] = (server, _) =>
+            {
+                Memory(server).Store.ReleaseHeld();
+                return "released";
+            },
+            ["held_calls"] = (server, _) => $"{Memory(server).Store.HeldCount}",
             // The next join answer is sent without the player's item state.
             ["drop_item_state"] = (server, _) =>
             {

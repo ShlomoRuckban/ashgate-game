@@ -2,7 +2,10 @@
 using System;
 using System.Globalization;
 using System.Linq;
+using Ashgate.Characters;
 using Ashgate.Combat.Input;
+using Ashgate.Combat.Movement;
+using Ashgate.Controls;
 using Ashgate.Login;
 using Ashgate.Online;
 using Ashgate.Online.Dungeon;
@@ -74,6 +77,17 @@ public abstract class DungeonDropScenario : DungeonLeaveScenario
     /// <summary>The town's party of Ana as <c>party_of</c> answers it, after its party id: "ana:place:dropped bo:place:dropped".</summary>
     private protected void WaitParty(ScenarioScript s, int frame, Func<string, bool> accept, string description) =>
         WaitRoutine(s, frame, () => $"party_of {_anaTownId}", r => r.StartsWith("ok ", StringComparison.Ordinal) && accept(string.Join(' ', r.Split(' ').Skip(2))), description);
+
+    /// <summary>The dungeon's entry: its scene's Player node (it has no SpawnPoint).</summary>
+    private protected static readonly Vector3 Entry = new(0, 0, 22);
+
+    /// <summary>The first three numbers of a "presence" answer ("ok &lt;x&gt; &lt;y&gt; &lt;z&gt; ..."), or null.</summary>
+    private protected static Vector3? Pose(string reply) =>
+        reply.Split(' ') is ["ok", var x, var y, var z, ..] ? new Vector3(P(x), P(y), P(z)) : null;
+
+    private protected static Vector3 At(PresencePose pose) => new(pose.X, pose.Y, pose.Z);
+
+    private static float P(string text) => float.Parse(text, CultureInfo.InvariantCulture);
 
     /// <summary>"<ticks left>" of a <c>window</c> answer for a player held dropped (1) or connected (0), or null.</summary>
     private protected static long? WindowLeft(string reply, bool dropped) =>
@@ -182,8 +196,7 @@ public sealed class DungeonDropReconnectScenario : DungeonDropScenario
 /// </summary>
 public sealed class DungeonReconnectStateScenario : DungeonDropScenario
 {
-    // The Dungeon scene's entry (its Player node; it has no SpawnPoint), a pose 40 m to the side of every floor, and one on the entrance hall's floor.
-    private static readonly Vector3 Entry = new(0, 0, 22);
+    // A pose 40 m to the side of every floor, and one on the entrance hall's floor.
     private static readonly Vector3 OffFloor = new(40, 0, 0);
     private static readonly Vector3 OnFloor = new(1, 0, 19.5f);
     private const float OnFloorYaw = 1.2f;
@@ -255,15 +268,114 @@ public sealed class DungeonReconnectStateScenario : DungeonDropScenario
     private int DropCount() => Server!.Lines.Count(l => l.Contains($"[dungeon {InstanceId}]", StringComparison.Ordinal)
         && l.Contains($"player {_boDungeonId} dropped; held for", StringComparison.Ordinal));
 
-    // The first three numbers of a "presence" answer ("ok <x> <y> <z> ..."), or null.
-    private static Vector3? Pose(string reply) =>
-        reply.Split(' ') is ["ok", var x, var y, var z, ..] ? new Vector3(P(x), P(y), P(z)) : null;
-
-    private static Vector3 At(PresencePose pose) => new(pose.X, pose.Y, pose.Z);
-
-    private static float P(string text) => float.Parse(text, CultureInfo.InvariantCulture);
-
     private static string F(float value) => value.ToString(CultureInfo.InvariantCulture);
+}
+
+/// <summary>
+/// The game's own reconnect after a drop: Ana (the game) walks a step away from the dungeon's entry and stops; her game's packets
+/// stop, and the dungeon drops her once ENet's peer timeout ends her silent connection, holding her pose for her reconnect window.
+/// Her game then reads again, finds its dungeon connection lost without a goodbye and, with nobody pressing anything, goes back to
+/// the town, which routes the join back to the dungeon still holding her; her game joins it with the fresh token and comes back
+/// into the same run as the same player, at the held pose, living, within her window. The login screen never shows, the trip took
+/// two legs, and the store saw no read of her between the drop and the return. Bo is sent back and Ana leaves with Leave run.
+/// </summary>
+public sealed class DungeonGameDropReconnectScenario : DungeonDropScenario
+{
+    // The game hears its silent connection is gone at ENet's own peer timeout (30 s at most on the client), then travels.
+    private const double LossSeconds = 30 + NetSeconds;
+    private Vector3 _held;
+    private string _storeBefore = "";
+    private int _townMark;
+    private Godot.Node? _oldScene;
+
+    public override string Name => "dungeon_game_drop_reconnect";
+
+    // The return used 31 s of the default 60 s window here, nearly all of it the client's own ENet timeout (30 s at most), so a
+    // loaded runner could run it out: 120 s keeps the check on the return path, not on the runner's speed.
+    protected override string ExtraConfig => ", \"dungeon_reconnect_window_ticks\": 7200";
+
+    private static float Speed()
+    {
+        var velocity = PlayerController.Local!.Motor.Velocity;
+        return new Vector2(velocity.X, velocity.Z).Length();
+    }
+
+    private static float FlatDistance(Vector3 a, Vector3 b) => new Vector2(a.X - b.X, a.Z - b.Z).Length();
+
+    public override void Build(ScenarioScript s)
+    {
+        SetUpPartyInDungeon(s);
+        NoteDungeonIds(s);
+        WaitRoutine(s, 16, () => $"store_log {Hero}", r =>
+        {
+            if (!r.StartsWith("ok ", StringComparison.Ordinal)) return false;
+            _storeBefore = Calls(r);
+            return true;
+        }, "note the store's calls for Ana so far");
+        s.Press(17, InputActions.MoveForward);
+        WaitDungeon(s, 17, () => $"presence {Hero}", r => Pose(r) is { } at && at.DistanceTo(Entry) >= 1, "the dungeon holds Ana a step away from the entry");
+        s.Release(18, InputActions.MoveForward)
+            .WaitUntil(18, "Ana's player stopped on the floor", _ => PlayerController.Local!.Motor.State == MotorState.Grounded && Speed() < 0.01f, NetSeconds);
+        WaitDungeon(s, 19, () => $"presence {Hero}", r =>
+        {
+            if (Pose(r) is not { } at || FlatDistance(at, PlayerController.Local!.GlobalPosition) >= 0.05f) return false;
+            _held = at;
+            return true;
+        }, "the dungeon holds Ana where her player stands");
+
+        s.At(20, ctx =>
+            {
+                ctx.Log(FormattableString.Invariant($"the dungeon holds Ana at ({_held.X:0.###}, {_held.Y:0.###}, {_held.Z:0.###})"));
+                _oldScene = ctx.Tree.CurrentScene;
+                Connection(ctx).HoldForTest = true;
+            }, "Ana's game's packets stop")
+            .WaitUntil(20, "the dungeon dropped Ana once her connection was ended for its silence", _ => DungeonLogged($"player {_anaDungeonId} dropped; held for"), SilentDropSeconds)
+            .Check(20, "her game is still in the dungeon and hasn't seen the loss yet", ctx => InDungeonScene(ctx) && ctx.Tree.CurrentScene == _oldScene
+                && Connection(ctx).Status == ConnectionStatus.Connected)
+            .At(21, ctx =>
+            {
+                _townMark = Server!.Lines.Count;
+                Connection(ctx).HoldForTest = false;
+            }, "Ana's game reads again")
+            .WaitUntil(21, "her game joined the dungeon again on its own, in a new scene, never at the login screen", ctx =>
+                NotAtLogin(ctx) && InDungeonScene(ctx) && ctx.Tree.CurrentScene != _oldScene, LossSeconds)
+            .WaitUntil(22, "the town routed her join back to the dungeon holding her", _ =>
+                Server!.Lines.Skip(_townMark).Any(l => l.Contains($"is routed back to the dungeon holding character {Hero}", StringComparison.Ordinal)), NetSeconds)
+            .WaitUntil(22, "the dungeon took her back within her window as the same player, reading nothing", _ =>
+                DungeonLogged($"player {_anaDungeonId} is back within its reconnect window") && DungeonLogged($"as player {_anaDungeonId} again (resumed, nothing read)"), NetSeconds)
+            .Check(22, "she is the same player in the same run", ctx => Connection(ctx).JoinResult is { Joined: true, CharacterName: "Ana" } r && r.PlayerId == _anaDungeonId
+                && WorldEntry.InDungeon && !WorldTravel.Active(ctx.Tree))
+            .Check(22, "her start pose is the held pose, living", ctx => Connection(ctx).StartPose is { Life: StartLife.Living, RevivesLeft: null } start
+                && At(start.Pose).DistanceTo(_held) < 0.01f)
+            .Check(22, "her player is there, away from the entry", _ => FlatDistance(PlayerController.Local!.GlobalPosition, _held) < 0.1f
+                && FlatDistance(PlayerController.Local.GlobalPosition, Entry) >= 1)
+            .WaitUntil(22, "the dungeon logged the return at the held pose", _ => DungeonLogged($"player {_anaDungeonId} comes back at its held pose"), NetSeconds)
+            .Check(22, "the trip took two legs: back to town, then routed to the dungeon", _ => WorldEntry.Legs.Taken == 2)
+            .At(22, ctx =>
+            {
+                var line = Server!.Lines.Last(l => l.Contains($"player {_anaDungeonId} is back within its reconnect window", StringComparison.Ordinal));
+                ctx.Measured($"window left at Ana's return: {line[(line.IndexOf('(') + 1)..line.IndexOf(')')]}");
+            }, "log what was left of her window");
+        WaitInstance(s, 22);
+        WaitRoutine(s, 22, () => $"store_log {Hero}", r =>
+        {
+            if (!r.StartsWith("ok ", StringComparison.Ordinal)) return false;
+            var now = Calls(r);
+            return now.StartsWith(_storeBefore, StringComparison.Ordinal) && !now[_storeBefore.Length..].Contains('R', StringComparison.Ordinal)
+                ? true : throw new ScenarioFailure($"the store read Ana between the drop and the return: '{_storeBefore}' then '{now}'");
+        }, "the store saw no read of Ana since she entered the dungeon");
+
+        WaitRoutine(s, 23, () => $"dungeon_routine {InstanceId} send_back {_bo.Character}", r => r == "ok sent", "ask the dungeon to send Bo back");
+        s.WaitUntil(23, "the dungeon sent Bo back: returned to town", _ => _bo.Connection!.Goodbye is { Reason: DisconnectReason.ReturnedToTown }, NetSeconds);
+        AnaLeavesRun(s, 24);
+        WaitInstanceEnded(s, 27);
+        s.At(28, _ => _bo.Connection?.QueueFree(), "close Bo")
+            .End(29);
+    }
+
+    // The same instance still runs on the dungeon port.
+    private void WaitInstance(ScenarioScript s, int frame) =>
+        WaitRoutine(s, frame, () => "instances", r => r.Split(' ') is ["ok", "1", var row] && row == $"{InstanceId}:Running:None:{DungeonPort}", "the same instance still runs the run");
 }
 
 /// <summary>

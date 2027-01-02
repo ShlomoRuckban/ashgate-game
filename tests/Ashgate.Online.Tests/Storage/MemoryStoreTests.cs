@@ -3,7 +3,7 @@ using Ashgate.Online.Storage;
 
 namespace Ashgate.Online.Tests.Storage;
 
-/// <summary>The in-memory store's item-write limits, held to what the backend's item endpoint accepts.</summary>
+/// <summary>The in-memory store's item-write limits, held to what the backend's item endpoint accepts, and its test holds.</summary>
 public class MemoryStoreTests
 {
     private static ChestState Chest() => new([new ChestItemState("material.test_ore", Rarity.Common, 1)]);
@@ -33,6 +33,32 @@ public class MemoryStoreTests
         Assert.Equal(BackendFailure.None, secondResent.Failure);
         Assert.Equal(BackendFailure.None, third.Failure);
         Assert.Equal([false, true, false, true, true], store.Log.Where(e => e.Call == StoreCall.SetItems).Select(e => e.Stored));
+    }
+
+    [Fact]
+    public async Task Held_reads_wait_unlogged_until_released_and_then_answer_what_is_stored()
+    {
+        var store = new MemoryCharacterStore();
+        var id = Guid.NewGuid();
+        store.AddNew(id, "Tester");
+        store.HoldReads();
+
+        var character = store.GetCharacterAsync(id);
+        var items = store.GetItemsAsync(id);
+        var write = await store.SetItemsAsync(id, Items(0, null, 1));
+
+        Assert.False(character.IsCompleted);
+        Assert.False(items.IsCompleted);
+        Assert.Equal(2, store.HeldCount);
+        Assert.Equal(BackendFailure.None, write.Failure);
+        Assert.DoesNotContain(store.Log, e => e.Call == StoreCall.GetCharacter);
+
+        store.ReleaseHeld();
+
+        Assert.Equal(write.Value!.Version, (await character).Value!.Version);
+        Assert.Equal(write.Value.Version, (await items).Value!.Version);
+        Assert.Equal(0, store.HeldCount);
+        Assert.True(store.GetSkillsAsync(id).IsCompleted);
     }
 
     [Fact]

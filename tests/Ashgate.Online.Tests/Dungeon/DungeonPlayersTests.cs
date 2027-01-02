@@ -337,6 +337,28 @@ public class DungeonPlayersTests
     }
 
     [Fact]
+    public void A_dropped_roster_player_stays_loaded_with_its_record_and_server_player_for_its_whole_window()
+    {
+        var w = new World(members: 2);
+        var tokens = w.Ready();
+        var hero = w.Heroes[0];
+        var joined = w.Join(5, hero, tokens[hero]);
+        w.Join(6, w.Heroes[1], tokens[w.Heroes[1]]);
+
+        w.Players.Leave(5, w.Tick);
+        for (var i = 0; i < Window - 1; i++)
+        {
+            w.Step();
+            var held = Assert.Single(w.Players.Players, p => p.CharacterId == hero);
+            Assert.Same(joined.Player.Record, held.Record);
+            Assert.Same(joined.Player.Player, held.Player);
+            Assert.True(held.Dropped);
+        }
+        w.Step();
+        Assert.True(joined.Player.Leaving);
+    }
+
+    [Fact]
     public void A_fresh_join_within_the_window_takes_the_dropped_player_back_unread_and_a_second_drop_gets_only_what_is_left()
     {
         var w = new World();

@@ -70,6 +70,12 @@ public abstract class EnterWorldScenario : TownJoinScenario
     /// <summary>The login screen of the current scene (the one the game came back to), or null.</summary>
     protected static LoginScreen? CurrentScreen(ScenarioContext ctx) => ctx.Tree.CurrentScene?.GetNodeOrNull<LoginScreen>("LoginScreen");
 
+    /// <summary>True while the login screen isn't up; its coming back fails the scenario (a trip refused by the leg limit's text, or failed).</summary>
+    protected static bool NotAtLogin(ScenarioContext ctx) => CurrentScreen(ctx) is not { } screen ? true
+        : throw new ScenarioFailure($"the login screen came back: '{screen.LoginMessage.Text}' '{screen.ServersMessage.Text}' '{screen.SelectMessage.Text}'"
+            + (screen.SelectMessage.Text.Contains(WorldTravel.LegsText, StringComparison.Ordinal) || screen.LoginMessage.Text.Contains(WorldTravel.LegsText, StringComparison.Ordinal)
+                ? " (the leg limit)" : ""));
+
     /// <summary>Starts a <see cref="LoginJoinBot"/>: a second game logging in as <paramref name="account"/> and entering the world as <paramref name="character"/>.</summary>
     protected static void StartLoginBot(ScenarioScript s, int frame, Func<ServerProcess> server, string account, string name, int level, Func<Guid> character,
         Action<BotProcess> keep) =>

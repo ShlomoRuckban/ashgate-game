@@ -64,6 +64,7 @@ Priorities, in order: **combat feel > dungeon runs > classes > gear > mood/art >
 - Gear drops with rarity. Equipped items can raise max MP and change skill numbers when a skill is used (see Skill tree). Gear can be **enhanced** with materials earned only by playing. Success chance falls at higher levels. A failure costs materials or a level but **never destroys the item**.
 - **Mob drops are shared on the ground** for the whole party. Whoever presses **R** first takes it, and that race is part of the fun. Rarity shows as a colored light beam.
 - **End-of-dungeon rewards are separate for each player.** Each player opens reward chests; their grade sets how many, not what is inside. Chest loot goes straight into that player's inventory and never drops to the floor, unless the player drops it.
+- **Dropping an item** puts it on the floor and frees its bag slot at once. If another player picks it up, it is theirs. In a dungeon, an item nobody took is gone once its dropper leaves the dungeon (a dropped connection counts only when its reconnect window ends) or the dungeon server crashes. No earned item in an inventory is ever deleted (SR, 2027-01-02).
 - Direct player-to-player trading. No auction house for now.
 
 ## Dungeons

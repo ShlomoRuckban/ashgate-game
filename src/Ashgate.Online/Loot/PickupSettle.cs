@@ -19,10 +19,8 @@ public sealed record PickupOutcome(PickupPress Press, PickupVerdict Verdict, Gro
 /// claim checks name the drops each press may take at all (<see cref="GroundClaim.CanTake"/>):
 /// <list type="bullet">
 /// <item>landed by the press's view tick (a drop whose <c>LandedTick</c> is later is refused for it);</item>
-/// <item>not the presser's own thrown item (it stays in the thrower's reserved slot until someone else takes it);</item>
-/// <item>another player's thrown item only whole, so the thrower's reserved slot is released in one piece;</item>
-/// <item>no material whose kind the presser holds in a frozen stack (a merge would change a frozen item: #266); a thrown
-/// item's reserved slot doesn't count, since nothing merges into it (<see cref="ServerPlayer.IsReservedForThrow"/>);</item>
+/// <item>a thrown item only whole, so its thrower's writes carry it in one piece until the taker's write holds it;</item>
+/// <item>no material whose kind the presser holds in a frozen stack (a merge would change a frozen item: #266);</item>
 /// <item>with no item id left, only a take needing none (whole, and not renamed on arrival; #266).</item>
 /// </list>
 /// A frozen player (leaving) takes nothing. A taken thrown item is handed to <see cref="ThrownItems.Taken"/>.
@@ -59,7 +57,6 @@ public static class PickupSettle
     {
         None,
         NotLanded,
-        OwnThrow,
         ThrownNeedsRoom,
         FrozenStack,
         NoItemIds,
@@ -107,7 +104,7 @@ public static class PickupSettle
                 continue;
             }
             var frozenKinds = player.Items.Inventory.Slots
-                .Where(s => s is not null && player.ItemFreeze(s.Id) != FreezeReason.None && !player.IsReservedForThrow(s.Id))
+                .Where(s => s is not null && player.ItemFreeze(s.Id) != FreezeReason.None)
                 .Select(s => s!.DefinitionId).ToHashSet(StringComparer.Ordinal);
             Why Check(GroundDrop drop) => Reason(floor, session, thrown, player, press, frozenKinds, drop);
             reasons[press.PlayerId] = [.. inRange.Select(Check)];
@@ -140,13 +137,12 @@ public static class PickupSettle
         if (drop.LandedTick > press.ViewTick) return Why.NotLanded;
         var item = drop.Item;
         var bag = player.Items.Inventory;
-        var reserved = thrown?.Of(drop.Id) is { Stage: ThrowStage.OnFloor } t ? t : null;
-        if (reserved is not null && reserved.ThrowerId == player.PlayerId) return Why.OwnThrow;
+        var isThrown = thrown?.IsOnFloor(drop.Id) == true;
         if (frozenKinds.Contains(item.DefinitionId) && floor.Catalog.TryGet(item.DefinitionId, out var definition) && definition.Kind == ItemKind.Material)
             return Why.FrozenStack;
-        var whole = reserved is not null || floor.Ids.IsExhausted ? bag.RoomFor(item) >= item.Count : true;
-        if (reserved is not null && !whole) return Why.ThrownNeedsRoom;
-        if (floor.Ids.IsExhausted && (!whole || session.HolderOtherThan(player.PlayerId, item.Id, reserved?.ThrowerId) is not null)) return Why.NoItemIds;
+        var whole = isThrown || floor.Ids.IsExhausted ? bag.RoomFor(item) >= item.Count : true;
+        if (isThrown && !whole) return Why.ThrownNeedsRoom;
+        if (floor.Ids.IsExhausted && (!whole || session.HolderOtherThan(player.PlayerId, item.Id) is not null)) return Why.NoItemIds;
         return Why.None;
     }
 }

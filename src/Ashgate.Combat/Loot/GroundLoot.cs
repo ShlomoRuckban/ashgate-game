@@ -285,7 +285,7 @@ public sealed class GroundLoot
         _drops.Count(d => d.ThrownBy == playerId && d.Room == room) >= Tuning.MaxThrownDropsPerPlayer;
 
     /// <summary>
-    /// Lays a copy of <paramref name="item"/>, which stays where it is (a server's reserved bag slot, plan assumption 17), at
+    /// Lays <paramref name="item"/>, which no inventory gives up here (the server's thrown items no longer use it), at
     /// <paramref name="feet"/> (moved inside <paramref name="room"/>) as a drop thrown by <paramref name="playerId"/>, with
     /// <see cref="DropFromInventory(long, Inventory, int, int, Vector3, GroundBounds, long, out GroundDrop?)"/>'s throw cap and
     /// place rules. No inventory changes; the caller settles the drop with <see cref="Settle"/>.

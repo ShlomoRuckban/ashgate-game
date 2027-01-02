@@ -50,6 +50,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 - **Tests:** new `FallSpanEdgeTests`: the shipped motor bunny-hopping with 1, 2 or 3 reports lost at each landing, bunny-hopping through its aerial chain with the landing report lost, the aerial chain and slam from a jump's top, a slam from 8 m; a modified client's A1 / chain / slam held at the top, a slam dropping at its speed, a refused start's slot, a low hover in sparse reports, a jump after a lost landing over a near and a far floor, and the envelope's shape. `FloorLimitTests`' two aerial-hang tests now fall slowed; `ActionTimingsTests`' slam test carries its fall.
 - **Checks:** red first (logs in `build/m8.6b2c3/red/`): with the lost-landing search off 4 tests fail (the motor bunny hop with 2 and 3 lost, with its aerial chain, the lost-landing probe), with the old whole-duration hang back 3 (the chain and slam held at the top, the aerial count), with refused starts counted 1 (the slot test). RESULTS
 - **Codec:** no message changes; `OnlineProtocol.Version` stays 36.
+
 ## 2027-01-02: M8.15 The CI flakes in scenario and unit test waits
 
 A test fix outside the plan file (#408), like M8.14. No game code changed.
